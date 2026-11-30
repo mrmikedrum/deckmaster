@@ -24,13 +24,28 @@ The packet contains:
   a nameplate focus, a spread and the hand.
 - The sampled [layout audit](tools/packet.js) of the drawn table on the five gated stills.
   Read the spread, nameplate and hand visually. A failing audit is evidence to carry into the round.
-- Two short motion reels at 15 fps, a cast through resolution and an attack through combat.
+- Two short motion reels at 1210×834 and 15 fps, a cast through resolution and an attack through combat.
   Each has numbered review sheets and telemetry. With FFmpeg installed the runner keeps MP4s and
   removes the intermediate frames. Otherwise the frame sequences serve as the clips.
 
 For a targeted recheck, run `node tools/combat-stills.js <outdir> <moment> --audit` or
 `node tools/chrome-stills.js <outdir> <moment>` against the built client. The recorder, `node tools/reel.js`, takes `--viewport 1210x834` for the
 iPad's landscape size.
+
+## Compare rounds
+
+```sh
+npm run look:compare -- <before-round> <after-round>
+npm run look:compare -- <before-round> <after-round> --publish <PR-number>
+```
+
+Open `.deckmaster/look/compare/<before>-vs-<after>/index.md` for the paired stills, review sheets
+and MP4s. Playwright renders the JPEG pairs. FFmpeg makes the videos and short GIF loops for changed clips.
+Both packets must contain the same stills, clips and review sheets.
+Record a fresh baseline for motion when moving from an older 1180×820 packet to the 1210×834 viewport.
+With `--publish`, Git and authenticated `gh` push the changed evidence to the orphan `look-evidence`
+branch and add a PR comment with inline images and GIFs and links to the MP4s. Each publish uses
+a generated directory, keeps round names local, and budgets up to 5 MiB for media.
 
 ## Work the round
 

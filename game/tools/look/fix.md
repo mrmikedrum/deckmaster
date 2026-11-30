@@ -9,6 +9,9 @@ cause in this lane's code, then fix it. Preserve engine answers and their timing
 [the runner](../../LOOK.md) for a matching after packet. Compare the audit and the affected
 images at the same scale.
 
-Run `npm run check` from `game/` and open a pull request on the lane branch. For each finding,
+Run `npm run check` from `game/` and open a pull request on the lane branch. Then run
+`npm run look:compare -- <baseline-round> <after-round> --publish <PR-number>` using the round
+from __BEFORE__ as the baseline. Show the changed pairs and clip loops in the handoff as well,
+and include the evidence comment link. For each finding,
 report fixed, partial or skipped, with the cause and matching evidence. Include the layout audit,
 check results and any regressions.
