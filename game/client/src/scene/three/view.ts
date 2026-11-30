@@ -574,17 +574,29 @@ export class StageRenderer {
         const base = (m.userData["baseX"] as number | undefined) ?? m.position.x;
         m.userData["baseX"] = base;
         const sx = m.scale.x, sy = m.scale.y, y = m.position.y;
-        m.scale.x = sx * k;
-        m.scale.y = sy * k;
         const geometry = m.geometry as unknown as { parameters?: { height: number } };
         const halfHeight = (geometry.parameters?.height ?? 1) / 2;
         const minHeight = LABEL_PX.floor * tag.h / Math.min(...tag.fonts);
+        const height = (): number => {
+          const top = at(0, halfHeight, 0, m), foot = at(0, -halfHeight, 0, m);
+          return Math.hypot(top[0] - foot[0], top[1] - foot[1]);
+        };
         find: for (const dy of tab ? [0, 0.12, 0.24] : [0])
           for (const dx of [0, 1, -1, 2, -2]) {
+            m.scale.x = sx * k;
+            m.scale.y = sy * k;
             m.position.setX(base + dx * step).setY(y + dy);
             m.updateMatrixWorld(true);
-            const top = at(0, halfHeight, 0, m), foot = at(0, -halfHeight, 0, m);
-            if (Math.hypot(top[0] - foot[0], top[1] - foot[1]) < minHeight) continue;
+            // Moving along the plane can shrink a sign in perspective. Fit the floor here before checking clearance.
+            const tall = height();
+            if (tall < minHeight) {
+              if (tall < 1e-3) continue;
+              const fit = (minHeight + 0.1) / tall;
+              m.scale.x *= fit;
+              m.scale.y *= fit;
+              m.updateMatrixWorld(true);
+              if (height() < minHeight) continue;
+            }
             const box = planeBox(m);
             if (box[1] < 0 || fixed.some((f) => (tab || f.id !== s.id) && meets(f.box, box))) continue;
             fixed.push({ id: s.id, box });
