@@ -238,7 +238,25 @@ const crowdedTarget = (v) => {
 };
 
 const MARATH4 = [[1015, "Dack"], [1064, "Dack"], [1105, "Dack"], [1157, "Dack"]];
+const MY_TWELVE = [1010, 1027, 1057, 1089, 1090, 1092, 1093, 1094, 1095, 1141, 1194, 1195];
+const MARATH_TOKENS = base().view.players.find((p) => p.name === "Marath").battlefield
+  .filter((c) => c.name === "Beast" || c.name === "Elemental (Marath)").slice(0, 16).map((c) => c.id);
 const MOMENTS = {
+  "my-three-defenders": {
+    what: "You attack three opponents · four attackers per seat",
+    env: fight({ active: "You", attackers: MY_TWELVE.map((id, i) => [id, ["Marath", "Atraxa", "Dack"][Math.floor(i / 4)]]),
+      blockers: [[1064, 1010], [1019, 1090], [1129, 1095]] }),
+  },
+  "my-twelve": {
+    what: "You attack Marath with twelve; eight blockers, two on one attacker",
+    env: fight({ active: "You", attackers: MY_TWELVE.map((id) => [id, "Marath"]),
+      blockers: [[1015, 1010], [1064, 1010], [1035, 1027], [1153, 1057], [1204, 1089], [1205, 1090], [1101, 1092], [1102, 1093]] }),
+  },
+  "sixteen-tokens": {
+    what: "Marath attacks you with sixteen Beast and Elemental tokens; four are blocked",
+    env: fight({ active: "Marath", priority: "Marath", attackers: MARATH_TOKENS.map((id) => [id, "You"]),
+      blockers: MINE.slice(0, 4).map((id, i) => [id, MARATH_TOKENS[i]]) }),
+  },
   "moment-priority-9": { what: "Turn 9, my main phase: plays lit, an Illusion and a Thopter among them", envs: [at(9, 18), usable9(19)] },
   "moment-priority-15": { what: "Turn 15, my main phase: plays lit, lands and rocks inside my mana piles", envs: [rest(18), usable(19)] },
   "moment-payment": { what: "Paying {1}{U} for Snap after a sweep of my tokens: Arcane Signet already lies alone; no place is free, so the other sources stay lit in their piles", envs: [swept(rest(18)), payment(19)] },
@@ -321,12 +339,13 @@ const MOMENTS = {
     env: fight({ active: "Dack", attackers: [[1129, 1073], [1024, 1073], [1048, "Atraxa"]], blockers: [[1221, 1129]], priority: "Dack" }),
   },
   "eleven-and-seven": {
-    what: "Marath attacks me with eleven (four of them identical Beasts); seven of mine block",
+    what: "Marath attacks me with eleven (four of them identical Beasts); seven of mine block, two on the last Beast",
     env: fight({
       active: "Marath",
       priority: "Marath",
       attackers: [1015, 1064, 1035, 1153, 1204, 1205, 1101, 1066, 1105, 1157, 1158].map((id) => [id, "You"]),
-      blockers: [[1089, 1015], [1057, 1064], [1027, 1035], [1141, 1153], [1090, 1204], [1142, 1205], [1010, 1101]],
+      blockers: [[1089, 1015], [1057, 1064], [1027, 1035], [1141, 1153], [1090, 1204], [1142, 1158], [1010, 1158]],
+      edit: (e, seat, card) => { card(1158).keywords = ["Trample"]; },
     }),
   },
   "trample": {
@@ -381,7 +400,7 @@ const MOMENTS = {
 };
 
 
-const REVIEW_CASES = ["one-attacker", "blocks-declared", "double-block", "trample", "double-strike", "split-player-walker", "eleven-and-seven", "damage-dealt"];
+const REVIEW_CASES = ["one-attacker", "blocks-declared", "double-block", "trample", "double-strike", "split-player-walker", "eleven-and-seven", "damage-dealt", "opponents-duels", "my-three-defenders", "my-twelve", "sixteen-tokens"];
 const DIRECTIONS = ["today", "ranks", "duel", "muster"];
 const fixtureUrl = (name) => `/combat-fixture/${name}.json`;
 const scenarioOf = (m) => ({ catalog: design.catalog, envelopes: m.steps ? [m.steps[0].env] : (m.envs ?? [m.env]) });
@@ -405,8 +424,12 @@ async function tapCard(page, card) {
   await settle(page);
 }
 
-(async () => {
+module.exports = { MOMENTS, design };
+
+if (require.main === module) (async () => {
   const args = process.argv.slice(2), audit = args.includes("--audit");
+  const arrows = args.find((arg) => arg.startsWith("--arrows="))?.slice(9) ?? "today";
+  if (!["today", "flow", "standards"].includes(arrows)) throw new Error(`Unknown arrow treatment ${arrows}`);
   const designArg = args.find((arg) => arg.startsWith("--design="))?.slice(9) ?? "today";
   const [outDir = "combat-stills", onlyArg] = args.filter((arg) => !arg.startsWith("--"));
   if (!DIRECTIONS.includes(designArg)) throw new Error(`Unknown combat design ${designArg}`);
@@ -418,7 +441,7 @@ async function tapCard(page, card) {
   const cases = demo ? [...REVIEW_CASES, "choosing-blocks", "my-attack-choosing"] : Object.keys(MOMENTS).filter((name) => !only || only.has(name));
   for (const name of cases) fixtures.set(fixtureUrl(name), { type: "application/json", body: JSON.stringify(scenarioOf(MOMENTS[name])) });
   if (demo) {
-    const rows = cases.map((name) => `<li>${name} · ${DIRECTIONS.map((dir) => `<a href="/?script=${fixtureUrl(name)}&amp;combat=${dir}">${dir}</a>`).join(" · ")}</li>`).join("");
+    const rows = cases.map((name) => `<li>${name} · ${["today", "flow", "standards"].map((style) => `<a href="/?script=${fixtureUrl(name)}&amp;combat=ranks&amp;arrows=${style}">${style}</a>`).join(" · ")}</li>`).join("");
     fixtures.set("/combat-demo", { type: "text/html", body: `<!doctype html><html lang="en"><meta charset="utf-8"><title>Combat design fixtures</title><h1>Combat design fixtures</h1><ul>${rows}</ul></html>` });
   }
   const { base: url, server } = await serve(0, { fixtures });
@@ -455,7 +478,7 @@ async function tapCard(page, card) {
         const measurement = gate ? await page.evaluate(AUDIT, 4) : {};
         audits.push({ frame: audits.length + 1, label, still, gate, objects, ...measurement });
       };
-      await page.goto(`index.html?script=${fixtureUrl(name)}&combat=${designArg}`);
+      await page.goto(`index.html?script=${fixtureUrl(name)}&combat=${designArg}&arrows=${arrows}`);
       await page.waitForFunction(() => window.__deckmaster && window.__deckmaster.seats().length > 0, null, { timeout: 30000 });
       await settle(page);
       // A sequence: a still after each envelope, pushed one at a time as the bridge would.

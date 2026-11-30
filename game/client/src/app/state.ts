@@ -1,5 +1,5 @@
 // AppState: everything more than one module reads. Renderers keep only private motion state. Focus is app/focus.ts.
-import type { CombatDesign } from "../chrome/view";
+import type { CombatArrows, CombatDesign } from "../chrome/view";
 import type { ZoomRequest } from "../scene/stage/types";
 import type { CommitId, Continuity, Decision, Snapshot, StopId } from "../protocol";
 import type { Insets, Ms } from "../platform";
@@ -92,6 +92,7 @@ export interface AppState {
   /** The focus layers, top last, and those set aside. */
   readonly focus: FocusState;
   readonly combatDesign: CombatDesign | null;
+  readonly combatArrows: CombatArrows;
   readonly viewport: ViewportState;
   /** The hit group under a mouse pointer on the canvas (a `pick`'s id), or null: paint only, the plan never changes. */
   readonly hover: string | null;
@@ -175,6 +176,7 @@ export interface InitialOptions {
   /** The camera zoom's trial (`?zoom`). */
   readonly zoomTrial?: boolean;
   readonly combatDesign?: CombatDesign;
+  readonly combatArrows?: CombatArrows;
 }
 
 export function initialState(o: InitialOptions): AppState {
@@ -194,6 +196,7 @@ export function initialState(o: InitialOptions): AppState {
     narrative: narrative.initial,
     focus: NO_FOCUS_STATE,
     combatDesign: o.combatDesign ?? null,
+    combatArrows: o.combatArrows ?? "today",
     viewport,
     hover: null,
     zoom: { trial: o.zoomTrial ?? false, on: null, drawn: false },

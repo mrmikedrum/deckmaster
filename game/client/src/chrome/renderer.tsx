@@ -29,6 +29,7 @@ import { LogSheet, LogStrip, LossSheet } from "./log";
 import { Chips, GameButton, HandList, Menu, Mulligan, SheetMarks, SiftBar } from "./layers";
 import { Plates, SeatFocus } from "./plates";
 import { Clash } from "./clash";
+import { paintCombatDirection } from "./combat-direction";
 import { CombatPrototype } from "./combat-prototype";
 import { Prompt, WaitingPrompt } from "./prompt";
 import { isOrder } from "./send";
@@ -445,6 +446,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
           </>,
           layer,
         );
+        paintCombatDirection(layer, view.combatPrototype);
         settleFocus(view.layers, topModal);
         const counting = bar !== null && c.mayAnswer && running(bar.countdown, t);
         return { active: handActive || binding.active || counting, fault: null, ...(carried.length ? { carried } : {}) };

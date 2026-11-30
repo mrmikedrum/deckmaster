@@ -123,6 +123,7 @@ export function Plates({ plates, open, inert, send }: { plates: readonly PlateVi
             type="button"
             class={["l-plate", p.mine ? "mine" : "", p.active ? "turn" : "", p.ring ?? "", p.out ? "out" : "", p.attacking ? "attacking" : "", open === p.seat ? "open" : ""].filter(Boolean).join(" ")}
             data-plate={p.seat}
+            data-place={p.place}
             data-fk={`plate:${p.seat}`}
             aria-label={said}
             aria-expanded={open === p.seat}

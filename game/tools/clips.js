@@ -36,7 +36,28 @@ const tap = target => ({ tap: target });
 const key = key => ({ key });
 const board = (plate, name) => [tap({ plate }), { button: `See ${name}'s board` }];
 
+const { MOMENTS, design } = require("./combat-stills.js");
+const rankDeclaration = (name, start, declared, blocked) => ({
+  name, manual: true, ms: 4000, about: "Attackers declared, then blockers enter their paths.",
+  first: start,
+  catalog: catalogFor([start, declared, blocked], design.catalog),
+  beats: [
+    { at: 400, label: "Attackers declared", push: { ...declared, v: start.v + 1 } },
+    { at: 2000, label: "Blockers declared", push: { ...blocked, v: start.v + 2 } },
+  ],
+});
+
+const largeMoments = ["my-three-defenders", "my-twelve", "sixteen-tokens"].map((key) => MOMENTS[key]);
+const largeStart = MOMENTS["before-combat"].env;
+
 module.exports = [
+  { name: "ranks-large", manual: true, ms: 7500, about: "Three wide combats at the iPad viewport.",
+    first: largeStart,
+    catalog: catalogFor([largeStart, ...largeMoments.map((m) => m.env)], design.catalog),
+    beats: largeMoments.map((m, i) => ({ at: 450 + 2350 * i, label: m.what, push: { ...m.env, v: largeStart.v + i + 1 } })),
+  },
+  rankDeclaration("ranks-declare", MOMENTS["before-combat"].env, MOMENTS["attacked-by-six"].env, MOMENTS["blocks-declared"].env),
+  rankDeclaration("ranks-opponents", MOMENTS["before-combat"].env, MOMENTS["opponents-attack"].env, MOMENTS["opponents-duels"].env),
   scripted({ name: "game", ms: 1500 * BOARDS.length + 4200, audit: true,
     about: "One game from turn 2 to turn 15: every seat's board grows a turn-step at a time. Then I lean in on Marath's crowded side, tap his biggest pile to look through it, and close it." },
     BOARDS[0], [

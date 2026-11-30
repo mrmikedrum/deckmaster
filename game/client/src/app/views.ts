@@ -166,7 +166,7 @@ export function chromeView(s: AppState, scene: SceneReport | null = null, measur
   const sheet = sheetFocusOf(tableTop(f));
   const watch = narrative.watching(n, model, settlingOf(s));
   const combatPrototype = model && s.combatDesign && tableTop(f)?.layer === "clash"
-    ? combatPrototypeOf(model, s.plan?.combat ?? null, board.marks.cards, s.combatDesign, controls.mayAnswer && s.session.decision?.kind === "block")
+    ? combatPrototypeOf(model, s.plan?.combat ?? null, board.marks.cards, s.combatDesign, controls.mayAnswer && s.session.decision?.kind === "block", s.combatArrows)
     : null;
   return {
     commit: s.commit,

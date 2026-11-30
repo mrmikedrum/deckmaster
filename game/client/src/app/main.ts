@@ -114,7 +114,9 @@ async function main(): Promise<void> {
   // The camera zoom is a trial for now: `?zoom` offers it (a long press on the table).
   const query = new URLSearchParams(globalThis.location?.search ?? "");
   const combatDesign = query.has("combat") ? combatDesignOf(query.get("combat")) : DEFAULT_COMBAT_DESIGN;
-  loop = createLoop(initialState({ clientBuild, lastGame: lastGame(), reducedMotion: reduced.read(), zoomTrial: query.has("zoom"), ...(combatDesign ? { combatDesign } : {}) }), {
+  const arrows = query.get("arrows");
+  const combatArrows = arrows === "today" || arrows === "standards" ? arrows : "flow";
+  loop = createLoop(initialState({ combatArrows, clientBuild, lastGame: lastGame(), reducedMotion: reduced.read(), zoomTrial: query.has("zoom"), ...(combatDesign ? { combatDesign } : {}) }), {
     transport,
     // A scripted page reports to no bridge.
     log: script ? null : clientLogSender(),

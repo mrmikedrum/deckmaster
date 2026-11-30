@@ -11,7 +11,7 @@ interface Lane {
   readonly front: CombatFront;
 }
 
-function Face({ card }: { card: CombatFighter }): JSX.Element {
+function Face({ card, symbols = false }: { card: CombatFighter; symbols?: boolean }): JSX.Element {
   return (
     <div
       class={`combat-face${card.fallen ? " fallen" : ""}${card.mark ? ` mark-${card.mark}` : ""}`}
@@ -25,16 +25,40 @@ function Face({ card }: { card: CombatFighter }): JSX.Element {
       {card.stats !== null ? <b class="combat-pt">{card.stats}</b> : null}
       {card.damage || card.fallen ? (
         <span class="combat-hit">
-          {card.damage ? `${card.damage} damage` : ""}
+          {card.damage ? (symbols ? `✦ ${card.damage}` : `${card.damage} damage`) : ""}
           {card.damage && card.fallen ? " · " : ""}
-          {card.fallen ? "Died" : ""}
+          {card.fallen ? symbols ? <Icon kind="graveyard" /> : "Died" : ""}
         </span>
       ) : null}
     </div>
   );
 }
 
-function Signal({ pair, resolved }: { pair: CombatPairing; resolved: boolean }): JSX.Element {
+function Signal({
+  pair,
+  resolved,
+  symbols = false,
+}: {
+  pair: CombatPairing;
+  resolved: boolean;
+  symbols?: boolean;
+}): JSX.Element {
+  if (symbols)
+    return (
+      <span class="combat-signal" aria-label={pair.blocked ? "Blocked" : "Unblocked"}>
+        <Icon kind={pair.blocked ? "shield" : "power"} />
+        {pair.blockers.length > 1
+          ? pair.blockers.length
+          : !pair.blocked && !resolved
+            ? (pair.attacker.stats?.split("/")[0] ?? "0")
+            : null}
+        {resolved && pair.dealt > 0 ? (
+          <span class="combat-through" aria-label={`${pair.dealt} damage to defender`}>
+            ➜ {pair.dealt}
+          </span>
+        ) : null}
+      </span>
+    );
   if (resolved)
     return (
       <span class="combat-signal">
@@ -61,22 +85,41 @@ function Signal({ pair, resolved }: { pair: CombatPairing; resolved: boolean }):
   );
 }
 
-function Column({ pair, resolved }: { pair: CombatPairing; resolved: boolean }): JSX.Element {
+function Column({
+  pair,
+  resolved,
+  symbols = false,
+  count = 1,
+  compact = false,
+}: {
+  pair: CombatPairing;
+  resolved: boolean;
+  symbols?: boolean;
+  count?: number;
+  compact?: boolean;
+}): JSX.Element {
   return (
     <div
-      class={`combat-column${pair.blockers.length ? " opposed" : ""}`}
+      class={`combat-column${pair.blockers.length ? " opposed" : ""}${compact ? " compact" : ""}`}
       style={{ "--blockers": Math.max(1, pair.blockers.length) }}
+      data-combat-column={pair.attacker.id}
+      data-attacker-count={count}
     >
-      <Face card={pair.attacker} />
+      <Face card={pair.attacker} symbols={symbols} />
       <div class="combat-joint">
-        <Signal pair={pair} resolved={resolved} />
+        <Signal pair={pair} resolved={resolved} symbols={symbols} />
+        {count > 1 ? (
+          <span class="combat-signal combat-copy-count" aria-label={`${count} identical attackers`}>
+            ×{count}
+          </span>
+        ) : null}
         {pair.attacker.keywords.length ? (
           <span class="combat-keyword">{pair.attacker.keywords.join(" · ")}</span>
         ) : null}
       </div>
       <div class="combat-blockers">
         {pair.blockers.map((b) => (
-          <Face key={b.id} card={b} />
+          <Face key={b.id} card={b} symbols={symbols} />
         ))}
       </div>
     </div>
@@ -97,20 +140,84 @@ function Target({ front, resolved }: { front: CombatFront; resolved: boolean }):
   );
 }
 
-function Ranks({ lanes, resolved }: { lanes: readonly Lane[]; resolved: boolean }): JSX.Element {
+interface RankColumn {
+  readonly pair: CombatPairing;
+  readonly compact: boolean;
+  readonly count: number;
+}
+
+const rankPriority = (p: CombatPairing): number =>
+  p.blockers.length > 1 ||
+  p.attacker.fallen ||
+  p.blockers.some((b) => b.fallen) ||
+  p.attacker.keywords.includes("Trample")
+    ? 0
+    : p.blocked || p.attacker.keywords.length || p.attacker.damage
+      ? 1
+      : 2;
+
+function columnsOf(pairs: readonly CombatPairing[], dense: boolean, resolved: boolean): RankColumn[] {
+  if (!dense) return pairs.map((pair) => ({ pair, compact: false, count: 1 }));
+  const columns: RankColumn[] = [];
+  const twins = new Map<string, number>();
+  for (const pair of [...pairs].sort((a, b) => rankPriority(a) - rankPriority(b))) {
+    const compact = rankPriority(pair) === 2;
+    const c = pair.attacker;
+    // A named target or a blocked or marked creature keeps its own pick target. Only identical ordinary
+    // unblocked tokens can share a printed representative.
+    const key = compact && c.token && !c.mark && !resolved ? JSON.stringify([c.name, c.image, c.stats]) : null;
+    const index = key === null ? undefined : twins.get(key);
+    if (index !== undefined) {
+      const previous = columns[index]!;
+      columns[index] = { ...previous, count: previous.count + 1 };
+    } else {
+      if (key !== null) twins.set(key, columns.length);
+      columns.push({ pair, compact, count: 1 });
+    }
+  }
+  return columns;
+}
+
+function Ranks({
+  lanes,
+  resolved,
+  symbols,
+  outgoing,
+}: {
+  lanes: readonly Lane[];
+  resolved: boolean;
+  symbols: boolean;
+  outgoing: boolean;
+}): JSX.Element {
   const groups = new Map<CombatFront, CombatPairing[]>();
   for (const { front, pair } of lanes) groups.set(front, [...(groups.get(front) ?? []), pair]);
+  const dense = symbols && lanes.length > 6;
+  const wings = [...groups].map(([front, pairs]) => ({ front, columns: columnsOf(pairs, dense, resolved) }));
+  if (outgoing) wings.sort((a, b) => a.front.seatOrder - b.front.seatOrder);
+  const all = wings.flatMap((w) => w.columns);
+  const units = all.reduce((n, c) => n + (c.compact ? 0 : Math.max(1, c.pair.blockers.length)), 0);
   return (
     <div
-      class="combat-rank-line"
-      style={{ "--units": lanes.reduce((n, { pair }) => n + Math.max(1, pair.blockers.length), 0) }}
+      class={`combat-rank-line${dense ? " dense" : ""}${outgoing ? " outgoing" : ""}`}
+      style={{
+        "--units": Math.max(1, units),
+        "--compact-count": all.filter((c) => c.compact).length,
+        "--column-count": all.length,
+      }}
     >
-      {[...groups].map(([front, pairs]) => (
-        <div class="combat-rank-wing" key={front.key}>
-          {groups.size > 1 ? <span class="combat-divider">{front.target}</span> : null}
+      {wings.map(({ front, columns }) => (
+        <div class="combat-rank-wing" key={front.key} aria-label={front.target}>
+          {!symbols && groups.size > 1 ? <span class="combat-divider">{front.target}</span> : null}
           <div class="combat-rank-cards">
-            {pairs.map((p) => (
-              <Column key={p.attacker.id} pair={p} resolved={resolved} />
+            {columns.map(({ pair, compact, count }) => (
+              <Column
+                key={pair.attacker.id}
+                pair={pair}
+                resolved={resolved}
+                symbols={symbols}
+                compact={compact}
+                count={count}
+              />
             ))}
           </div>
         </div>
@@ -199,32 +306,52 @@ function Duel({ lanes, resolved }: { lanes: readonly Lane[]; resolved: boolean }
 }
 
 export function CombatPrototype({ view, send }: { view: CombatPrototypeView; send: Send }): JSX.Element {
+  const symbols = view.design === "ranks" && view.arrows !== "today";
   const lanes = view.fronts.flatMap((front) => front.pairings.map((pair) => ({ front, pair })));
   const pageSize = view.design === "duel" ? 11 : 6;
-  const pages = Math.ceil(lanes.length / pageSize);
+  const pages = symbols ? 1 : Math.ceil(lanes.length / pageSize);
   const [wanted, setPage] = useState(0);
   const page = Math.min(wanted, pages - 1);
-  const shown = lanes.slice(page * pageSize, (page + 1) * pageSize);
+  const shown = symbols ? lanes : lanes.slice(page * pageSize, (page + 1) * pageSize);
 
   return (
     <section
-      class={`combat-prototype ${view.design}${view.choosingBlocks ? " choosing-blocks" : ""}`}
+      class={`combat-prototype ${view.design}${view.choosingBlocks ? " choosing-blocks" : ""}${symbols ? " with-directions" : ""}`}
       aria-label="Combat"
     >
+      {symbols ? <div class="combat-direction-host" /> : null}
       <header class="combat-heading">
-        <span class="combat-heading-source">
-          {view.step ?? `${view.source} ${view.source === "You" ? "attack" : "attacks"}`}
-        </span>
-        <div class="combat-targets">
-          {view.fronts.map((f) => (
-            <Target key={f.key} front={f} resolved={view.resolved} />
-          ))}
-        </div>
+        {symbols ? (
+          <div class="combat-walker-targets">
+            {view.fronts.flatMap((f) =>
+              f.targetCard
+                ? [
+                    <div key={f.key} data-combat-destination={f.key}>
+                      <Face card={f.targetCard} symbols />
+                    </div>,
+                  ]
+                : [],
+            )}
+          </div>
+        ) : (
+          <>
+            <span class="combat-heading-source">
+              {view.step ?? `${view.source} ${view.source === "You" ? "attack" : "attacks"}`}
+            </span>
+            <div class="combat-targets">
+              {view.fronts.map((f) => (
+                <Target key={f.key} front={f} resolved={view.resolved} />
+              ))}
+            </div>
+          </>
+        )}
         <button class="combat-close" type="button" aria-label="Dismiss combat" onClick={() => send({ t: "dismiss" })}>
           ✕
         </button>
       </header>
-      {view.design === "ranks" ? <Ranks lanes={shown} resolved={view.resolved} /> : null}
+      {view.design === "ranks" ? (
+        <Ranks lanes={shown} resolved={view.resolved} symbols={symbols} outgoing={symbols && view.outgoing} />
+      ) : null}
       {view.design === "muster" ? <Muster lanes={shown} resolved={view.resolved} /> : null}
       {view.design === "duel" ? <Duel lanes={shown} resolved={view.resolved} /> : null}
       {pages > 1 ? (

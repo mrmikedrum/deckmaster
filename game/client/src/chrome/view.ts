@@ -100,9 +100,12 @@ export interface PlateTally {
   readonly place: SeatPlace;
 }
 
+export type CombatArrows = "today" | "flow" | "standards";
+
 export type CombatDesign = "ranks" | "duel" | "muster";
 
 export interface CombatFighter {
+  readonly token: boolean;
   readonly id: CardId;
   readonly name: string;
   readonly image: string | null;
@@ -121,6 +124,8 @@ export interface CombatPairing {
 }
 
 export interface CombatFront {
+  readonly targetSeat: string | null;
+  readonly seatOrder: number;
   readonly key: string;
   readonly target: string;
   readonly targetCard: CombatFighter | null;
@@ -131,6 +136,9 @@ export interface CombatFront {
 }
 
 export interface CombatPrototypeView {
+  readonly arrows: CombatArrows;
+  readonly sourceSeat: string | null;
+  readonly outgoing: boolean;
   readonly design: CombatDesign;
   readonly choosingBlocks: boolean;
   readonly source: string;

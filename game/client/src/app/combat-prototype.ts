@@ -1,5 +1,5 @@
 // Prototype only. Read Forge's combat/damage facts and the existing play draft for ?combat=ranks|duel|muster.
-import type { CombatDesign, CombatFighter, CombatFront, CombatPairing, CombatPrototypeView } from "../chrome/view";
+import type { CombatArrows, CombatDesign, CombatFighter, CombatFront, CombatPairing, CombatPrototypeView } from "../chrome/view";
 import type { CombatPairs } from "../layout";
 import type { TableModel } from "../model";
 import type { CardId } from "../protocol";
@@ -20,6 +20,7 @@ export function combatPrototypeOf(
   marks: ReadonlyMap<CardId, string>,
   design: CombatDesign,
   choosingBlocks: boolean,
+  arrows: CombatArrows,
 ): CombatPrototypeView | null {
   const damage = model.combat?.damage ?? [];
   const attacks = new Map((combat?.attacks ?? []).map((a) => [a.attacker, a]));
@@ -36,6 +37,7 @@ export function combatPrototypeOf(
     if (!c) return null;
     return {
       id,
+      token: c.token,
       name: c.face.name,
       image: c.face.img,
       stats:
@@ -62,6 +64,8 @@ export function combatPrototypeOf(
       "seat" in a.defender ? a.defender.seat : (a.defending ?? model.cards.get(a.defender.card)?.controller);
     const front = fronts.get(key) ?? {
       key,
+      targetSeat: defending ?? null,
+      seatOrder: model.seats.findIndex((s) => s.id === defending),
       target: targetCard
         ? shortName(targetCard.name)
         : defending
@@ -104,6 +108,9 @@ export function combatPrototypeOf(
   const source = model.cards.get(first.attacker)?.controller ?? model.active;
   return {
     design,
+    arrows,
+    sourceSeat: source ?? null,
+    outgoing: source === model.viewer.perspective,
     choosingBlocks,
     source: source ? (model.seat(source)?.name ?? String(source)) : "Combat",
     step:

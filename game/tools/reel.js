@@ -17,6 +17,7 @@ const QUICK = argv.includes("--quick") && !!argv.splice(argv.indexOf("--quick"),
 const STILLS = argv.includes("--stills") && !!argv.splice(argv.indexOf("--stills"), 1);
 const MOTION_ONLY = argv.includes("--motion-only") && !!argv.splice(argv.indexOf("--motion-only"), 1);
 const FPS = +flag("fps", QUICK ? 15 : 30), ENG = flag("engine", "chromium"), SCALE = +flag("scale", 2), JOBS = +flag("jobs", 2);
+const COMBAT = flag("combat", ""), ARROWS = flag("arrows", "today");
 const VIEWPORT = flag("viewport", "1180x820").split("x").map(Number);
 if (VIEWPORT.length !== 2 || !VIEWPORT.every(n => Number.isInteger(n) && n > 0)) throw new Error("--viewport takes WIDTHxHEIGHT in whole CSS px, e.g. 1210x834");
 const [outDir = "reels/latest", onlyArg] = argv;
@@ -33,7 +34,8 @@ async function open(ctx, clip) {
   const scenario = { catalog: clip.catalog, envelopes: [clip.first], reply: { t: "queued" } };
   await p.route("**/script.json", route => route.fulfill({ json: scenario }));
   await p.route("**/api/**", route => route.fulfill({ status: 404, json: {} }));   // a scripted page asks the bridge nothing
-  await p.goto(BASE + "?script=script.json");
+  const query = new URLSearchParams({ script: "script.json", ...(COMBAT ? { combat: COMBAT, arrows: ARROWS } : {}) });
+  await p.goto(BASE + "?" + query);
   await p.waitForFunction(() => window.__deckmaster, null, { timeout: 60000 });
   await p.evaluate(() => window.__deckmaster.ready);
   await p.waitForFunction(() => window.__deckmaster.seats().length > 0, null, { timeout: 60000 });
@@ -183,7 +185,7 @@ if (chosen.length > 1 && JOBS > 1) ready.then(() => {
   fs.mkdirSync(outDir, { recursive: true });
   // GPU rasterization of the page (the chrome over the canvas) is off: on SwiftShader it decodes and filters images (the
   // hand's art, a ring's rounded corners) differently from run to run, so two recordings differed. WebGL is unaffected.
-  const browser = await pw[ENG].launch(ENG === "chromium" ? { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--disable-gpu-rasterization"] } : {});
+  const browser = await pw[ENG].launch(ENG === "chromium" ? { args: [`--use-angle=${process.env.DECKMASTER_REEL_ANGLE || "swiftshader"}`, "--enable-gpu", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--disable-gpu-rasterization"] } : {});
   try {
     for (const clip of chosen) {
       const t0 = Date.now(), r = await record(browser, clip, path.join(outDir, clip.name));
