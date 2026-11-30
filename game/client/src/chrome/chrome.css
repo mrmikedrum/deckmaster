@@ -1138,7 +1138,6 @@
   /* The printed card fills the card; its own black border is the edge (no border of ours). */
   .hcard.printed {
     border: 0;
-    background: var(--peek-ground);
   }
   .l-hand-print {
     position: absolute;
@@ -1198,8 +1197,7 @@
   .l-hand-art {
     position: absolute;
     inset: 20% 3% 13%;
-    border-block: 1px solid var(--card-art-rule);
-    background: var(--card-art-ground) 35% center / cover;
+    background: 35% center / cover no-repeat;
     pointer-events: none;
   }
   .l-hand-label {
@@ -1400,6 +1398,7 @@
 
   /* What I lost while the others played: one line set into the prompt, the whole list a tap away. */
   .l-recap {
+    order: -1;
     justify-self: stretch;
     display: flex;
     align-items: center;
@@ -1757,6 +1756,10 @@
   .l-clash-plaque.danger {
     box-shadow: inset 0 0 0 1px rgba(60, 40, 15, 0.55), inset 0 -2px 0 #9c1f24, 0 2px 0 #8a7050, 0 6px 14px rgba(0, 0, 0, 0.35);
   }
+  .l-clash-plaque .l-icon {
+    margin-right: calc(3 * var(--u));
+    vertical-align: -0.21em;
+  }
   .l-clash-plaque.gold {
     box-shadow: inset 0 0 0 1px rgba(60, 40, 15, 0.55), inset 0 -2px 0 #e0a62c, 0 2px 0 #8a7050, 0 6px 14px rgba(0, 0, 0, 0.35);
   }
@@ -1807,8 +1810,10 @@
     width: calc(var(--size) * 0.55);
     height: calc(var(--size) * 0.55);
     border-style: dashed;
-    opacity: 0.7;
     background: none;
+  }
+  .l-clash-brand.hollow .ring b {
+    font-size: calc(var(--size) * 0.4);
   }
   .l-clash-brand .count {
     margin-top: calc(2 * var(--u));
@@ -2121,9 +2126,9 @@
     padding: calc(14 * var(--u)) calc(16 * var(--u));
   }
   .inspector.from-hand .g-close {
-    top: calc(-14 * var(--u));
-    right: auto;
-    left: calc(214 * var(--u));
+    top: auto;
+    right: 0;
+    bottom: calc(100% + 4px);
   }
 }
 /* ==== end of the narrative lane's block ============================================================================ */

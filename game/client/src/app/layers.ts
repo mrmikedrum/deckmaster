@@ -92,6 +92,7 @@ export function inspectorOf(model: TableModel, id: CardId, actions: readonly Car
     ...(c.zone === "hand" && c.owner === model.viewer.perspective ? { held: true } : {}),
     name: c.faceDown && !mine ? "Face-down card" : c.face.name,
     image: c.faceDown ? null : c.face.img,
+    ...(!c.faceDown && c.face.cost ? { cost: c.face.cost } : {}),
     faceDown: c.faceDown,
     caption: c.faceDown ? "Face down" : c.copy ? `Copying ${c.face.name}` : null,
     place: placeOf(model, c.controller),

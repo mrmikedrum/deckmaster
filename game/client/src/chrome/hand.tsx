@@ -53,7 +53,7 @@ function Ribbon({ card }: { card: HandCard }): JSX.Element {
 function StandIn({ card, tight }: { card: HandCard; tight: boolean }): JSX.Element {
   return (
     <>
-      <div class="l-hand-art" style={card.art ? `background-image:url("${card.art}")` : undefined} />
+      {card.art ? <div class="l-hand-art" style={`background-image:url("${card.art}")`} /> : null}
       <div class={tight ? "l-hand-label tight" : "l-hand-label"}>
         {card.name}
         {card.cost ? (

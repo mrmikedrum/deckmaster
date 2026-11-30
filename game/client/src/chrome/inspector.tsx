@@ -134,6 +134,7 @@ function Held({
           {/* What the card says, in words: read out always, and shown where its picture is missing. */}
           <div id="l-held-text" class={v.image || v.faceDown ? "held-text sr" : "held-text"}>
             <h3>{v.name}</h3>
+            {v.cost ? <div class="cost"><Pips text={v.cost} /></div> : null}
             {v.chips.length ? <div class="chips">{v.chips.join(" · ")}</div> : null}
             {v.rules ? (
               <div class="oracle">
@@ -141,6 +142,7 @@ function Held({
               </div>
             ) : null}
           </div>
+          <Close send={send} />
         </div>
         {hold || v.costNote || v.actions.length ? (
           <div class="info">
@@ -164,7 +166,6 @@ function Held({
             ) : null}
           </div>
         ) : null}
-        <Close send={send} />
       </div>
     </div>
   );

@@ -3,16 +3,27 @@
 // bronze clasp between each attacker and its blockers. Drawn over the table at the gathering's screen positions; none
 // takes a tap (the table's hit test reaches the slot and the cards). Pure.
 import type { JSX } from "preact";
+import { Icon } from "./plates";
 import type { ClashView } from "./view";
 
 export function Clash({ view: v }: { view: ClashView }): JSX.Element {
   return (
     <div class="l-clash" aria-hidden="true" style={`--u:${v.unit}px`}>
-      {v.plaques.map((p) => (
-        <div key={p.key} class={`l-clash-plaque ${p.tone}`} data-focus="" style={`left:${p.x}px;top:${p.y}px;max-width:${p.w + 24}px;--seat:var(--seat-${p.place})`}>
-          {p.words}
-        </div>
-      ))}
+      {v.plaques.map((p) => {
+        const at = p.words.lastIndexOf(" · ");
+        return (
+          <div key={p.key} class={`l-clash-plaque ${p.tone}`} data-focus="" style={`left:${p.x}px;top:${p.y}px;max-width:${p.w + 24}px;--seat:var(--seat-${p.place})`}>
+            {p.words.slice(0, at)}
+            {p.cue ? (
+              <>
+                {" · "}
+                {p.cue === "power" ? <Icon kind="power" /> : null}
+                {p.words.slice(at + 3)}
+              </>
+            ) : null}
+          </div>
+        );
+      })}
       {v.tallies.map((t) => (
         <span key={t.key} class={`l-clash-tally ${t.tone}`} style={`left:${t.x}px;top:${t.y}px`}>
           {t.figure}
@@ -32,7 +43,7 @@ export function Clash({ view: v }: { view: ClashView }): JSX.Element {
           class={`l-clash-brand ${b.tone}${b.figure ? "" : " hollow"}${b.down ? " down" : " up"}`}
           style={`left:${b.x}px;top:${b.y}px;--size:${b.size}px;--seat:var(--seat-${b.place})`}
         >
-          <span class="ring">{b.figure ? <b>{b.figure}</b> : null}</span>
+          <span class="ring"><b>{b.figure ?? "0"}</b></span>
           {b.count ? <small class="count">×{b.count}</small> : null}
           <svg class="chev" viewBox="0 0 24 12">
             <path d="M3 2l9 8 9-8" />
