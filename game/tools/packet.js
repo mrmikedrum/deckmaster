@@ -84,8 +84,10 @@ function reviewFrames(track) {
   return beatWindows(track, analyse(track)).map(window => window.frames);
 }
 
+const REVIEW_LABEL = { width: 150, height: 24 };
+
 async function compose(page, spec) {
-  return page.evaluate(async spec => {
+  return page.evaluate(async ({ spec, label }) => {
     const load = src => new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = src; });
     const imgs = {}; for (const [k, v] of Object.entries(spec.images)) imgs[k] = await load(v);
     const cv = document.createElement("canvas"), x = cv.getContext("2d");
@@ -101,7 +103,7 @@ async function compose(page, spec) {
       spec.frames.forEach((f, i) => {
         const X = (i % cols) * (tw + 8), Y = Math.floor(i / cols) * (th + 8);
         x.drawImage(imgs[f.frame], cx, cy, cw, ch, X, Y, tw, th);
-        x.fillStyle = "rgba(0,0,0,.75)"; x.fillRect(X, Y, 150, 24); x.fillStyle = "#fff"; x.font = "bold 15px monospace";
+        x.fillStyle = "rgba(0,0,0,.75)"; x.fillRect(X, Y, label.width, label.height); x.fillStyle = "#fff"; x.font = "bold 15px monospace";
         x.fillText(`#${f.frame}  ${f.ms}ms${f.mark ? " " + f.mark : ""}`, X + 6, Y + 17);
       });
     } else {   // trails: the frame before the beat, dimmed, with every frame's mat outline over it, blue → red in time
@@ -117,7 +119,7 @@ async function compose(page, spec) {
       x.fillText(`frames #${spec.from}–#${spec.to}: blue = first, red = last`, 8, cv.height - 10);
     }
     return cv.toDataURL("image/jpeg", 0.9);
-  }, spec);
+  }, { spec, label: REVIEW_LABEL });
 }
 
 // ---- Layout audits: the hard limits in tools/look/intent.md, per stage and seat ------------------------------------
@@ -227,7 +229,7 @@ async function audits(page, track, dir, out) {
   return md;
 }
 
-module.exports = { audits, verdict, labelRows, floorFor, designUnit, reviewFrames };
+module.exports = { audits, verdict, labelRows, floorFor, designUnit, reviewFrames, REVIEW_LABEL };
 if (require.main === module) (async () => {
   const arg = process.argv[2] || "reels/latest";
   const clipDirs = fs.existsSync(path.join(arg, "track.json")) ? [arg] : fs.readdirSync(arg).map(d => path.join(arg, d)).filter(d => fs.existsSync(path.join(d, "track.json")));

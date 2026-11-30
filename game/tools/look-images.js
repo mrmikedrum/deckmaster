@@ -1,11 +1,12 @@
 // Localize changes without scaling away small edits in the evidence.
 const fs = require("node:fs");
 const path = require("node:path");
+const { REVIEW_LABEL } = require("./packet.js");
 
 const dataURL = file => `data:image/${file.endsWith(".png") ? "png" : "jpeg"};base64,${fs.readFileSync(file).toString("base64")}`;
 
 async function imagePair(page, sources, out, image, { frames, grid } = {}) {
-  const { crops, overview, different } = await page.evaluate(async ({ images, frames, grid }) => {
+  const { crops, overview, different } = await page.evaluate(async ({ images, frames, grid, label }) => {
     const load = async src => {
       const image = new Image();
       image.src = src;
@@ -28,7 +29,7 @@ async function imagePair(page, sources, out, image, { frames, grid } = {}) {
       a.y0 <= b.y1 + block && b.y0 <= a.y1 + block;
     let different = sheets[0].width !== sheets[1].width || sheets[0].height !== sheets[1].height;
 
-    function regions(pictures, areas) {
+    function regions(pictures, areas, maskLabel) {
       const w = Math.max(...areas.map(a => a.w)), h = Math.max(...areas.map(a => a.h));
       pixels.width = w;
       pixels.height = h;
@@ -38,36 +39,54 @@ async function imagePair(page, sources, out, image, { frames, grid } = {}) {
         read.drawImage(picture, x, y, w, h, 0, 0, w, h);
         return read.getImageData(0, 0, pixels.width, pixels.height).data;
       });
-      const found = [];
-      for (let y0 = 0; y0 < h; y0 += block) {
-        for (let x0 = 0; x0 < w; x0 += block) {
-          let hit = { x0: Infinity, y0: Infinity, x1: 0, y1: 0, count: 0 };
-          for (let y = y0; y < Math.min(h, y0 + block); y++) {
-            for (let x = x0; x < Math.min(w, x0 + block); x++) {
-              const i = (y * w + x) * 4;
-              const delta = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]),
-                Math.abs(a[i + 2] - b[i + 2]), Math.abs(a[i + 3] - b[i + 3]));
-              different ||= delta > 0;
-              if (delta < 28) continue;
-              hit.x0 = Math.min(hit.x0, x);
-              hit.y0 = Math.min(hit.y0, y);
-              hit.x1 = Math.max(hit.x1, x + 1);
-              hit.y1 = Math.max(hit.y1, y + 1);
-              hit.count++;
-            }
-          }
-          if (hit.count < 10) continue;
-          for (let i = 0; i < found.length;) {
-            if (nearby(hit, found[i])) {
-              hit = bounds(hit, found.splice(i, 1)[0]);
-              i = 0;
-            } else i++;
-          }
-          found.push(hit);
+      const changed = new Uint8Array(w * h);
+      for (let y = 0; y < h; y++) {
+        for (let x = maskLabel && y < label.height ? label.width : 0; x < w; x++) {
+          const i = (y * w + x) * 4;
+          const delta = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]),
+            Math.abs(a[i + 2] - b[i + 2]), Math.abs(a[i + 3] - b[i + 3]));
+          different ||= delta > 0;
+          changed[y * w + x] = delta >= 64 ? 2 : delta >= 28 ? 1 : 0;
         }
       }
-      // Require a patch of high-contrast pixels to suppress isolated antialiasing and codec noise.
-      return found.filter(r => r.count >= 32 && r.x1 - r.x0 >= 6 && r.y1 - r.y0 >= 6);
+
+      const found = [];
+      // Filter individual connected patches before merging nearby changes, so isolated pixels cannot add up.
+      for (let start = 0; start < changed.length; start++) {
+        if (!changed[start]) continue;
+        let hit = { x0: Infinity, y0: Infinity, x1: 0, y1: 0, count: 0 };
+        let strong = 0;
+        const pending = [];
+        const visit = i => {
+          if (!changed[i]) return;
+          strong += changed[i] === 2;
+          changed[i] = 0;
+          pending.push(i);
+        };
+        visit(start);
+        while (pending.length) {
+          const pixel = pending.pop(), x = pixel % w, y = Math.floor(pixel / w);
+          hit.x0 = Math.min(hit.x0, x);
+          hit.y0 = Math.min(hit.y0, y);
+          hit.x1 = Math.max(hit.x1, x + 1);
+          hit.y1 = Math.max(hit.y1, y + 1);
+          hit.count++;
+          for (let yy = Math.max(0, y - 1); yy <= Math.min(h - 1, y + 1); yy++) {
+            for (let xx = Math.max(0, x - 1); xx <= Math.min(w - 1, x + 1); xx++) visit(yy * w + xx);
+          }
+        }
+        const width = hit.x1 - hit.x0, height = hit.y1 - hit.y0;
+        const visibleStroke = strong >= 8 && strong * 4 >= width * height;
+        if (!visibleStroke && (hit.count < 32 || width < 6 || height < 6)) continue;
+        for (let i = 0; i < found.length;) {
+          if (nearby(hit, found[i])) {
+            hit = bounds(hit, found.splice(i, 1)[0]);
+            i = 0;
+          } else i++;
+        }
+        found.push(hit);
+      }
+      return found;
     }
 
     function pair(pictures, areas, marks, maxWidth = Infinity) {
@@ -103,7 +122,7 @@ async function imagePair(page, sources, out, image, { frames, grid } = {}) {
     }
 
     const tile = (sheet, i, side) => {
-      // The recorder lays out 520 px tiles, 8 px gutters and a 24 px frame label.
+      // The recorder lays out 520 px tiles with 8 px gutters.
       const stride = sheet.height / grid.rows[side];
       return { x: (i % 3) * 528, y: Math.floor(i / 3) * stride, w: 520, h: stride - 8 };
     };
@@ -116,17 +135,14 @@ async function imagePair(page, sources, out, image, { frames, grid } = {}) {
       }
     } else if (grid) {
       for (const { number, slots } of grid.frames) {
-        const areas = sheets.map((sheet, i) => {
-          const t = tile(sheet, slots[i], i);
-          return { ...t, y: t.y + 24, h: t.h - 24 };
-        });
-        units.push({ number, pictures: sheets, areas });
+        const areas = sheets.map((sheet, i) => tile(sheet, slots[i], i));
+        units.push({ number, pictures: sheets, areas, maskLabel: true });
       }
     } else {
       units.push({ pictures: sheets, areas: sheets.map(full) });
     }
 
-    const ranked = units.flatMap(unit => regions(unit.pictures, unit.areas).map(region => ({ unit, region })));
+    const ranked = units.flatMap(unit => regions(unit.pictures, unit.areas, unit.maskLabel).map(region => ({ unit, region })));
     ranked.sort((a, b) => b.region.count - a.region.count);
     const picks = [];
     for (const candidate of ranked) {
@@ -164,7 +180,7 @@ async function imagePair(page, sources, out, image, { frames, grid } = {}) {
         frame: unit.number, position, region, area: areas[0] };
     });
     return { crops, different, overview: crops.length ? pair(sheets, sheets.map(full), marks, 1210) : null };
-  }, { images: sources.map(dataURL), frames: frames?.map(f => ({ ...f, sources: f.sources.map(dataURL) })), grid });
+  }, { images: sources.map(dataURL), frames: frames?.map(f => ({ ...f, sources: f.sources.map(dataURL) })), grid, label: REVIEW_LABEL });
 
   const save = (file, jpeg) => {
     const dest = path.join(out, file);
