@@ -6,8 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HitGroup } from "../../src/layout";
 import { NO_INSETS, now } from "../../src/platform";
 import { decodeSnapshot } from "../../src/protocol";
+import type { ScreenPose } from "../../src/play";
+import type { SceneFrame } from "../../src/scene/stage/types";
 import type { CardId } from "../../src/protocol";
 import type { InputMsg } from "../../src/app/msg";
+import { withHandOrigins } from "../../src/app/moments";
+import { diff } from "../../src/model";
 import { pageRenderer } from "../../src/app/renderer";
 import type { PageRenderer } from "../../src/app/renderer";
 import { initialState } from "../../src/app/state";
@@ -18,7 +22,8 @@ import { envelope } from "./rig";
 import { catalog } from "../model/fixtures";
 
 /** What the stand-in scene's pick finds under the pointer. */
-const under: { group: HitGroup | null; ambient: boolean } = { group: null, ambient: false };
+const under: { group: HitGroup | null; ambient: boolean; handPose?: ScreenPose | undefined; frame?: SceneFrame | undefined } = { group: null, ambient: false };
+const handPose = vi.fn(() => under.handPose);
 
 vi.mock("../../src/scene/three/scene", () => ({
   createScene: () => ({
@@ -26,7 +31,10 @@ vi.mock("../../src/scene/three/scene", () => ({
     renderer: null,
     out: { size: 0, drain: () => [], listen: () => undefined },
     ready: () => Promise.resolve(),
-    show: () => ({ active: false, consumed: null, consumedSeq: null, landed: [], stackLanding: null, fault: null, recaps: [], flying: false, ...(under.ambient ? { ambient: true } : {}) }),
+    show: (frame: SceneFrame) => {
+      under.frame = frame;
+      return { active: false, consumed: null, consumedSeq: null, landed: [], stackLanding: null, fault: null, recaps: [], flying: false, ...(under.ambient ? { ambient: true } : {}) };
+    },
     inspect: () => null,
     pick: () => under.group,
     dispose: () => undefined,
@@ -35,7 +43,7 @@ vi.mock("../../src/scene/three/scene", () => ({
 
 vi.mock("../../src/chrome", async (original) => ({
   ...(await original<typeof import("../../src/chrome")>()),
-  chromeRenderer: () => ({ show: () => ({ active: false, fault: null }), dispose: () => undefined }),
+  chromeRenderer: () => ({ handPose, show: () => ({ active: false, fault: null }), dispose: () => undefined }),
 }));
 
 const group = (members: number[]): HitGroup => ({ id: "unit:x", kind: "unit", seat: null, members: members as CardId[] }) as unknown as HitGroup;
@@ -60,11 +68,65 @@ beforeEach(async () => {
   document.body.innerHTML = `<canvas id="stage"></canvas><div id="ui"></div>`;
   canvas = document.getElementById("stage") as HTMLCanvasElement;
   emitted = [];
+  handPose.mockClear();
+  under.handPose = undefined;
+  under.frame = undefined;
   page = pageRenderer({ canvas, ui: document.getElementById("ui")!, emit: (m) => emitted.push(m), wake: () => undefined, dpr: () => 1 });
   page.show(stateAt(1, 1), now());
   await page.ready;
 });
 afterEach(() => page.dispose());
+
+describe("the cast's hand origin", () => {
+  it("uses a recorded pose for a direct hand cast and ignores it for a cast from out of sight", () => {
+    const frame = sceneFrame(stateAt(1, 1))!;
+    const card = frame.model.cards.get(frame.model.zone(frame.model.viewer.perspective, "hand")[0]!)!;
+    const after = { ...card, zone: "stack" as const };
+    const pose = { rect: { left: 70, right: 170, top: 690, bottom: 830 }, rotation: 5, scale: 1 };
+    const poseOf = () => pose;
+    const cast = (from: "hand" | null) => ({
+      ...frame, mode: "animate" as const, changes: [{
+        ...diff(null, frame.model, 2),
+        changes: [{ t: "moved" as const, kind: "cast" as const, card: card.id, from, to: "stack" as const, before: from ? card : null, after }],
+      }],
+    });
+    expect(withHandOrigins(cast("hand"), poseOf).moments[0]?.pose).toEqual(pose);
+    // A card put back on top of the library later arrives on the stack with no visible source zone.
+    expect(withHandOrigins(cast(null), poseOf).moments).toEqual([]);
+  });
+  it("measures only at the cast, retains a queued origin, and evicts it when the card becomes absent", () => {
+    const previous = stateAt(1, 1);
+    const frame = sceneFrame(previous)!;
+    const id = frame.model.zone(frame.model.viewer.perspective, "hand")[0]!;
+    const card = frame.model.cards.get(id)!;
+    const after = { ...card, zone: "stack" as const };
+    const pose = { rect: { left: 70, right: 170, top: 683, bottom: 823 }, rotation: 5, scale: 1 };
+    const cast = { ...diff(null, frame.model, 2), changes: [
+      { t: "moved" as const, kind: "cast" as const, card: id, from: "hand" as const, to: "stack" as const, before: card, after },
+    ] };
+    const cards = new Map(frame.model.cards).set(id, after);
+    const stacked = {
+      ...previous, model: { ...frame.model, cards },
+      changes: { ...previous.changes, cut: false, sets: [cast] },
+    };
+    page.show(previous, 100);
+    expect(handPose).not.toHaveBeenCalled();
+    under.handPose = pose; // The DOM can move between the last chrome render and the cast.
+    page.show(stacked, 180);
+    expect(handPose).toHaveBeenCalledExactlyOnceWith(id);
+    expect(under.frame?.moments[0]?.pose).toEqual(pose);
+    under.handPose = undefined;
+    page.show(stacked, 196);
+    expect(under.frame?.moments[0]?.pose).toEqual(pose);
+    expect(handPose).toHaveBeenCalledTimes(1);
+
+    const absent = new Map(cards);
+    absent.delete(id);
+    page.show({ ...stacked, model: { ...stacked.model, cards: absent } }, 212);
+    page.show(stacked, 228);
+    expect(under.frame?.moments).toEqual([]);
+  });
+});
 
 describe("a canvas gesture is aimed at what was on screen at pointer-down", () => {
   it("a tap pressed under decision 1 and released after decision 2 is shown carries decision 1's stop and commit", () => {

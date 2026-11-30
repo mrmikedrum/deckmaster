@@ -26,6 +26,8 @@ export interface HandCard {
 }
 
 export interface HandView {
+  /** The game's generation, so a new hand can reuse card IDs. */
+  readonly gen?: number;
   /** In hand order. */
   readonly cards: readonly HandCard[];
   /** Slid away below the screen (the mulligan, a sift): play's `handAway`, or the app's focus. */
@@ -105,7 +107,17 @@ export interface PlateTally {
  * table's hit test reaches what they mark. */
 export interface ClashView {
   readonly unit: number;
-  readonly plaques: readonly { readonly key: string; readonly x: number; readonly y: number; readonly w: number; readonly words: string; readonly tone: PlateTally["tone"]; readonly place: SeatPlace }[];
+  readonly plaques: readonly {
+    readonly key: string;
+    readonly x: number;
+    readonly y: number;
+    readonly w: number;
+    /** The combat summary, with its tally after the final middle dot. */
+    readonly words: string;
+    readonly cue: "power" | "damage" | null;
+    readonly tone: PlateTally["tone"];
+    readonly place: SeatPlace;
+  }[];
   readonly brands: readonly {
     readonly key: string;
     readonly x: number;
@@ -185,6 +197,8 @@ export interface InspectorView {
   readonly name: string;
   /** The whole card's picture; null face down or while it loads. */
   readonly image: string | null;
+  /** Printed mana cost for the hand focus's text fallback. */
+  readonly cost?: string;
   readonly faceDown: boolean;
   /** Under the picture: "Face down", "Copying …". */
   readonly caption: string | null;
