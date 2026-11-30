@@ -17,7 +17,7 @@ import type { HitGroup, Point, SeatId } from "../layout";
 import type { Act, Target } from "../play";
 import type { Ms } from "../platform";
 import { now } from "../platform";
-import type { StopId } from "../protocol";
+import type { CardId, StopId } from "../protocol";
 import { createScene } from "../scene/three/scene";
 import type { SceneHandle } from "../scene/three/scene";
 import type { Renderer } from "./loop";
@@ -47,6 +47,7 @@ export interface PageRenderer extends Renderer {
  * `siftGroupId`) is the card itself, as a tap on it on the table would be. */
 const targetOf = (g: HitGroup | null, chooser: number | null = null): Target => {
   if (!g) return { nothing: true };
+  if (g.id.startsWith("combat:") && g.members[0] !== undefined) return { card: g.members[0] };
   const card = g.id.startsWith("sift:") ? g.members[0] : undefined;
   if (card === undefined) return { group: g.id, members: g.members };
   // a card in a sift play opened to choose from says which chooser (refused once that one is gone)
@@ -89,6 +90,14 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
 
   const pick = (x: number, y: number): HitGroup | null => {
     if (!scene) return null;
+    for (const el of ports.ui.querySelectorAll<HTMLElement>(".combat-prototype:not([inert] *) [data-combat-card]")) {
+      const { left, top, right, bottom } = el.getBoundingClientRect();
+      if (x >= left && x <= right && y >= top && y <= bottom) {
+        const id = Number(el.dataset["combatCard"]) as CardId;
+        return { id: `combat:${id}`, members: [id], kind: "card", seat: null, order: 1e6,
+          quad: [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }] };
+      }
+    }
     const r = ports.canvas.getBoundingClientRect();
     const p: Point = { x: x - r.left, y: y - r.top };
     return scene.pick(p);

@@ -87,6 +87,7 @@ export function describe(input: DescribeInput): Description {
   };
   // The clash: its fighters stand on a plane over one light shade, on a calm ground; nothing else dims per piece.
   const clash = plan.gathering?.focus ? plan.gathering : null;
+  const printedCombat = plan.combatAtHome && table?.layer === "clash";
   // `tapped`: turned for tapped (a quarter), or by how much (an arranged unit's turn: a quarter, a notch).
   const lookOf = (fade: number, mark: Mark | null, hovered: boolean, tapped: boolean | number): Look => ({
     ...LOOK,
@@ -237,10 +238,10 @@ export function describe(input: DescribeInput): Description {
   return {
     pieces,
     home,
-    lanes: sheet || clash ? [] : lanesOf(model, plan, cues, pieces),
+    lanes: sheet || clash || printedCombat ? [] : lanesOf(model, plan, cues, pieces),
     aims,
     tableTone: sheet ? DIM.table : 1,
-    scrim: Math.max(look ? look.dim : 0, clash ? SHADE.clash : 0),
+    scrim: Math.max(look ? look.dim : 0, clash ? SHADE.clash : printedCombat ? 0.26 : 0),
     ground: clash?.extent ? groundOf(clash.extent, plan) : null,
     aloft,
     above: new Set([...highlight.keys(), ...aloft, ...mineLit]),

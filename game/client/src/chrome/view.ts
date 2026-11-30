@@ -100,6 +100,45 @@ export interface PlateTally {
   readonly place: SeatPlace;
 }
 
+export type CombatDesign = "ranks" | "duel" | "muster";
+
+export interface CombatFighter {
+  readonly id: CardId;
+  readonly name: string;
+  readonly image: string | null;
+  readonly stats: string | null;
+  readonly keywords: readonly string[];
+  readonly mark: string | null;
+  readonly fallen: boolean;
+  readonly damage: number;
+}
+
+export interface CombatPairing {
+  readonly attacker: CombatFighter;
+  readonly blockers: readonly CombatFighter[];
+  readonly blocked: boolean;
+  readonly dealt: number;
+}
+
+export interface CombatFront {
+  readonly key: string;
+  readonly target: string;
+  readonly targetCard: CombatFighter | null;
+  readonly incoming: boolean;
+  readonly unblocked: number;
+  readonly dealt: number;
+  readonly pairings: readonly CombatPairing[];
+}
+
+export interface CombatPrototypeView {
+  readonly design: CombatDesign;
+  readonly choosingBlocks: boolean;
+  readonly source: string;
+  readonly step: string | null;
+  readonly resolved: boolean;
+  readonly fronts: readonly CombatFront[];
+}
+
 /** The clash's chrome, at the gathering's screen positions (CSS px): the plaque over each wing, the brand in each
  * unblocked attacker's empty slot (its power; hollow at 0), the clasp between each pair. Nothing here is tapped: the
  * table's hit test reaches what they mark. */
@@ -323,6 +362,7 @@ export interface ChromeView {
   readonly plates: readonly PlateView[];
   /** The clash up: its plaques, brands and clasps; null otherwise. */
   readonly clash: ClashView | null;
+  readonly combatPrototype?: CombatPrototypeView;
   /** A nameplate opened. */
   readonly seatFocus: SeatFocusView | null;
 }

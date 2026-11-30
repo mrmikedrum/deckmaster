@@ -80,7 +80,7 @@ function postBench(req, res, dir) {
   });
 }
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".woff": "font/woff", ".webmanifest": "application/manifest+json" };
-function serve(port = 0, { lan = false, benchDir = BENCH } = {}) {
+function serve(port = 0, { lan = false, benchDir = BENCH, fixtures = new Map() } = {}) {
   const server = http.createServer((req, res) => {
     if (req.method === "POST" && new URL(req.url, "http://x").pathname === "/api/bench") return postBench(req, res, benchDir);
     let rel;
@@ -89,6 +89,11 @@ function serve(port = 0, { lan = false, benchDir = BENCH } = {}) {
     } catch {
       res.writeHead(400);
       return res.end();
+    }
+    const fixture = fixtures.get(rel);
+    if (fixture) {
+      res.writeHead(200, { "Content-Type": fixture.type, "Cache-Control": "no-store" });
+      return res.end(fixture.body);
     }
     const cached = rel.startsWith("/cache/"), root = cached ? CACHE : DIST;
     const large = rel.startsWith("/cache/card/") && path.join(CACHE, "card-large", rel.slice("/cache/card/".length));

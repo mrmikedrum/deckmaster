@@ -1,0 +1,519 @@
+@layer chrome {
+  .combat-prototype {
+    position: absolute;
+    z-index: 24;
+    inset: calc(var(--safe-top, 0px) + 62 * var(--u)) max(22px, var(--safe-right, 0px)) auto
+      max(22px, var(--safe-left, 0px));
+    height: calc(615 * var(--u));
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: calc(12 * var(--u));
+    color: #fff1d2;
+    --combat-dark: #281d16;
+    --combat-edge: #a58156;
+    --combat-gold: #efd2a0;
+    --combat-red: #ffbeb0;
+  }
+
+  .combat-heading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: calc(10 * var(--u));
+    min-height: calc(58 * var(--u));
+    padding: 0 calc(5 * var(--u));
+  }
+
+  .combat-heading-source,
+  .combat-target,
+  .combat-close,
+  .combat-pager {
+    border: 1px solid var(--combat-edge);
+    border-radius: 6px;
+    background: linear-gradient(145deg, #423025, var(--combat-dark));
+    box-shadow: 0 3px 12px #110c08a6;
+  }
+
+  .combat-heading-source {
+    display: grid;
+    place-items: center;
+    min-height: 44px;
+    padding: 0 calc(14 * var(--u));
+    font: calc(21 * var(--u)) / 1.1 var(--serif);
+  }
+
+  .combat-targets,
+  .combat-target {
+    display: flex;
+    align-items: center;
+    gap: calc(8 * var(--u));
+  }
+
+  .combat-target {
+    min-height: calc(56 * var(--u));
+    padding: 0 calc(10 * var(--u));
+  }
+
+  .combat-target.incoming .combat-total {
+    color: var(--combat-red);
+  }
+
+  .combat-target-name {
+    font: calc(22 * var(--u)) / 1.1 var(--serif);
+  }
+
+  .combat-target .combat-face {
+    --face-width: calc(34 * var(--u));
+  }
+
+  .combat-target .combat-face .combat-hit {
+    display: none;
+  }
+
+  .combat-target .combat-pt {
+    font-size: calc(11 * var(--u));
+    min-width: 1.35em;
+    padding: 1px 2px;
+  }
+
+  .combat-total {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr;
+    justify-content: center;
+    justify-items: center;
+    align-items: center;
+    column-gap: calc(2 * var(--u));
+    min-width: calc(80 * var(--u));
+    padding-left: calc(8 * var(--u));
+    border-left: 1px solid #a5815666;
+    color: var(--combat-gold);
+  }
+
+  .combat-total > .l-icon {
+    position: absolute;
+    left: calc(6 * var(--u));
+    top: calc(6 * var(--u));
+  }
+
+  .combat-total b {
+    font:
+      700 calc(28 * var(--u)) / 1 "Barlow Condensed",
+      sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .combat-total small {
+    grid-column: 1 / -1;
+    font: 600 calc(11 * var(--u)) / 1 var(--ui);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .combat-prototype .l-icon {
+    --icon-ground: var(--combat-dark);
+    width: calc(15 * var(--u));
+    height: calc(15 * var(--u));
+  }
+
+  .combat-close,
+  .combat-pager button,
+  .combat-duel-strip button {
+    pointer-events: auto;
+    cursor: pointer;
+  }
+
+  .combat-prototype .combat-close,
+  .combat-pager button {
+    display: grid;
+    place-items: center;
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 20px;
+  }
+
+  .combat-face {
+    position: relative;
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: var(--face-width);
+    aspect-ratio: 63 / 88;
+    border-radius: calc(6 * var(--u));
+    background: #1e1a16;
+    box-shadow:
+      0 4px 14px #0806039e,
+      0 0 0 1px #e7c58b80;
+  }
+
+  .combat-face img {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    object-fit: contain;
+  }
+
+  .combat-face-name {
+    padding: 4px;
+    text-align: center;
+    font-family: var(--serif);
+  }
+
+  .combat-pt,
+  .combat-hit,
+  .combat-keyword,
+  .combat-signal,
+  .combat-destination,
+  .combat-divider {
+    background: var(--combat-dark);
+    border: 1px solid var(--combat-edge);
+    box-shadow: 0 2px 5px #120c089e;
+    border-radius: 4px;
+  }
+
+  .combat-pt {
+    position: absolute;
+    right: 3%;
+    bottom: 3%;
+    min-width: 2.45em;
+    text-align: center;
+    padding: 1px 3px;
+    color: #fff2d4;
+    font:
+      700 calc(17 * var(--u)) / 1 "Barlow Condensed",
+      sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .combat-hit {
+    position: absolute;
+    top: 14%;
+    right: 3%;
+    border-color: #b77c67;
+    background: #421e19;
+    color: var(--combat-red);
+    padding: 2px 4px;
+    font:
+      700 calc(12 * var(--u)) / 1.15 "Barlow Condensed",
+      sans-serif;
+  }
+
+  .combat-face.fallen img {
+    filter: grayscale(0.8);
+  }
+
+  .combat-face.mark-option {
+    box-shadow:
+      0 0 12px #ff922a,
+      0 0 0 2px #ffbb76;
+  }
+
+  .combat-face.mark-selected {
+    box-shadow:
+      0 0 12px #eab951,
+      0 0 0 2px #ffda87;
+  }
+
+  .combat-column {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: max-content;
+    min-width: var(--face-width);
+  }
+
+  .combat-joint {
+    min-height: calc(39 * var(--u));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    flex-wrap: wrap;
+    max-width: calc(var(--face-width) * var(--blockers));
+  }
+
+  .combat-signal {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: calc(3 * var(--u));
+    padding: 2px 5px 3px;
+    font:
+      600 calc(15 * var(--u)) / 1 "Barlow Condensed",
+      sans-serif;
+    white-space: nowrap;
+  }
+
+  .combat-signal:empty {
+    visibility: hidden;
+  }
+
+  .combat-keyword {
+    padding: 2px 4px;
+    font:
+      700 calc(12 * var(--u)) / 1 "Barlow Condensed",
+      sans-serif;
+    color: #f8cc8f;
+    white-space: nowrap;
+  }
+
+  .combat-blockers {
+    display: grid;
+    grid-auto-flow: column;
+    gap: calc(5 * var(--u));
+  }
+
+  .combat-rank-line,
+  .combat-rank-cards {
+    display: flex;
+    justify-content: center;
+    gap: calc(16 * var(--u));
+  }
+
+  .combat-rank-line {
+    --face-width: min(
+      calc(158 * var(--u)),
+      calc((100vw - 196 * var(--u)) / var(--units)),
+      calc(0.224 * (100dvh - 160 * var(--u)))
+    );
+    gap: calc(24 * var(--u));
+    margin: calc(9 * var(--u)) 0 0;
+  }
+
+  .combat-rank-wing {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    gap: calc(6 * var(--u));
+  }
+
+  .combat-divider,
+  .combat-destination {
+    display: block;
+    width: max-content;
+    padding: 2px 8px;
+    font: calc(15 * var(--u)) / 1.1 var(--serif);
+  }
+
+  .combat-muster-grid {
+    width: min(100%, calc(810 * var(--u)));
+    height: 100%;
+    display: grid;
+    grid-template-columns: repeat(var(--files), minmax(0, 1fr));
+    grid-auto-rows: calc(260 * var(--u));
+    justify-items: center;
+    align-content: start;
+    align-items: start;
+    --face-width: calc(126 * var(--u));
+  }
+
+  .combat-muster-grid.two-rows {
+    align-self: end;
+    margin-right: calc(16 * var(--u));
+    --face-width: calc(75 * var(--u));
+  }
+
+  .combat-muster-file {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+    min-width: calc(218 * var(--u));
+    padding-inline: calc(14 * var(--u));
+    border-top: 1px solid #cab184;
+  }
+
+  .combat-muster-file .combat-destination {
+    border-top: none;
+    border-radius: 0 0 4px 4px;
+  }
+
+  .combat-muster-file .combat-column {
+    padding-top: calc(5 * var(--u));
+  }
+
+  .combat-muster-file .combat-joint {
+    min-height: calc(31 * var(--u));
+  }
+
+  .combat-muster-file .combat-hit {
+    left: 2px;
+    right: auto;
+    max-width: calc(100% - 4px);
+  }
+
+  .combat-duel-stage {
+    min-height: calc(354 * var(--u));
+    display: flex;
+    align-items: center;
+    gap: calc(22 * var(--u));
+    --face-width: min(calc(230 * var(--u)), calc((100vw - 250 * var(--u)) / (1 + var(--opponents))));
+  }
+
+  .combat-duel-attacker,
+  .combat-duel-defender,
+  .combat-duel-bridge {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    gap: calc(8 * var(--u));
+  }
+
+  .combat-duel-defender .combat-destination,
+  .combat-duel-attacker .combat-keyword {
+    position: absolute;
+    bottom: calc(100% + 4px);
+  }
+
+  .combat-duel-blockers {
+    display: flex;
+    align-items: center;
+    gap: calc(12 * var(--u));
+  }
+
+  .combat-duel-arrow {
+    position: relative;
+    width: calc(47 * var(--u));
+    height: 2px;
+    background: var(--combat-gold);
+    filter: drop-shadow(0 1px 2px #1a1008);
+  }
+
+  .combat-duel-arrow::after {
+    content: "";
+    position: absolute;
+    right: 0;
+    top: 50%;
+    width: 7px;
+    height: 7px;
+    border-top: 2px solid var(--combat-gold);
+    border-right: 2px solid var(--combat-gold);
+    transform: translateY(-50%) rotate(45deg);
+  }
+
+  .combat-duel-open {
+    padding: calc(8 * var(--u));
+    font: calc(24 * var(--u)) / 1.1 var(--serif);
+    text-shadow:
+      0 1px 3px #120904,
+      0 1px 6px #120904,
+      0 1px 9px #120904;
+  }
+
+  .combat-duel-strip,
+  .combat-duel-wing > div {
+    display: flex;
+    gap: calc(7 * var(--u));
+  }
+
+  .combat-duel-strip {
+    gap: calc(15 * var(--u));
+    align-items: end;
+  }
+
+  .combat-duel-wing {
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+  }
+
+  .combat-duel-strip button {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: calc(58 * var(--u));
+    height: calc(77 * var(--u));
+    padding: 0;
+    overflow: hidden;
+    border-radius: 5px;
+    border: 1px solid #a99274;
+    background: #1e1711;
+    box-shadow: 0 2px 6px #120904;
+    color: #fff1d2;
+  }
+
+  .combat-duel-strip img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+
+  .combat-duel-strip button[aria-pressed="true"] {
+    outline: 2px solid #ffda91;
+  }
+
+  .combat-duel-strip .l-icon {
+    position: absolute;
+    left: 2px;
+    bottom: 2px;
+    padding: 2px;
+    border-radius: 3px;
+    background: var(--combat-dark);
+  }
+
+  /* During a block decision, leave the battlefield row free so a blocker can be picked or dragged. */
+  .choosing-blocks .combat-rank-line {
+    --face-width: min(calc(82 * var(--u)), calc((100vw - 196 * var(--u)) / var(--units)));
+  }
+
+  .choosing-blocks .combat-duel-stage {
+    --face-width: min(calc(126 * var(--u)), calc((100vw - 250 * var(--u)) / (1 + var(--opponents))));
+    min-height: calc(195 * var(--u));
+  }
+
+  .choosing-blocks .combat-duel-strip button {
+    width: 44px;
+    height: 54px;
+  }
+
+  .choosing-blocks .combat-muster-grid {
+    align-self: center;
+    width: 100%;
+    grid-template-columns: repeat(var(--lanes), minmax(0, 1fr));
+    grid-auto-rows: auto;
+    height: auto;
+    --face-width: calc(71 * var(--u));
+  }
+
+  .choosing-blocks .combat-muster-file {
+    min-width: 0;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .choosing-blocks .combat-pager {
+    position: absolute;
+    top: 7px;
+    right: 0;
+  }
+
+  .combat-pager {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: auto;
+    font:
+      600 calc(16 * var(--u)) / 1 "Barlow Condensed",
+      sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .combat-pager span {
+    display: grid;
+    min-width: 6ch;
+    text-align: center;
+  }
+
+  .combat-pager button {
+    border: 0;
+    background: transparent;
+  }
+
+  .combat-pager button:disabled {
+    color: #aa957c;
+    cursor: default;
+  }
+}

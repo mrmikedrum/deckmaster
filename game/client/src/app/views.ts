@@ -16,6 +16,7 @@ import { sceneHas } from "./moments";
 import { offersNewGame, waitingLine } from "./readout";
 import type { AppState } from "./state";
 import { clashViewOf, withTallies } from "./clash";
+import { combatPrototypeOf } from "./combat-prototype";
 import { settlingOf } from "./update";
 
 /** What the scene is handed of the focus: the top layer and its subject. */
@@ -164,6 +165,9 @@ export function chromeView(s: AppState, scene: SceneReport | null = null, measur
   // A sheet's caption shows while the table shows the sheet: a spell that took the table since hides it with its cards.
   const sheet = sheetFocusOf(tableTop(f));
   const watch = narrative.watching(n, model, settlingOf(s));
+  const combatPrototype = model && s.combatDesign && tableTop(f)?.layer === "clash"
+    ? combatPrototypeOf(model, s.plan?.combat ?? null, board.marks.cards, s.combatDesign, controls.mayAnswer && s.session.decision?.kind === "block")
+    : null;
   return {
     commit: s.commit,
     viewport: s.viewport,
@@ -191,8 +195,9 @@ export function chromeView(s: AppState, scene: SceneReport | null = null, measur
     recap: model ? narrative.recapView(n) : null,
     watch,
     restore: model ? restoreOf(s, model, watch !== null) : null,
-    plates: model ? withTallies(platesOf(model, s.plan, board.marks.seats, s.viewport, measure, castable(model, s.session.decision)), model, s.plan) : [],
-    clash: model ? clashViewOf(model, s.plan) : null,
+    plates: model ? withTallies(platesOf(model, s.plan, board.marks.seats, s.viewport, measure, castable(model, s.session.decision)), model, combatPrototype ? null : s.plan) : [],
+    clash: model && !s.combatDesign ? clashViewOf(model, s.plan) : null,
+    ...(combatPrototype ? { combatPrototype } : {}),
     seatFocus: model && seatOpen ? seatFocusOf(model, seatOpen) : null,
   };
 }

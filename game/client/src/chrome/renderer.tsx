@@ -29,6 +29,7 @@ import { LogSheet, LogStrip, LossSheet } from "./log";
 import { Chips, GameButton, HandList, Menu, Mulligan, SheetMarks, SiftBar } from "./layers";
 import { Plates, SeatFocus } from "./plates";
 import { Clash } from "./clash";
+import { CombatPrototype } from "./combat-prototype";
 import { Prompt, WaitingPrompt } from "./prompt";
 import { isOrder } from "./send";
 import type { Send } from "./send";
@@ -425,6 +426,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
                   <Chips chips={view.chips} send={send} />
                 </div>
               ) : null}
+              {view.combatPrototype ? <CombatPrototype view={view.combatPrototype} send={send} /> : null}
               {view.sift !== null ? <SheetMarks view={view.sift} /> : null}
               {view.sift !== null ? <SiftBar view={view.sift} send={send} /> : null}
             </div>

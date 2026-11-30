@@ -14,10 +14,12 @@ import "@fontsource/barlow-condensed/600.css";
 import "@fontsource/barlow-condensed/700.css";
 import "@fontsource/im-fell-english/400.css";
 import "@fontsource/im-fell-english/400-italic.css";
+import type { CombatDesign } from "../chrome/view";
 import type { AnswerOutcome } from "../protocol";
 import { clientBuild, fontsReady, frameScheduler, now, Queue, reducedMotionSource, viewportSource } from "../platform";
 import { clientLogSender, longPollTransport, scriptedTransport } from "../transport";
 import type { NewGameRequest, ScriptedTransport, Transport } from "../transport";
+import { combatDesignOf } from "./combat-prototype";
 import { installDebug } from "./debug";
 import { createLoop } from "./loop";
 import type { Loop, MotionReading } from "./loop";
@@ -26,6 +28,9 @@ import { noticeSurface } from "./notice";
 import { pageRenderer } from "./renderer";
 import { initialState } from "./state";
 import "./app.css";
+
+// Each design branch can set a default. An explicit ?combat=today always shows the original.
+const DEFAULT_COMBAT_DESIGN: CombatDesign | null = null;
 
 /** A scenario for `?script=<url>`. */
 interface Scenario {
@@ -107,8 +112,9 @@ async function main(): Promise<void> {
   const motion = new Queue<MotionReading>(true);
   reduced.subscribe((r) => motion.push({ at: now(), reduced: r }));
   // The camera zoom is a trial for now: `?zoom` offers it (a long press on the table).
-  const zoomTrial = new URLSearchParams(globalThis.location?.search ?? "").has("zoom");
-  loop = createLoop(initialState({ clientBuild, lastGame: lastGame(), reducedMotion: reduced.read(), zoomTrial }), {
+  const query = new URLSearchParams(globalThis.location?.search ?? "");
+  const combatDesign = query.has("combat") ? combatDesignOf(query.get("combat")) : DEFAULT_COMBAT_DESIGN;
+  loop = createLoop(initialState({ clientBuild, lastGame: lastGame(), reducedMotion: reduced.read(), zoomTrial: query.has("zoom"), ...(combatDesign ? { combatDesign } : {}) }), {
     transport,
     // A scripted page reports to no bridge.
     log: script ? null : clientLogSender(),

@@ -110,7 +110,8 @@ export function replan(s: AppState, cues: BoardCues, settling = false): Replanne
         settling,
         involved: new Set(involved),
         combat: cues.combat,
-        ...(asideOf(s) ? { combatForm: "table" as const } : {}),
+        ...(asideOf(s) || s.combatDesign ? { combatForm: "table" as const } : {}),
+        ...(s.combatDesign ? { combatAtHome: true } : {}),
         ...(blockedOf(model).length ? { blocked: new Set(blockedOf(model)) } : {}),
         ...(s.focus.combat?.order.length ? { order: s.focus.combat.order } : {}),
         // Every opponent's leaf is the arrangement engine's (docs/game-arrangement-engine.md, steps 6 and 8): its

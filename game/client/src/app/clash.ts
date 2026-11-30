@@ -71,13 +71,13 @@ export function plaqueWords(model: TableModel, w: ClashWing, dealt: ReadonlyMap<
  * while the engine shows a combat in a combat step (so it ends with the combat, a jump to the main phase included),
  * and whether it raises the clash by itself: it involves me, or the plan found its duels too many for the middle.
  */
-export function combatSightOf(model: TableModel | null, draft: CombatPairs | null, plan: TablePlan | null = null): CombatSight {
+export function combatSightOf(model: TableModel | null, draft: CombatPairs | null, plan: TablePlan | null = null, prototype = false): CombatSight {
   if (!model || !model.combat || !/^COMBAT_/.test(model.phase)) return { key: "", wanted: false };
   const combat = mergeCombat(engineCombat(model), draft);
   const seatOf = (id: CardId) => model.cards.get(id)?.controller ?? undefined;
   return {
     key: `${model.gen}|${model.turn}|${model.combat.ordinal ?? 0}`,
-    wanted: combatFormOf(combat, model.viewer.perspective, seatOf, new Set(blockedOf(model))) === "clash" || !!plan?.crowded,
+    wanted: (prototype && (!!combat?.attacks.length || !!model.combat.damage.length)) || combatFormOf(combat, model.viewer.perspective, seatOf, new Set(blockedOf(model))) === "clash" || !!plan?.crowded,
   };
 }
 

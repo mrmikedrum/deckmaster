@@ -2,7 +2,8 @@
 // table at rest (turns 4, 9 and 15), the stack at rest, combat (the clash, duels in the parted middle), a seat leaving.
 // Each moment is its envelopes on the scripted transport, then the taps and keys it names, then a screenshot once the
 // table is settled.
-//   npm run build && node tools/combat-stills.js <outdir> [only,names] [--audit]
+//   npm run build && node tools/combat-stills.js <outdir> [only,names] [--audit] [--design=ranks]
+//   npm run build && node tools/combat-stills.js --demo
 const fs = require("fs"), path = require("path");
 const { chromium } = require("playwright");
 const { TRACK, AUDIT } = require("./scene-audit.js");
@@ -328,7 +329,62 @@ const MOMENTS = {
       blockers: [[1089, 1015], [1057, 1064], [1027, 1035], [1141, 1153], [1090, 1204], [1142, 1205], [1010, 1101]],
     }),
   },
+  "trample": {
+    what: "Trample · Atraxa deals 1 to Master of Waves and 7 to You; Master of Waves deals 2 back",
+    envs: [
+      fight({
+        active: "Atraxa", attackers: [[1019, "You"]], blockers: [[1057, 1019]], priority: "Atraxa",
+        edit: (e, seat, card) => { card(1019).keywords = ["Trample"]; },
+      }),
+      Object.assign(fight({
+        active: "Atraxa", attackers: [[1019, "You"]], blockers: [[1057, 1019]], priority: "Atraxa", phase: "COMBAT_DAMAGE",
+        edit: (e, seat, card) => {
+          card(1019).keywords = ["Trample"];
+          const me = seat("You"), blocker = card(1057);
+          me.life -= 7;
+          me.graveyard.push(blocker);
+          me.battlefield = me.battlefield.filter((c) => c.id !== blocker.id);
+          e.view.combat.blockers = [];
+          e.view.combat.damage = [
+            { source: 1019, target: 1057, defender: "You", amount: 1 },
+            { source: 1019, target: "You", defender: "You", amount: 7 },
+            { source: 1057, target: 1019, defender: null, amount: 2 },
+          ];
+        },
+      }), { v: 21 }),
+    ],
+  },
+  "double-strike": {
+    what: "Double strike · after the first damage step, Steel Overseer has dealt 6 and Meloku has died",
+    envs: [
+      fight({
+        active: "Atraxa", attackers: [[1041, "You"], [1169, "You"]], blockers: [[1089, 1041]], priority: "Atraxa",
+        edit: (e, seat, card) => { card(1041).keywords = ["Double strike"]; },
+      }),
+      Object.assign(fight({
+        active: "Atraxa", attackers: [[1041, "You"], [1169, "You"]], blockers: [[1089, 1041]], priority: "Atraxa", phase: "COMBAT_FIRST_STRIKE_DAMAGE",
+        edit: (e, seat, card) => {
+          card(1041).keywords = ["Double strike"];
+          const me = seat("You"), blocker = card(1089);
+          me.graveyard.push(blocker);
+          me.battlefield = me.battlefield.filter((c) => c.id !== blocker.id);
+          e.view.combat.blockers = [];
+          e.view.combat.damage = [{ source: 1041, target: 1089, defender: "You", amount: 6 }];
+        },
+      }), { v: 21 }),
+    ],
+  },
+  "split-player-walker": {
+    what: "Split attack · Dack attacks You, Atraxa, and Tezzeret in one combat",
+    env: fight({ active: "Dack", attackers: [[1048, "You"], [1049, "Atraxa"], [1129, 1073]], blockers: [[1221, 1129]], priority: "Dack" }),
+  },
 };
+
+
+const REVIEW_CASES = ["one-attacker", "blocks-declared", "double-block", "trample", "double-strike", "split-player-walker", "eleven-and-seven", "damage-dealt"];
+const DIRECTIONS = ["today", "ranks", "duel", "muster"];
+const fixtureUrl = (name) => `/combat-fixture/${name}.json`;
+const scenarioOf = (m) => ({ catalog: design.catalog, envelopes: m.steps ? [m.steps[0].env] : (m.envs ?? [m.env]) });
 
 async function settle(page) {
   await page.evaluate(() => document.fonts.ready);
@@ -337,6 +393,11 @@ async function settle(page) {
 
 /** Tap the middle of the hit group holding this card. */
 async function tapCard(page, card) {
+  const printed = await page.locator(`[data-combat-card="${card}"]`).first().boundingBox();
+  if (printed) {
+    await page.mouse.click(printed.x + printed.width / 2, printed.y + printed.height / 2);
+    return settle(page);
+  }
   const g = await page.evaluate((c) => window.__deckmaster.hits().filter((h) => h.members.includes(c)).sort((a, b) => b.order - a.order)[0], card);
   if (!g) throw new Error(`no hit group for ${card}`);
   const x = g.quad.reduce((t, p) => t + p.x, 0) / 4, y = g.quad.reduce((t, p) => t + p.y, 0) / 4;
@@ -346,21 +407,40 @@ async function tapCard(page, card) {
 
 (async () => {
   const args = process.argv.slice(2), audit = args.includes("--audit");
-  const [outDir = "combat-stills", onlyArg] = args.filter((arg) => arg !== "--audit");
+  const designArg = args.find((arg) => arg.startsWith("--design="))?.slice(9) ?? "today";
+  const [outDir = "combat-stills", onlyArg] = args.filter((arg) => !arg.startsWith("--"));
+  if (!DIRECTIONS.includes(designArg)) throw new Error(`Unknown combat design ${designArg}`);
+  const demo = args.includes("--demo");
   const audits = [];
   const viewport = { width: 1210, height: 834 };
   const only = onlyArg ? new Set(onlyArg.split(",")) : null;
+  const fixtures = new Map();
+  const cases = demo ? [...REVIEW_CASES, "choosing-blocks", "my-attack-choosing"] : Object.keys(MOMENTS).filter((name) => !only || only.has(name));
+  for (const name of cases) fixtures.set(fixtureUrl(name), { type: "application/json", body: JSON.stringify(scenarioOf(MOMENTS[name])) });
+  if (demo) {
+    const rows = cases.map((name) => `<li>${name} · ${DIRECTIONS.map((dir) => `<a href="/?script=${fixtureUrl(name)}&amp;combat=${dir}">${dir}</a>`).join(" · ")}</li>`).join("");
+    fixtures.set("/combat-demo", { type: "text/html", body: `<!doctype html><html lang="en"><meta charset="utf-8"><title>Combat design fixtures</title><h1>Combat design fixtures</h1><ul>${rows}</ul></html>` });
+  }
+  const { base: url, server } = await serve(0, { fixtures });
+  if (demo) {
+    console.log(new URL("combat-demo", url).href);
+    return;
+  }
+
   fs.mkdirSync(outDir, { recursive: true });
-  const { base: url, server } = await serve();
-  const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+  const renderer = process.env.COMBAT_STILLS_ANGLE ?? "swiftshader";
+  const browser = await chromium.launch({ args: [`--use-angle=${renderer}`, "--enable-gpu", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+  const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, baseURL: url });
   try {
-    for (const [name, m] of Object.entries(MOMENTS)) {
-      if (only && !only.has(name)) continue;
-      const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, baseURL: url });
+    for (const name of cases) {
+      const m = MOMENTS[name];
       const page = await ctx.newPage();
       const errors = [];
       page.on("pageerror", (e) => errors.push(String(e)));
       // The art loader swallows failed loads and draws a blank face; a still without its art is no evidence.
+      if (designArg !== "today") page.on("response", (r) => {
+        if (r.status() >= 400 && r.url().includes("/cache/card/")) errors.push(`printed image ${r.status()}: ${r.url()}`);
+      });
       page.on("response", (r) => { if (r.status() >= 400 && r.url().includes("/cache/cards/art/")) errors.push(`art ${r.status()}: ${r.url()}`); });
       page.on("requestfailed", (r) => { if (r.url().includes("/cache/cards/art/")) errors.push(`art failed: ${r.url()}`); });
       const capture = async (name, label, gate) => {
@@ -375,9 +455,7 @@ async function tapCard(page, card) {
         const measurement = gate ? await page.evaluate(AUDIT, 4) : {};
         audits.push({ frame: audits.length + 1, label, still, gate, objects, ...measurement });
       };
-      const first = m.steps ? [m.steps[0].env] : (m.envs ?? [m.env]);
-      await page.route("**/still-scenario.json", (r) => r.fulfill({ json: { catalog: design.catalog, envelopes: first } }));
-      await page.goto("index.html?script=still-scenario.json");
+      await page.goto(`index.html?script=${fixtureUrl(name)}&combat=${designArg}`);
       await page.waitForFunction(() => window.__deckmaster && window.__deckmaster.seats().length > 0, null, { timeout: 30000 });
       await settle(page);
       // A sequence: a still after each envelope, pushed one at a time as the bridge would.
@@ -389,7 +467,7 @@ async function tapCard(page, card) {
           await capture(stepName, st.what, true);
           console.log(`${stepName}: ${st.what}`);
         }
-        await ctx.close();
+        await page.close();
         continue;
       }
       for (const c of m.taps ?? []) await tapCard(page, c);
@@ -426,10 +504,11 @@ async function tapCard(page, card) {
       // Spread and hand are inspected visually. The sampled audit measures the table and its stack target.
       await capture(name, m.what, !m.board && !m.hand);
       console.log(`${name}: ${m.what}`);
-      await ctx.close();
+      await page.close();
     }
     if (audit) fs.writeFileSync(path.join(outDir, "audit.json"), JSON.stringify({ viewport: [viewport.width, viewport.height], audits }));
   } finally {
+    await ctx.close();
     await browser.close();
     server.close();
   }
