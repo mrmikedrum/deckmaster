@@ -171,7 +171,18 @@ async function main() {
     for (const [fixture, board] of [["tokens", tokens], ["turn-15", turn15]]) {
       const records = results[fixture] = {};
       for (const design of designs) records[design] = await record(context, board, fixture, design);
-      for (const design of designs) assert.deepEqual(records[design].piles.map(key), records.today.piles.map(key));
+      for (const design of designs) {
+        const today = records.today;
+        assert.deepEqual(records[design].piles.map(key), today.piles.map(key));
+        for (const [id, p] of Object.entries(records[design].metrics.pieces)) {
+          const base = today.metrics.pieces[id];
+          assert.equal(p.tapSquare, base.tapSquare, `${fixture}/${design}/${id} tap target`);
+          for (const [strip, limit] of Object.entries({ face: 33, name: 20, foot: 20 })) {
+            assert(!(p.cover?.[strip] > limit && base.cover?.[strip] <= limit),
+              `${fixture}/${design}/${p.names[0]} adds ${p.cover?.[strip]}% ${strip} cover`);
+          }
+        }
+      }
       await writeSheets(browser, fixture, records);
     }
     fs.writeFileSync(path.join(out, "measurements.json"), JSON.stringify(results, null, 2) + "\n");

@@ -663,7 +663,8 @@ class UnitView implements PieceView {
     for (const [i, c] of this.cards.entries()) {
       const own = c.obj.group.userData["tapped"] === true;
       if (stock && !own) {
-        const x = 0.065 * i, y = upright ? 0 : -0.043 * i;
+        // A turned pile shows its layers along the near edge, clear of the next card's name.
+        const x = 0.065 * i, y = upright ? 0 : -0.043 * i * (1 - s.tap);
         c.obj.group.position.x = x * Math.cos(angle) + y * Math.sin(angle);
         c.obj.group.position.y = y * Math.cos(angle) - x * Math.sin(angle);
       }
