@@ -630,7 +630,7 @@
   }
 
   @media (prefers-reduced-motion: no-preference) {
-    :is(.with-directions, .combat-plane) .combat-blockers .combat-face {
+    :is(.with-directions, .combat-plane, .combat-position) .combat-blockers .combat-face {
       animation: combat-intercept 190ms ease-out both;
     }
   }

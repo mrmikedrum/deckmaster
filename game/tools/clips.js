@@ -50,7 +50,17 @@ const rankDeclaration = (name, start, declared, blocked) => ({
 const largeMoments = ["my-three-defenders", "my-twelve", "sixteen-tokens"].map((key) => MOMENTS[key]);
 const largeStart = MOMENTS["before-combat"].env;
 
+const threeDefenders = MOMENTS["my-three-defenders"].env;
 module.exports = [
+  { name: "ranks-tabs", manual: true, ms: 6000, about: "Open each of three defending seats using the combat nameplate tabs.",
+    first: largeStart,
+    catalog: catalogFor([largeStart, threeDefenders], design.catalog),
+    beats: [
+      { at: 400, label: "Three defenders declared", push: { ...threeDefenders, v: largeStart.v + 1 } },
+      { at: 2000, label: "Tap Atraxa’s plate", gesture: tap({ plate: "bo" }) },
+      { at: 3650, label: "Tap Dack’s plate", gesture: tap({ plate: "cy" }) },
+    ],
+  },
   { name: "ranks-large", manual: true, ms: 7500, about: "Three wide combats at the iPad viewport.",
     first: largeStart,
     catalog: catalogFor([largeStart, ...largeMoments.map((m) => m.env)], design.catalog),

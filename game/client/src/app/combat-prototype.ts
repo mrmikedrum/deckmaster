@@ -25,11 +25,12 @@ export function combatArrowsOf(value: string | null): CombatArrows {
     case "today":
     case "flow":
     case "standards":
+    case "crests":
     case "facing":
     case "banners":
       return value;
     default:
-      return "crests";
+      return "red";
   }
 }
 
@@ -144,6 +145,7 @@ export function combatPrototypeOf(
     design,
     arrows,
     sourceSeat: source ?? null,
+    identity: `${model.gen}:${model.turn}:${model.combat?.ordinal ?? ""}`,
     crest: crestOf(source),
     outgoing: source === model.viewer.perspective,
     choosingBlocks,

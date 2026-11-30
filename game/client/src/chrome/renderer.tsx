@@ -29,6 +29,8 @@ import { LogSheet, LogStrip, LossSheet } from "./log";
 import { Chips, GameButton, HandList, Menu, Mulligan, SheetMarks, SiftBar } from "./layers";
 import { Plates, SeatFocus } from "./plates";
 import { Clash } from "./clash";
+import { rankTabs, splitRanks } from "./combat-ranks";
+import type { RankPlate } from "./combat-ranks";
 import { paintCombatDirection } from "./combat-direction";
 import { CombatPrototype } from "./combat-prototype";
 import { Prompt, WaitingPrompt } from "./prompt";
@@ -251,6 +253,8 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
     if (!p || !c.el || p.el !== c.el || p.key !== controlKey(c.el) || p.stop !== drawn.stop) return; // changed since pointer-down
     stamped(p.commit, p.stop, originOf(p.el))(what, now());
   };
+  let rankIdentity = "";
+  let rankSelection: string | null = null;
   let toast = "";
   let cut = false;
   /** The layers last drawn: one coming up takes focus, one going gives it back. */
@@ -402,6 +406,26 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
               return null;
           }
         };
+        const combat = view.combatPrototype;
+        const ranks = combat?.design === "ranks" && combat.arrows === "red" ? combat : null;
+        if (ranks && rankIdentity !== ranks.identity) {
+          rankIdentity = ranks.identity;
+          rankSelection = null;
+        }
+        const tabs = ranks ? rankTabs(ranks) : [];
+        const defaultSplit = splitRanks(tabs);
+        const selected = tabs.find((tab) => tab.seat === rankSelection);
+        const visible = selected ? [selected] : defaultSplit ? tabs : tabs.slice(0, 1);
+        const inCombat = !!ranks && view.layers.at(-1)?.layer === "clash";
+        const activeSeats = new Set(inCombat ? [...visible.map((tab) => tab.seat), ranks.sourceSeat ?? ""] : view.focusSeats ?? []);
+        const tabPlates = new Map<string, RankPlate>(inCombat ? tabs.map((tab) => [tab.seat, {
+          total: tab.total, resolved: ranks.resolved, active: visible.includes(tab),
+        }]) : []);
+        const chooseRank = (seat: string) => {
+          rankSelection = defaultSplit && rankSelection === seat ? null : seat;
+          ports.wake();
+        };
+        const combatShown = ranks && visible.length ? { ...ranks, fronts: visible.flatMap((tab) => tab.fronts) } : combat;
         render(
           <>
             <div class="l-base" inert={base}>
@@ -427,7 +451,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
                   <Chips chips={view.chips} send={send} />
                 </div>
               ) : null}
-              {view.combatPrototype ? <CombatPrototype view={view.combatPrototype} send={send} /> : null}
+              {combatShown ? <CombatPrototype view={combatShown} send={send} /> : null}
               {view.sift !== null ? <SheetMarks view={view.sift} /> : null}
               {view.sift !== null ? <SiftBar view={view.sift} send={send} /> : null}
             </div>
@@ -438,7 +462,9 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
             ))}
             {view.waiting === null && view.clash ? <Clash view={view.clash} /> : null}
             {view.waiting === null ? (
-              <Plates plates={view.plates} open={view.seatFocus?.seat ?? null} inert={topModal !== null && topModal !== "seat"} send={send} />
+              <Plates plates={view.plates} open={view.seatFocus?.seat ?? null} inert={topModal !== null && topModal !== "seat"} send={send}
+                {...(view.positionalRanks ? { focus: inCombat || view.focusSeats ? activeSeats : undefined, rankPlates: tabPlates, chooseRank } : {})}
+              />
             ) : null}
             <div class={view.toast !== null ? "l-toast on" : "l-toast"} role="status" aria-live="polite">
               {toast}

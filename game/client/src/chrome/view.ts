@@ -101,7 +101,7 @@ export interface PlateTally {
 }
 
 export type CombatPlane = "crests" | "facing" | "banners";
-export type CombatArrows = "today" | "flow" | "standards" | CombatPlane;
+export type CombatArrows = "today" | "flow" | "standards" | "red" | CombatPlane;
 
 export interface CombatCrest {
   readonly place: SeatPlace;
@@ -147,6 +147,7 @@ export interface CombatFront {
 export interface CombatPrototypeView {
   readonly arrows: CombatArrows;
   readonly sourceSeat: string | null;
+  readonly identity: string;
   readonly crest: CombatCrest;
   readonly outgoing: boolean;
   readonly design: CombatDesign;
@@ -381,6 +382,8 @@ export interface ChromeView {
   /** The clash up: its plaques, brands and clasps; null otherwise. */
   readonly clash: ClashView | null;
   readonly combatPrototype?: CombatPrototypeView;
+  readonly focusSeats?: readonly string[];
+  readonly positionalRanks?: boolean;
   /** A nameplate opened. */
   readonly seatFocus: SeatFocusView | null;
 }

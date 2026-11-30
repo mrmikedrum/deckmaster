@@ -1,0 +1,328 @@
+@layer chrome {
+  .combat-position {
+    --ember-ink: #620e0e;
+    --ember-red: #df372d;
+    --ember-bronze: #ecac6a;
+    --rank-gap: 61px;
+    --rank-small: clamp(50px, calc((100vw - 160px) / var(--rank-columns)), 72px);
+    --rank-card: clamp(
+      72px,
+      calc(
+        (
+            100vw - 105px - var(--rank-columns) * 12px - var(--rank-compact) * var(--rank-small) -
+              var(--rank-breaches) * 34px
+          ) /
+          var(--rank-units)
+      ),
+      138px
+    );
+    --rank-row: calc(var(--rank-card) * 1.397);
+    padding-top: calc(15 * var(--u));
+  }
+
+  .combat-position.choosing-blocks {
+    --rank-card: clamp(
+      58px,
+      calc((100vw - 90px - var(--rank-columns) * 9px - var(--rank-compact) * var(--rank-small)) / var(--rank-units)),
+      83px
+    );
+    --rank-gap: 53px;
+  }
+
+  .combat-position .combat-close {
+    position: absolute;
+    right: 0;
+    top: 0;
+  }
+  .rank-fronts {
+    display: flex;
+    justify-content: center;
+    gap: 16px;
+    width: 100%;
+  }
+  .rank-front {
+    min-width: 0;
+  }
+  .rank-front.spectating {
+    --rank-row: calc(min(var(--rank-card), 111px) * 1.397);
+    --rank-limit: 111px;
+  }
+
+  .rank-front-heading {
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .rank-front-heading > span,
+  .rank-walker {
+    background: #2b1c15;
+    box-shadow: 0 2px 8px #190e09bd;
+    border: 1px solid #bc875d;
+    border-radius: 5px;
+    padding: 2px 9px;
+    color: #f9e0b9;
+    font: 400 15px/1.1 var(--serif);
+  }
+  .rank-walker {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 24px;
+  }
+  .rank-walker img {
+    height: 22px;
+    width: 24px;
+    object-fit: cover;
+    object-position: 45% 25%;
+  }
+
+  .rank-lanes {
+    display: flex;
+    justify-content: center;
+    gap: 7px;
+  }
+  .rank-lane {
+    position: relative;
+    display: grid;
+    grid-template: var(--rank-row) var(--rank-gap) var(--rank-row) / calc(
+        var(--face-width) * var(--rank-blockers) + (var(--rank-blockers) - 1) * 5px
+      );
+    justify-content: center;
+    align-items: center;
+    padding-right: var(--rank-breach);
+    --face-width: min(var(--rank-card), var(--rank-limit, 999px));
+  }
+  .rank-lane.compact {
+    --face-width: var(--rank-small);
+  }
+  .rank-attacker,
+  .rank-blockers {
+    grid-column: 1;
+    justify-self: center;
+    position: relative;
+  }
+  .rank-attacker {
+    grid-row: 1;
+    align-self: end;
+  }
+  .rank-blockers {
+    grid-row: 3;
+    align-self: start;
+  }
+  .ascending .rank-attacker {
+    grid-row: 3;
+    align-self: start;
+  }
+  .ascending .rank-blockers {
+    grid-row: 1;
+    align-self: end;
+  }
+
+  .rank-trajectory,
+  .rank-breach {
+    position: relative;
+    grid-column: 1;
+    align-self: stretch;
+    justify-self: center;
+    place-items: center;
+    display: grid;
+    width: 100%;
+  }
+  .rank-trajectory.blocked {
+    grid-row: 2;
+  }
+  .rank-trajectory.unblocked {
+    grid-row: 2 / 4;
+  }
+  .ascending .rank-trajectory.unblocked {
+    grid-row: 1 / 3;
+  }
+
+  .rank-trajectory.unblocked::after {
+    content: "";
+    position: absolute;
+    bottom: 0;
+    width: 44px;
+    height: 4px;
+    background: linear-gradient(90deg, #814033, #ffc78c 50%, #814033);
+    clip-path: polygon(0 50%, 12% 0, 88% 0, 100% 50%, 88% 100%, 12% 100%);
+  }
+  .ascending .rank-trajectory.unblocked::after {
+    top: 0;
+    bottom: auto;
+  }
+
+  .rank-arrow {
+    position: absolute;
+    inset: 2px auto;
+    height: calc(100% - 4px);
+    width: 56px;
+    overflow: visible;
+    filter: drop-shadow(0 1px 2px #2d1110);
+  }
+  .ascending .rank-arrow {
+    transform: rotate(180deg);
+  }
+  .rank-arrow-body {
+    fill: var(--ember-red);
+    stroke: var(--ember-bronze);
+    stroke-width: 1.1;
+    stroke-linejoin: round;
+  }
+  .rank-arrow-groove {
+    stroke: var(--ember-ink);
+    stroke-width: 2;
+    stroke-linecap: round;
+  }
+  .rank-arrow-spark {
+    fill: #ffc486;
+  }
+
+  .rank-staves {
+    display: flex;
+    position: absolute;
+    inset: 0;
+    justify-content: space-around;
+  }
+  .rank-staves .rank-arrow {
+    position: relative;
+    width: 41px;
+  }
+
+  .rank-arrow-mark,
+  .rank-breach > span {
+    z-index: 1;
+    color: #fff0d0;
+    background: #3d1715;
+    box-shadow: 0 1px 3px #280f0a;
+    border: 1px solid var(--ember-bronze);
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-width: 27px;
+    min-height: 25px;
+    padding: 0 4px;
+    font:
+      700 17px/1 "Barlow Condensed",
+      sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  .rank-arrow-mark .l-icon {
+    --icon-ground: #3d1715;
+  }
+  .rank-arrow-mark b {
+    min-width: 1ch;
+    text-align: center;
+  }
+  .rank-arrow-mark small {
+    font-size: 13px;
+    color: #ffc486;
+  }
+  .compact .rank-arrow {
+    width: 42px;
+  }
+  .compact .combat-pt {
+    font-size: 14px;
+  }
+
+  .rank-breach {
+    grid-row: 3;
+    justify-self: end;
+    width: 29px;
+    translate: 33px 0;
+  }
+  .ascending .rank-breach {
+    grid-row: 1;
+  }
+  .rank-breach .rank-arrow {
+    width: 26px;
+  }
+  .rank-breach.potential .rank-arrow-body {
+    fill: #53201999;
+    stroke: #ff9a69;
+    stroke-width: 2;
+    stroke-dasharray: 4 3;
+  }
+  .rank-strike {
+    position: absolute;
+    right: 3px;
+    top: calc(var(--rank-row) + 2px);
+    background: #2b1a14;
+    color: #f9d1a1;
+    border: 1px solid #a57951;
+    border-radius: 3px;
+    padding: 2px 4px;
+    font:
+      600 13px/1 "Barlow Condensed",
+      sans-serif;
+  }
+
+  .combat-position .combat-hit {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .rank-nameplates .l-plate .sigil {
+    background: radial-gradient(circle at 35% 30%, #dfc38b, #856849 68%, #594935);
+  }
+  .rank-nameplates .l-plate.focus-subdued {
+    filter: brightness(0.57) saturate(0.72) drop-shadow(0 3px 7px #250e08);
+  }
+  .rank-nameplates .l-plate.focus-involved .bronze {
+    box-shadow:
+      var(--plaque-shadow),
+      inset 0 0 0 1px #ffe6b7;
+  }
+  .rank-nameplates .l-plate.rank-tab-active .bronze {
+    box-shadow:
+      var(--plaque-shadow),
+      inset 0 0 0 2px #ffe3ab,
+      0 0 10px #f2ad6177;
+  }
+
+  .rank-nameplates .rank-tab-available:not(.focus-involved) :is(.bronze, .tab) {
+    filter: brightness(0.78);
+  }
+
+  .rank-tab-tally {
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    display: grid;
+    grid-template-columns: 15px minmax(2ch, auto);
+    justify-items: center;
+    align-items: center;
+    min-height: 20px;
+    min-width: 43px;
+    padding: 0 3px;
+    font:
+      700 16px/1 "Barlow Condensed",
+      sans-serif;
+    font-variant-numeric: tabular-nums;
+    border: 1px solid #bc784d;
+    border-radius: 0 0 5px 5px;
+    background: #371815;
+    color: #ffd9a6;
+  }
+  .rank-tab-tally b {
+    text-align: center;
+  }
+  .rank-tab-tally .l-icon {
+    width: 14px;
+    height: 14px;
+    --icon-ground: #371815;
+  }
+  .rank-tab-active .rank-tab-tally {
+    background: #771f19;
+    color: #fff0cf;
+    border-color: #f7bc78;
+  }
+  .rank-tab-tally.dealt {
+    border-bottom: 3px double #f7bc78;
+  }
+}

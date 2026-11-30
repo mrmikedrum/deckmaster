@@ -9,7 +9,7 @@ import type { Card, TableModel } from "../model";
 import * as play from "../play";
 import type { Carried } from "../play";
 import type { FocusTop, HighlightRequest, HighlightTone, MomentView, SceneFrame, SceneReport } from "../scene/stage/types";
-import { focusTopOf, isOpen, sheetFocusOf, tableTop } from "./focus";
+import { focusTopOf, isOpen, sheetFocusOf, tableTop, top } from "./focus";
 import { feedWidthOf, platesOf, seatFocusOf } from "./seats";
 import { chipViewsOf, handSheetOf, inspectorOf, menuOf, mulliganOf, siftViewOf, stackRowsOf } from "./layers";
 import { sceneHas } from "./moments";
@@ -152,6 +152,37 @@ function looksOf(s: AppState, model: TableModel | null): Map<CardId, CardLook> {
   return looks;
 }
 
+/** Collect nameplate subjects for the uppermost focus, including outside-caster targets. */
+function plateFocus(s: AppState): readonly string[] | undefined {
+  const focus = top(s.focus), model = s.model;
+  if (!focus || !model) return undefined;
+  const seats = new Set<string>();
+  const add = (seat: string | null | undefined) => { if (seat) seats.add(seat); };
+  const card = (id: CardId) => add(model.cards.get(id)?.controller);
+  add(focus.seat);
+  if (focus.card !== null) card(focus.card);
+  if (focus.group) {
+    const group = s.plan?.hits.groups.find((g) => g.id === focus.group);
+    add(group?.seat);
+    if (!group && focus.group.startsWith("zone:")) add(focus.group.split(":")[2]);
+  }
+  if (focus.layer === "stack") {
+    for (const item of model.stack) {
+      add(item.controller);
+      for (const target of item.targets) {
+        if ("seat" in target) add(target.seat);
+        else card(target.card);
+      }
+    }
+  }
+  if (focus.layer === "sheet") {
+    const marks = play.present(s.play).board.marks;
+    for (const seat of marks.seats.keys()) add(seat);
+    for (const id of marks.cards.keys()) card(id);
+  }
+  return [...seats];
+}
+
 /** The chrome's view. `scene` is this commit's scene report, when the scene drew first: a held card it took over in
  * this commit is let go in this same commit. */
 export function chromeView(s: AppState, scene: SceneReport | null = null, measure?: (text: string, font: string) => number): ChromeView {
@@ -168,6 +199,8 @@ export function chromeView(s: AppState, scene: SceneReport | null = null, measur
   const combatPrototype = model && s.combatDesign && tableTop(f)?.layer === "clash"
     ? combatPrototypeOf(model, s.plan?.combat ?? null, board.marks.cards, s.combatDesign, controls.mayAnswer && s.session.decision?.kind === "block", s.combatArrows)
     : null;
+  const positionalRanks = s.combatDesign === "ranks" && s.combatArrows === "red";
+  const focusSeats = positionalRanks ? plateFocus(s) : undefined;
   return {
     commit: s.commit,
     viewport: s.viewport,
@@ -198,6 +231,8 @@ export function chromeView(s: AppState, scene: SceneReport | null = null, measur
     plates: model ? withTallies(platesOf(model, s.plan, board.marks.seats, s.viewport, measure, castable(model, s.session.decision)), model, combatPrototype ? null : s.plan) : [],
     clash: model && !s.combatDesign ? clashViewOf(model, s.plan) : null,
     ...(combatPrototype ? { combatPrototype } : {}),
+    ...(positionalRanks ? { positionalRanks } : {}),
+    ...(focusSeats ? { focusSeats } : {}),
     seatFocus: model && seatOpen ? seatFocusOf(model, seatOpen) : null,
   };
 }

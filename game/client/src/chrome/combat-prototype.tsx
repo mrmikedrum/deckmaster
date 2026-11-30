@@ -2,6 +2,7 @@
 import type { JSX } from "preact";
 import { useState } from "preact/hooks";
 import { FlowJoint, PlaneOrigin, PlaneTarget, PlaneBanner, planeOf } from "./combat-plane";
+import { RankArrow, RankMark } from "./combat-ranks";
 import { Icon } from "./plates";
 import type { Send } from "./send";
 import type { CombatCrest, CombatFighter, CombatFront, CombatPairing, CombatPlane, CombatPrototypeView } from "./view";
@@ -335,6 +336,109 @@ function Duel({ lanes, resolved }: { lanes: readonly Lane[]; resolved: boolean }
   );
 }
 
+function PositionedRanks({ view, send }: { view: CombatPrototypeView; send: Send }): JSX.Element {
+  const dense = view.fronts.reduce((n, f) => n + f.pairings.length, 0) > 6;
+  const ranks = view.fronts.map((front) => ({ front, columns: columnsOf(front.pairings, dense, view.resolved) }));
+  const columns = ranks.flatMap((f) => f.columns);
+  const breaches = (p: CombatPairing) =>
+    p.blocked && (p.dealt > 0 || (!view.resolved && p.attacker.keywords.includes("Trample")));
+  const narrow = columns.filter((c) => c.compact).length;
+  const units = columns.reduce((n, c) => n + (c.compact ? 0 : Math.max(1, c.pair.blockers.length)), 0);
+  return (
+    <section
+      class={`combat-prototype combat-position${view.choosingBlocks ? " choosing-blocks" : ""}`}
+      aria-label="Combat"
+      style={{
+        "--rank-units": Math.max(1, units),
+        "--rank-compact": narrow,
+        "--rank-columns": columns.length,
+        "--rank-breaches": columns.filter((c) => breaches(c.pair)).length,
+      }}
+    >
+      <button class="combat-close" type="button" aria-label="Dismiss combat" onClick={() => send({ t: "dismiss" })}>
+        ✕
+      </button>
+      <div class="rank-fronts">
+        {ranks.map(({ front, columns: lanes }) => (
+          <div
+            class={`rank-front${!front.incoming && !view.outgoing ? " spectating" : ""}`}
+            key={front.key}
+            aria-label={front.target}
+            data-rank-front={front.key}
+          >
+            <div class="rank-front-heading">
+              {front.targetCard ? (
+                <div class="rank-walker" data-combat-card={front.targetCard.id}>
+                  {front.targetCard.image ? <img src={front.targetCard.image} alt="" /> : null}
+                  <span>{front.targetCard.name}</span>
+                </div>
+              ) : ranks.length > 1 ? (
+                <span>{front.target}</span>
+              ) : null}
+            </div>
+            <div
+              class={`rank-lanes${view.outgoing ? " ascending" : ""}`}
+              data-direction={view.outgoing ? "up" : "down"}
+            >
+              {lanes.map(({ pair, compact, count }) => {
+                const breach = breaches(pair);
+                return (
+                  <div
+                    key={pair.attacker.id}
+                    class={`rank-lane${compact ? " compact" : ""}`}
+                    data-attacker-count={count}
+                    style={{
+                      "--rank-blockers": Math.max(1, pair.blockers.length),
+                      "--rank-breach": breach ? "34px" : "0px",
+                    }}
+                  >
+                    <div class="rank-attacker">
+                      <Face card={pair.attacker} symbols />
+                    </div>
+                    <div class={`rank-trajectory ${pair.blocked ? "blocked" : "unblocked"}`}>
+                      {pair.blockers.length > 1 ? (
+                        <span class="rank-staves">
+                          {pair.blockers.map((b) => (
+                            <RankArrow key={b.id} />
+                          ))}
+                        </span>
+                      ) : (
+                        <RankArrow />
+                      )}
+                      <RankMark pair={pair} resolved={view.resolved} count={count} />
+                    </div>
+                    {pair.blockers.length ? (
+                      <div class="rank-blockers combat-blockers">
+                        {pair.blockers.map((b) => (
+                          <Face key={b.id} card={b} symbols />
+                        ))}
+                      </div>
+                    ) : null}
+                    {breach ? (
+                      <div
+                        class={`rank-breach${pair.dealt ? " connected" : " potential"}`}
+                        aria-label={pair.dealt ? `${pair.dealt} damage through` : "Possible trample"}
+                      >
+                        <RankArrow />
+                        <span>{pair.dealt ? `✦${pair.dealt}` : "?"}</span>
+                      </div>
+                    ) : null}
+                    {pair.attacker.keywords.some((k) => k !== "Trample") ? (
+                      <span class="rank-strike">
+                        {pair.attacker.keywords.filter((k) => k !== "Trample").join(" · ")}
+                      </span>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function CombatPrototype({ view, send }: { view: CombatPrototypeView; send: Send }): JSX.Element {
   const plane = view.design === "ranks" ? planeOf(view.arrows) : undefined;
   const symbols = view.design === "ranks" && view.arrows !== "today";
@@ -344,6 +448,7 @@ export function CombatPrototype({ view, send }: { view: CombatPrototypeView; sen
   const [wanted, setPage] = useState(0);
   const page = Math.min(wanted, pages - 1);
   const shown = symbols ? lanes : lanes.slice(page * pageSize, (page + 1) * pageSize);
+  if (view.design === "ranks" && view.arrows === "red") return <PositionedRanks view={view} send={send} />;
 
   return (
     <section

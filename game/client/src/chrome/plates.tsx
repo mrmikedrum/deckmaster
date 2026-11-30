@@ -8,6 +8,7 @@ import { useMemo, useRef } from "preact/hooks";
 import type { CardId } from "../protocol";
 import { SEAT_GLYPHS } from "../theme";
 import type { GlyphPart } from "../theme";
+import type { RankPlate } from "./combat-ranks";
 import type { Send } from "./send";
 import { Close, onScrim } from "./sheet";
 import type { IconKind, PickedCard, PlateView, SeatFocusView } from "./view";
@@ -111,22 +112,32 @@ function Portrait({ card, seat, mine, send }: { card: PickedCard & { readonly ca
  * of another kind (a menu, a sheet, the inspector): a plate answers decisions, so it is reached only from the table or
  * from the nameplate focus, where another plate is the way to another seat.
  */
-export function Plates({ plates, open, inert, send }: { plates: readonly PlateView[]; open: string | null; inert: boolean; send: Send }): JSX.Element {
+export function Plates({ plates, open, inert, send, focus, rankPlates, chooseRank }: {
+  plates: readonly PlateView[]; open: string | null; inert: boolean; send: Send;
+  focus?: ReadonlySet<string> | undefined;
+  rankPlates?: ReadonlyMap<string, RankPlate>;
+  chooseRank?: (seat: string) => void;
+}): JSX.Element {
   return (
-    <div class="l-plates" inert={inert}>
+    <div class={`l-plates${rankPlates ? " rank-nameplates" : ""}`} inert={inert}>
       {plates.map((p) => {
+        const rank = rankPlates?.get(p.seat);
+        const subdued = !p.mine && !!focus && !focus.has(p.seat) && !rank && !p.ring;
+        const lit = !p.mine && !!focus?.has(p.seat);
         const waiting = (p.commanders ?? []).map((c) => `, ${c.name} ${WORD.command}`).join("");
         const said = p.out ? `${p.name}, out of the game` : `${p.name}, ${p.life} life, ${p.icons.map((i) => `${i.figure} ${WORD[i.kind]}`).join(", ")}${waiting}${p.tally ? `, ${p.tally.figure.slice(1)} unblocked` : ""}`;
         return (
           <button
             key={p.seat}
             type="button"
-            class={["l-plate", p.mine ? "mine" : "", p.active ? "turn" : "", p.ring ?? "", p.out ? "out" : "", p.attacking ? "attacking" : "", open === p.seat ? "open" : ""].filter(Boolean).join(" ")}
+            class={["l-plate", p.mine ? "mine" : "", p.active ? "turn" : "", p.ring ?? "", p.out ? "out" : "", p.attacking ? "attacking" : "", open === p.seat ? "open" : "", subdued ? "focus-subdued" : "", lit ? "focus-involved" : "", rank?.active ? "rank-tab-active" : rank ? "rank-tab-available" : ""].filter(Boolean).join(" ")}
             data-plate={p.seat}
             data-place={p.place}
             data-fk={`plate:${p.seat}`}
-            aria-label={said}
-            aria-expanded={open === p.seat}
+            aria-label={rank ? `${p.name}, ${p.life} life, combat ${rank.total} ${rank.resolved ? "dealt" : "unblocked"}` : said}
+            aria-pressed={rank ? rank.active : undefined}
+            aria-expanded={rank ? undefined : open === p.seat}
+            data-rank-tab={rank ? p.seat : undefined}
             style={`left:${p.x}px;top:${p.y}px;${p.mine ? "transform:translate(-50%,-100%);" : ""}--u:${p.unit}px;--seat:var(--seat-${p.place})`}
             onClick={(e) => {
               // My graveyard and exile counts open those zones directly.
@@ -138,6 +149,8 @@ export function Plates({ plates, open, inert, send }: { plates: readonly PlateVi
                 if (cmd.dataset["dragged"]) return void delete cmd.dataset["dragged"];
                 if (cmd.dataset["cmd"]) return send({ a: "tap", on: { card: Number(cmd.dataset["cmd"]) as CardId } });
               }
+              // An offered engine target still uses its nameplate click. Its combat tally can switch the local tab.
+              if (rank && (!p.ring || (e.target as Element).closest?.(".rank-tab-tally"))) return chooseRank?.(p.seat);
               send(p.out ? { t: "seat", seat: p.seat } : { a: "tap", on: { group: p.group as never, members: [] } });
             }}
           >
@@ -161,6 +174,9 @@ export function Plates({ plates, open, inert, send }: { plates: readonly PlateVi
                 </span>
               )}
             </span>
+            {rank ? (
+              <span class={`rank-tab-tally${rank.resolved ? " dealt" : ""}`}><Icon kind="power" /><b>{rank.total}</b></span>
+            ) : null}
             {p.icons.length ? (
               <span class="tab">
                 {p.icons.map((i) => (
