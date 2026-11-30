@@ -452,7 +452,8 @@ export class StageRenderer {
       const ph = (m.geometry as unknown as { parameters?: { height: number } }).parameters?.height ?? 1;
       const top = at(0, ph / 2, m), foot = at(0, -ph / 2, m), tall = Math.hypot(top[0] - foot[0], top[1] - foot[1]);
       if (tall < 1e-3) return;
-      const k = (tag.want * tag.h) / Math.max(...tag.fonts) / tall;
+      // Reserve a fraction of a pixel for perspective as a sign is moved along its plane.
+      const k = ((tag.want + 0.2) * tag.h) / Math.max(...tag.fonts) / tall;
       m.scale.x *= k;
       m.scale.y *= k;
       if (tag.foot !== undefined) {
@@ -468,8 +469,7 @@ export class StageRenderer {
    * other card's name strip and foot: slid along their row by up to a quarter of a card, at their size, then smaller
    * while every line holds the floor's 11 px; a two-line sign then on one line (its second line would cross the floor
    * first), at its size and at the floor; and failing all, its count as a chip on its card's face (`SIGN_ALTS`), which
-   * cannot meet anything. Never drawn where it meets another. (A pile's title is placed by the stage's ledger, labels.ts;
-   * these are known only once drawn.)
+   * cannot meet anything. Pile tabs start where the stage's ledger put them and use the same fallback.
    */
   private settleSigns(): void {
     const cam = this.host.camera, size = this.host.size;
@@ -505,13 +505,12 @@ export class StageRenderer {
         const g = front.geometry;
         g.computeBoundingBox();
         const b = g.boundingBox!, z = (b.min.z + b.max.z) / 2, y0 = b.min.y, y1 = b.max.y, d = (y1 - y0) / 6;
-        fixed.push({ id, box: boxOf([at(b.min.x, y1 - d, z, front), at(b.max.x, y1, z, front)]) });
-        fixed.push({ id, box: boxOf([at(b.min.x, y0, z, front), at(b.max.x, y0 + d, z, front)]) });
+        for (const y of [y1 - d, y0]) fixed.push({ id, box: boxOf([at(b.min.x, y, z, front), at(b.max.x, y, z, front), at(b.min.x, y + d, z, front), at(b.max.x, y + d, z, front)]) });
       }
       e.view.group.traverse((o) => {
         const tag = o.userData[LABEL] as LabelTag | undefined, m = o as Mesh;
         if (!tag || !m.isMesh || !m.visible) return;
-        if (tag.foot === undefined && tag.want) signs.push({ id, m, tag });
+        if (tag.want) signs.push({ id, m, tag });
         else fixed.push({ id, box: planeBox(m) });
       });
     }

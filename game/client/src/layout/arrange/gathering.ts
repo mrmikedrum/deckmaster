@@ -416,17 +416,42 @@ export function gathering(input: GatherInput): Gathering {
   ];
   const width = widthOf(laid, kept, more.length ? m.wide(feet.atk) + CLASH.wingGap * u : 0);
   const visible = wingsOf(kept);
-  // Keep the same readable step and formation. Where it can slide clear of background faces, use that room.
-  const occupied = plans.filter((p) => p.seat !== perspective).flatMap((p) => seatShapes(proj, p, false))
-    .filter((s) => s.kind !== "plate" && !s.members.every((id) => want.has(id) || attacked.has(id)))
-    .map((s) => bounds(s.face));
   const left = cx0 - width / 2;
-  const top = farRow ? feet.far - m.tall(feet.far) : feet.atk - m.tall(feet.atk);
-  const foot = nearRow ? feet.near : feet.atk;
-  const clear = (l: number) => occupied.every((b) => b.l >= l + width || b.r <= l || b.t >= foot || b.b <= top);
-  const free = occupied.flatMap((b) => [b.l - width, b.r]).filter((l) => l >= area.l && l + width <= area.r)
-    .sort((a, b) => Math.abs(a - left) - Math.abs(b - left));
-  let x = clear(left) ? left : (free.find(clear) ?? left);
+  let x = left;
+  if (kept.length >= 4 && !more.length) {
+    // Slide a wide formation as a unit so it takes the least room over the cards still on their pages.
+    const occupied = plans.filter((p) => p.seat !== perspective).flatMap((p) => seatShapes(proj, p, false))
+      .filter((s) => s.kind !== "plate" && !s.members.every((id) => want.has(id) || attacked.has(id)))
+      .map((s) => bounds(s.face));
+    const covers: ReturnType<typeof bounds>[] = [];
+    const cover = (x: number, y: number, w: number) => covers.push(bounds(quadAt(x, y, w, m.tall(y))));
+    let at = left;
+    for (const w of visible) {
+      const ww = wingWidth(laid, w, visible.length), start = at;
+      at += (ww - colsWidth(laid, w)) / 2;
+      for (const f of w.fs) {
+        const sw = span(laid, f), mid = at + sw / 2;
+        cover(mid, feet.atk, m.wide(feet.atk));
+        for (const row of ["near", "far"] as const) {
+          const n = f.bs.filter((b) => blockSide(b) === row).length;
+          if (n) cover(mid, feet[row], n * m.wide(feet[row]) + (n - 1) * g);
+        }
+        at += sw + CLASH.columnGap * u;
+      }
+      at = start + ww + CLASH.wingGap * u;
+    }
+    const score = (dx: number) => occupied.reduce((sum, b) => sum + covers.reduce((loss, c) => {
+      const overlap = Math.max(0, Math.min(b.r, c.r + dx) - Math.max(b.l, c.l + dx)) * Math.max(0, Math.min(b.b, c.b) - Math.max(b.t, c.t));
+      return loss + overlap / ((b.r - b.l) * (b.b - b.t));
+    }, 0), 0);
+    let best = score(0);
+    for (let d = 8 * u; left - d >= area.l || left + d + width <= area.r; d += 8 * u)
+      for (const dx of [-d, d]) {
+        if (left + dx < area.l || left + dx + width > area.r) continue;
+        const loss = score(dx) + 0.003 * d / u;
+        if (loss < best) [best, x] = [loss, left + dx];
+      }
+  }
   // Each wing's total counts every one of its attackers, those waiting in "more" too.
   const wingKey = (f: Formation) => `${f.from}>${defKey(f.defender)}`;
   const totals = new Map<string, number>();

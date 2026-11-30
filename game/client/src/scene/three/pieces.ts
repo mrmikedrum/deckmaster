@@ -405,8 +405,8 @@ class UnitView implements PieceView {
       this.ground.group.add(this.dice.group);
     }
     this.dice?.set(counted ? v.shown : 0);
-    // A mixed pile whose title gave way (no room on screen) shows its count as a chip on its face.
-    const chip = (d.title === null || d.label === null) && v.shown > 1 && !well && !counted;
+    // The tab can give way to the count chip when its projected bounds crowd another label or face.
+    const chip = v.shown > 1 && !well && !counted;
     const key = `${d.tapNote ?? ""}|${d.title ?? ""}|${d.label ? `${d.label.name}|${d.label.px}|${d.label.slide}` : ""}|${turned}|${d.chips.map((c) => c.text + c.sub).join(",")}|${chip ? v.shown : ""}|${!!well}`;
     if (key === this.key) return;
     this.key = key;
@@ -426,6 +426,10 @@ class UnitView implements PieceView {
       chip.mesh.position.set(SIZE.chipAt.x - i * SIZE.chipStep, SIZE.chipAt.y, SIZE.chipAt.z);
       this.cards[0]!.obj.body.add(chip.mesh);
       this.chips.push(chip);
+      if (this.sign && i === d.chips.length) {
+        chip.mesh.visible = false;
+        this.sign.mesh.userData[SIGN_ALTS] = { line: null, chip: chip.mesh } satisfies SignAlts;
+      }
     });
   }
 
