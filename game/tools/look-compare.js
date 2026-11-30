@@ -5,6 +5,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFileSync, spawnSync } = require("node:child_process");
 const { chromium } = require("playwright");
+const { dataURL, imagePair } = require("./look-images.js");
+const { reviewFrames } = require("./packet.js");
 
 const REPO = path.resolve(__dirname, "../..");
 const ROOT = path.join(REPO, ".deckmaster/look");
@@ -12,7 +14,6 @@ const NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
 const SAFE_PATH = /^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9]+)?$/;
 const PUBLISH_LIMIT = 5 * 1024 * 1024;
 const VIDEO_LIMIT = 650_000;
-const GIF_LIMIT = 290_000;
 
 function run(command, args, options) {
   return execFileSync(command, args, { cwd: REPO, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], ...options }).trim();
@@ -31,63 +32,6 @@ function requireMatching(before, after, kind) {
 function packetPath(dir, file) {
   if (typeof file !== "string" || !SAFE_PATH.test(file)) throw new Error("Invalid path in look packet");
   return path.join(dir, file);
-}
-
-async function imagePair(page, before, after, dest, byteLimit = Infinity) {
-  const images = [before, after].map(file => {
-    const type = file.endsWith(".png") ? "png" : "jpeg";
-    return `data:image/${type};base64,${fs.readFileSync(file).toString("base64")}`;
-  });
-  const { jpeg, changed } = await page.evaluate(async ({ images, byteLimit }) => {
-    const [left, right] = await Promise.all(images.map(async src => {
-      const image = new Image();
-      image.src = src;
-      await image.decode();
-      return image;
-    }));
-    const canvas = document.createElement("canvas");
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    let changed = left.width !== right.width || left.height !== right.height;
-    if (!changed) {
-      canvas.width = left.width;
-      canvas.height = left.height;
-      const pixels = image => {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(image, 0, 0);
-        return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-      };
-      const a = pixels(left), b = pixels(right);
-      // Judge each channel at native resolution so a small label edit can register.
-      for (let i = 0; i < a.length; i++) {
-        if (Math.abs(a[i] - b[i]) > 12) {
-          changed = true;
-          break;
-        }
-      }
-    }
-
-    const bar = 36;
-    for (const width of [1000, 850, 725, 600, 500, 400, 320, 240]) {
-      const heights = [left, right].map(image => Math.round(image.height * width / image.width));
-      canvas.width = 2 * width;
-      canvas.height = bar + Math.max(...heights);
-      ctx.fillStyle = "#18191b";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = "#fff";
-      ctx.font = "bold 18px sans-serif";
-      ctx.fillText("BEFORE", 14, 25);
-      ctx.fillText("AFTER", width + 14, 25);
-      ctx.drawImage(left, 0, bar, width, heights[0]);
-      ctx.drawImage(right, width, bar, width, heights[1]);
-      const jpeg = canvas.toDataURL("image/jpeg", 0.72).split(",")[1];
-      if (!changed || jpeg.length * 0.75 <= byteLimit) return { jpeg, changed };
-    }
-    return { changed };
-  }, { images, byteLimit });
-  if (!jpeg) throw new Error(`${path.basename(dest)}: JPEG exceeds its evidence budget`);
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.writeFileSync(dest, Buffer.from(jpeg, "base64"));
-  return changed;
 }
 
 function requireFile(dir, file, side) {
@@ -134,50 +78,118 @@ function packetPairs(dirs, base, next) {
     for (const sheet of reviews[0]) {
       const sources = [left, right].map((clip, i) =>
         requireFile(dirs[i], `${path.dirname(clip.review)}/${sheet}`, sides[i]));
-      if (comparable) images.push({ file: `motion/${name}/review/${sheet}`, sources });
+      if (comparable) images.push({ file: `motion/${name}/review/${sheet}`, sources, clip: name, sheet });
     }
     const inputs = [left, right].map((clip, i) => clipInput(dirs[i], clip, sides[i]));
     if (Boolean(inputs[0]) !== Boolean(inputs[1])) {
       throw new Error(`Clip source for ${name} is missing from ${inputs[0] ? "AFTER" : "BEFORE"}`);
     }
-    return { name, comparable, inputs };
+    const tracks = [left, right].map((clip, i) => {
+      const file = packetPath(dirs[i], path.join(path.dirname(path.dirname(clip.review)), "track.json"));
+      return fs.existsSync(file) ? reviewFrames(JSON.parse(fs.readFileSync(file, "utf8"))) : null;
+    });
+    return { name, comparable, inputs, tracks };
   });
   return { images, clips };
 }
 
-function compareVideo(name, before, after, out) {
-  const video = `motion/${name}/clip.mp4`;
-  const animation = `motion/${name}/clip.gif`;
-  const mp4 = path.join(out, video), gif = path.join(out, animation);
+function ffmpeg(args) {
+  return run("ffmpeg", ["-nostdin", "-y", "-loglevel", "error", "-filter_complex_threads", "2", ...args]);
+}
+
+function extractFrames(clip, dir) {
+  return clip.inputs.map((input, i) => {
+    if (input.length > 2) return path.dirname(input.at(-1));
+    const dest = path.join(dir, `${clip.name}-${i}`);
+    fs.mkdirSync(dest);
+    ffmpeg([...input, "-q:v", "2", "-start_number", "0", path.join(dest, "%03d.jpg")]);
+    return dest;
+  });
+}
+
+const frameFiles = (dirs, number) => dirs.map(dir => path.join(dir, `${String(number).padStart(3, "0")}.jpg`));
+
+function sheetGrid(clip, beat) {
+  const lists = clip.tracks.map(track => track?.[beat]);
+  if (lists.some(list => !list?.length)) return null;
+  const aligned = lists[0].filter(n => lists[1].includes(n));
+  return {
+    rows: lists.map(list => Math.ceil(list.length / 3)),
+    frames: aligned.map(n => ({ number: `#${n}`, slots: lists.map(list => list.indexOf(n)) })),
+  };
+}
+
+function compareVideo(name, inputs, area, out) {
+  const video = `motion/${name}/clip.mp4`, mp4 = path.join(out, video);
   fs.mkdirSync(path.dirname(mp4), { recursive: true });
-  const label = text => `pad=ceil(iw/2)*2:ceil(ih/2)*2+36:0:36:color=0x18191b,drawtext=text=${text}:x=14:y=9:fontsize=18:fontcolor=white,setsar=1`;
-  const stack = `[left]${label("BEFORE")}[l];[right]${label("AFTER")}[r];[l][r]hstack,scale=1600:-2[stack]`;
-  const graph = "[0:v]format=yuv420p,split[left][a];[1:v]format=yuv420p,split[right][b];" +
-    "[a][b]ssim=shortest=1:stats_file=-[similarity];" + stack;
-  const ffmpeg = args => run("ffmpeg", ["-nostdin", "-y", "-loglevel", "error", "-filter_complex_threads", "2", ...args]);
-  let stats;
-  for (const crf of [30, 34, 38, 42, 46, 50]) {
-    stats = ffmpeg(["-progress", "pipe:1", ...before, ...after, "-filter_complex", graph,
-      "-map", "[stack]", "-c:v", "libx264", "-crf", String(crf), "-pix_fmt", "yuv420p", "-movflags", "+faststart", mp4,
-      "-map", "[similarity]", "-f", "null", "-"]);
-    if (fs.statSync(mp4).size <= VIDEO_LIMIT) break;
+  const crop = `crop=${area.w}:${area.h}:${area.x}:${area.y}:exact=1`;
+  const label = text => `${crop},pad=ceil(iw/2)*2:ceil(ih/2)*2+36:0:36:color=0x18191b,drawtext=text=${text}:x=14:y=9:fontsize=18:fontcolor=white,setsar=1`;
+  for (const width of [Infinity, 1280, 960, 640, 480, 320]) {
+    const scale = Number.isFinite(width) ? `,scale=w='min(iw,${width})':h=-2` : "";
+    const graph = `[0:v]${label("BEFORE")}[l];[1:v]${label("AFTER")}[r];[l][r]hstack${scale}`;
+    for (const crf of [30, 38, 46]) {
+      ffmpeg([...inputs.flat(), "-filter_complex", graph, "-c:v", "libx264", "-crf", String(crf),
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart", mp4]);
+      if (fs.statSync(mp4).size <= VIDEO_LIMIT) return video;
+    }
   }
-  if (fs.statSync(mp4).size > VIDEO_LIMIT) throw new Error(`${name}: comparison MP4 exceeds its evidence budget`);
+  throw new Error(`${name}: comparison MP4 exceeds its evidence budget`);
+}
 
-  // Compare the aligned frames. The stack holds the last frame of the shorter input.
-  const scores = [...stats.matchAll(/\bAll:([\d.]+)/g)];
-  const frames = [...stats.matchAll(/^frame=\s*(\d+)$/gm)].at(-1);
-  if (!scores.length || !frames) throw new Error(`${name}: FFmpeg did not report frame comparisons`);
-  const changed = Number(frames[1]) !== scores.length || scores.some(([, score]) => Number(score) < 0.9999);
-  if (!changed) return { name: `motion/${name}`, changed, video };
+function strongestFrame(clip) {
+  const stats = ffmpeg([...clip.inputs.flat(), "-filter_complex", "ssim=shortest=1:stats_file=-", "-f", "null", "-"]);
+  const scores = [...stats.matchAll(/n:(\d+).*?\bAll:([\d.]+)/g)];
+  if (!scores.length) throw new Error(`${clip.name}: FFmpeg did not report frame comparisons`);
+  const lowest = scores.reduce((a, b) => Number(a[2]) <= Number(b[2]) ? a : b);
+  return Number(lowest[2]) < 1 ? Number(lowest[1]) - 1 : null;
+}
 
-  for (const width of [440, 360, 280, 220, 160]) {
-    // Play the full sequence at twice speed so the last beat is visible too.
-    ffmpeg(["-i", mp4, "-filter_complex",
-      `setpts=PTS/2,fps=5,scale=${width}:-2:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse`, "-loop", "0", gif]);
-    if (fs.statSync(gif).size <= GIF_LIMIT) return { name: `motion/${name}`, changed, video, animation };
+function evidenceFiles(items) {
+  return items.flatMap(item => [...(item.crops ?? []).map(crop => crop.file), item.image, item.video].filter(Boolean));
+}
+
+function evidenceMarkdown(items, prefix = "") {
+  const lines = [];
+  for (const item of items.filter(item => item.crops?.length || item.video)) {
+    lines.push(`### ${item.name}`);
+    for (const { file, frame, position: [x, y] } of item.crops ?? []) {
+      const caption = `${item.name}${frame ? ` frame ${frame}` : ""} · ${x}% from left, ${y}% from top`;
+      lines.push(caption, `![${caption}](${prefix}${file})`);
+    }
+    if (item.image) lines.push(`![${item.name} overview](${prefix}${item.image})`);
+    if (item.video) lines.push(`[Cropped side-by-side MP4](${prefix}${item.video})`);
   }
-  throw new Error(`${name}: comparison animation exceeds its evidence budget`);
+  const pixels = items.filter(item => item.pixelOnly);
+  if (pixels.length) lines.push("### Pixel-only differences", pixels.map(item => `- ${item.name}`).join("\n"));
+  return lines;
+}
+
+async function fitEvidence(page, out, items) {
+  const files = evidenceFiles(items);
+  const size = () => files.reduce((total, file) => total + fs.statSync(path.join(out, file)).size, 0);
+  if (size() <= PUBLISH_LIMIT) return;
+  const originals = files.filter(file => file.endsWith(".jpg")).map(file => ({
+    dest: path.join(out, file), isCrop: /-crop-\d+\.jpg$/.test(file), src: dataURL(path.join(out, file)),
+  }));
+  for (const quality of [0.76, 0.62, 0.48, 0.34, 0.24]) {
+    for (const { dest, isCrop, src } of originals) {
+      const jpeg = await page.evaluate(async ({ src, isCrop, quality }) => {
+        const image = new Image();
+        image.src = src;
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        const scale = isCrop ? 1 : Math.min(1, 1200 / image.width);
+        canvas.width = Math.round(image.width * scale);
+        canvas.height = Math.round(image.height * scale);
+        canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL("image/jpeg", isCrop ? quality : 0.55).split(",")[1];
+      }, { src, isCrop, quality });
+      const bytes = Buffer.from(jpeg, "base64");
+      if (bytes.length < fs.statSync(dest).size) fs.writeFileSync(dest, bytes);
+    }
+    if (size() <= PUBLISH_LIMIT) return;
+  }
+  throw new Error("Changed evidence exceeds 5 MiB");
 }
 
 function originSlug() {
@@ -214,8 +226,8 @@ function pushEvidence(git, dir, pr) {
 }
 
 function publish(out, pr, items) {
-  const changed = items.filter(item => item.changed);
-  if (!changed.length) {
+  const files = evidenceFiles(items);
+  if (!files.length && !items.some(item => item.pixelOnly)) {
     console.log("No visual changes to publish.");
     return;
   }
@@ -223,7 +235,6 @@ function publish(out, pr, items) {
   // Checkout-scoped gh credentials can live on the main checkout of a linked worktree.
   const common = run("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   const ghDir = path.basename(common) === ".git" ? path.dirname(common) : REPO;
-  const files = changed.flatMap(item => [item.image, item.animation, item.video].filter(Boolean));
   const size = files.reduce((bytes, file) => bytes + fs.statSync(path.join(out, file)).size, 0);
   if (size > PUBLISH_LIMIT) throw new Error("Changed evidence exceeds 5 MiB");
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "look-evidence-"));
@@ -239,17 +250,12 @@ function publish(out, pr, items) {
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.copyFileSync(path.join(out, file), dest);
     }
-    const sha = pushEvidence(git, dir, pr);
-
-    const raw = `https://raw.githubusercontent.com/${repo}/${sha}/${dir}`;
-    const body = ["## Look comparison"];
-    for (const { name, image, video, animation } of changed) {
-      body.push(`### ${name}`, `![${name} before and after](${raw}/${image || animation})`);
-      if (video) body.push(`[Side-by-side MP4](${raw}/${video})`);
-    }
+    const sha = files.length ? pushEvidence(git, dir, pr) : null;
+    const raw = `https://raw.githubusercontent.com/${repo}/${sha}/${dir}/`;
+    const body = ["## Look comparison", ...evidenceMarkdown(items, raw)];
     const comment = path.join(temp, "comment.md");
     fs.writeFileSync(comment, body.join("\n\n") + "\n");
-    console.log(`Evidence commit: ${sha} · ${size} bytes`);
+    if (sha) console.log(`Evidence commit: ${sha} · ${size} bytes`);
     console.log(run("gh", ["pr", "comment", pr, "--repo", repo, "--body-file", comment], { cwd: ghDir }));
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
@@ -267,9 +273,6 @@ async function main() {
   const [base, next] = dirs.map(dir => JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")));
   const { images, clips } = packetPairs(dirs, base, next);
   const ffmpeg = spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status === 0;
-  const videoCount = ffmpeg ? clips.filter(clip => clip.comparable && clip.inputs[0]).length : 0;
-  const jpegLimit = pr ? Math.floor((PUBLISH_LIMIT - videoCount * (VIDEO_LIMIT + GIF_LIMIT)) / Math.max(images.length, 1)) : Infinity;
-  if (jpegLimit <= 0) throw new Error("Clips exceed the available evidence budget");
   const comparison = `${before}-vs-${after}`;
   const root = path.join(ROOT, "compare");
   const out = path.join(root, comparison);
@@ -277,42 +280,80 @@ async function main() {
   const stage = fs.mkdtempSync(path.join(root, ".compare-"));
   try {
     const items = [];
+    const temp = fs.mkdtempSync(path.join(stage, ".frames-"));
     const browser = await chromium.launch();
     try {
       const page = await browser.newPage();
-      for (const { file, sources } of images) {
-        const image = file.replace(/\.(?:png|jpg)$/, ".jpg");
-        const changed = await imagePair(page, ...sources, path.join(stage, image), jpegLimit);
-        items.push({ name: file.slice(0, file.lastIndexOf(".")), image, changed });
+      for (const clip of clips) {
+        if (clip.comparable && clip.inputs[0] && (ffmpeg || clip.inputs.every(input => input.length > 2))) {
+          clip.frames = extractFrames(clip, temp);
+        }
       }
+      for (const { file, sources, clip, sheet } of images) {
+        const name = file.slice(0, file.lastIndexOf("."));
+        const gridMatch = sheet?.match(/^b(\d+)-(screen|zoom-.*)\.jpg$/);
+        const screen = gridMatch?.[2] === "screen";
+        const motion = clips.find(entry => entry.name === clip);
+        const grid = gridMatch && sheetGrid(motion, Number(gridMatch[1]) - 1);
+        if (gridMatch && !grid?.frames.length) {
+          items.push({ name, skipped: "review frames could not be aligned" });
+          continue;
+        }
+        const frames = screen && motion.frames ? grid.frames.map(({ number, slots }) => ({
+          number: Number(number.slice(1)), slots, sources: frameFiles(motion.frames, Number(number.slice(1))),
+        })).filter(frame => frame.sources.every(file => fs.existsSync(file))) : undefined;
+        const result = await imagePair(page, sources, stage, `${name}.jpg`, { frames, grid });
+        items.push({ name, ...result });
+        if (frames?.length) {
+          for (const crop of result.crops) {
+            const score = crop.region.count / Math.sqrt(crop.area.w * crop.area.h);
+            if (!motion.best || score > motion.best.score) motion.best = { item: items.at(-1), score, area: crop.area };
+          }
+        }
+      }
+
+      for (const clip of clips) {
+        const { name, comparable, inputs } = clip;
+        const skipped = !comparable ? "motion viewports differ (sheets and video)" :
+          !ffmpeg ? "FFmpeg unavailable" : !inputs[0] ? "clip source missing" : null;
+        if (skipped) {
+          items.push({ name: `motion/${name}`, skipped });
+          continue;
+        }
+        if (!clip.best) {
+          const number = strongestFrame(clip);
+          if (number !== null) {
+            const name = `motion/${clip.name}/frame-${number}`;
+            const result = await imagePair(page, frameFiles(clip.frames, number), stage, `${name}.jpg`);
+            const item = { name, ...result };
+            items.push(item);
+            if (result.crops.length) clip.best = { item, area: result.crops[0].area };
+          }
+        }
+        if (clip.best) clip.best.item.video = compareVideo(name, inputs, clip.best.area, stage);
+        else items.push({ name: `motion/${name}` });
+      }
+      if (pr) await fitEvidence(page, stage, items);
     } finally {
       await browser.close();
+      fs.rmSync(temp, { recursive: true, force: true });
     }
 
-    for (const { name, comparable, inputs } of clips) {
-      const skipped = !comparable ? "motion viewports differ (sheets and video)" :
-        !ffmpeg ? "FFmpeg unavailable" : !inputs[0] ? "clip source missing" : null;
-      if (skipped) items.push({ name: `motion/${name}`, skipped });
-      else items.push(compareVideo(name, ...inputs, stage));
-    }
-
-    items.sort((a, b) => Number(Boolean(b.changed)) - Number(Boolean(a.changed)));
-    const lines = items.map(({ name, image, video, animation, changed, skipped }) => {
-      if (skipped) return `- ${name} · skipped (${skipped})`;
-      const links = [image && `[JPEG](${image})`, video && `[MP4](${video})`, animation && `[GIF](${animation})`].filter(Boolean);
-      return `- ${name} · ${changed ? "changed" : "unchanged"} · ${links.join(" · ")}`;
-    });
-    fs.writeFileSync(path.join(stage, "index.md"), [`# Look comparison · ${comparison}`, "", ...lines, ""].join("\n"));
+    const rest = items.filter(item => !item.crops?.length && !item.pixelOnly && !item.video)
+      .map(({ name, skipped }) => `- ${name} · ${skipped ? `skipped (${skipped})` : "unchanged"}`);
+    const lines = [`# Look comparison · ${comparison}`, ...evidenceMarkdown(items)];
+    if (rest.length) lines.push("### Unchanged or skipped", rest.join("\n"));
+    fs.writeFileSync(path.join(stage, "index.md"), lines.join("\n\n") + "\n");
     fs.rmSync(out, { recursive: true, force: true });
     fs.renameSync(stage, out);
-    console.log(`Comparison: ${path.relative(REPO, path.join(out, "index.md"))} · ${items.filter(item => item.changed).length} changed`);
+    console.log(`Comparison: ${path.relative(REPO, path.join(out, "index.md"))} · ${items.filter(item => item.crops?.length || item.video).length} changed`);
     if (pr) publish(out, pr, items);
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }
 }
 
-module.exports = { imagePair, packetPairs, pushEvidence };
+module.exports = { fitEvidence, packetPairs, pushEvidence };
 if (require.main === module) main().catch(error => {
   console.error(error.message);
   process.exitCode = 1;

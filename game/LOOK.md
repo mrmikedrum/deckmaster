@@ -39,12 +39,14 @@ npm run look:compare -- <before-round> <after-round>
 npm run look:compare -- <before-round> <after-round> --publish <PR-number>
 ```
 
-Open `.deckmaster/look/compare/<before>-vs-<after>/index.md` for the paired stills, review sheets
-and MP4s. Playwright renders the JPEG pairs. FFmpeg makes the videos and short GIF loops for changed clips.
-Both packets must contain the same stills, clips and review sheets.
+Open `.deckmaster/look/compare/<before>-vs-<after>/index.md` for marked change crops, followed by
+their overviews. Stills and source motion frames are cropped at their recorded resolution. Motion
+sheets compare matching frame numbers and show up to four distinct changes per sheet. FFmpeg decodes
+MP4 source frames and makes a cropped side-by-side video for each visibly changed clip. Small pixel
+differences are listed separately. Both packets must contain the same stills, clips and review sheets.
 Record a fresh baseline for motion when moving from an older 1180×820 packet to the 1210×834 viewport.
 With `--publish`, Git and authenticated `gh` push the changed evidence to the orphan `look-evidence`
-branch and add a PR comment with inline images and GIFs and links to the MP4s. Each publish uses
+branch and add a PR comment with inline crops and overviews plus links to the MP4s. Each publish uses
 a generated directory, keeps round names local, and budgets up to 5 MiB for media.
 
 ## Work the round

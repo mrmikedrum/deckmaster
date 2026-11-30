@@ -73,6 +73,17 @@ function windowFor(track, an, beat, nextBeat) {
   return { start, end, frames: [...pick].sort((a, b) => a - b).slice(0, 9) };
 }
 
+function beatWindows(track, an) {
+  const beats = track.beats.length ? track.beats : [{ frame: 0, label: "start" }];
+  return beats.map((beat, i) => ({
+    beat, ...windowFor(track, an, beat.frame, beats[i + 1]?.frame ?? track.frames.length),
+  }));
+}
+
+function reviewFrames(track) {
+  return beatWindows(track, analyse(track)).map(window => window.frames);
+}
+
 async function compose(page, spec) {
   return page.evaluate(async spec => {
     const load = src => new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = src; });
@@ -216,7 +227,7 @@ async function audits(page, track, dir, out) {
   return md;
 }
 
-module.exports = { audits, verdict, labelRows, floorFor, designUnit };
+module.exports = { audits, verdict, labelRows, floorFor, designUnit, reviewFrames };
 if (require.main === module) (async () => {
   const arg = process.argv[2] || "reels/latest";
   const clipDirs = fs.existsSync(path.join(arg, "track.json")) ? [arg] : fs.readdirSync(arg).map(d => path.join(arg, d)).filter(d => fs.existsSync(path.join(d, "track.json")));
@@ -239,9 +250,8 @@ if (require.main === module) (async () => {
     const an = analyse(track);
     const img = f => "data:image/jpeg;base64," + fs.readFileSync(path.join(dir, "frames", String(f).padStart(3, "0") + ".jpg")).toString("base64");
     const [VW, VH] = track.viewport, md = [`# ${track.clip}`, "", track.about, "", `${track.fps} fps, ${track.frames.length} frames. Images in this folder:`, ""];
-    const beats = track.beats.length ? track.beats : [{ frame: 0, label: "start" }];
-    for (let bi = 0; bi < beats.length; bi++) {
-      const b = beats[bi], w = windowFor(track, an, b.frame, bi + 1 < beats.length ? beats[bi + 1].frame : track.frames.length), tag = `b${bi + 1}`;
+    for (const [bi, w] of beatWindows(track, an).entries()) {
+      const b = w.beat, tag = `b${bi + 1}`;
       const marks = f => (f === b.frame ? "◆beat" : "");
       const frames = w.frames.map(f => ({ frame: f, ms: track.frames[f].ms, mark: marks(f) })), images = {}; w.frames.forEach(f => (images[f] = img(f)));
       const save = (name, url) => fs.writeFileSync(path.join(out, name), Buffer.from(url.split(",")[1], "base64"));
