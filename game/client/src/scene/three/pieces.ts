@@ -32,6 +32,7 @@ import { createCard, setLook, setSignal } from "./cards";
 import type { Signal } from "./materials";
 import { Block, Contact, blockHeight } from "./slab";
 import { DICE_AT, Dice } from "./dice";
+import { copyDesign, CopyMarker } from "./copies-prototype";
 import type { CardObject, CardOptions } from "./cards";
 import { burstFx, chosenFx, emberFx, moteFx, sigilFx, spellFx, standFx, wellFx } from "./fx";
 import type { StandTone } from "./fx";
@@ -307,6 +308,7 @@ class UnitView implements PieceView {
   private block: Block | null = null;
   private contact: Contact | null = null;
   private dice: Dice | null = null;
+  private copyMarker: CopyMarker | null = null;
   /** A standing card's foot: the soft dark where it meets the page (the lamp's shadow falls behind it). */
   private foot: Contact | null = null;
   private lift = 0;
@@ -351,11 +353,12 @@ class UnitView implements PieceView {
   patch(v: ActorView): boolean {
     const d = v.draw as Extract<Draw, { t: "unit" }>;
     const well = d.well;
+    const stock = copyDesign === "stock" && d.unit === "pile" && !well && !d.mixed;
     const copies = Math.min(Math.max(1, d.copies.length), well ? Math.max(1, Math.min(well.shown, v.shown)) : Math.max(1, Math.min(SIZE.copies, v.shown)));
     // Each copy stands for members of the pile and wears their state (while members are still arriving, the first).
     const plan = d.copies.length ? d.copies.slice(0, copies) : [{ face: null, tapped: false }];
     const copyKey = plan.map((c) => (c.tapped ? "t" : "r")).join("") + `|${copies}|${d.posture}|${d.mixed}`;
-    const drawn = this.drawnOf(plan, d);
+    const drawn = this.drawnOf(plan, d, stock);
     const rebuilt = this.cards.length !== drawn.length || this.copyKey !== copyKey;
     const lift = this.lift;
     if (rebuilt) {
@@ -384,6 +387,9 @@ class UnitView implements PieceView {
             c.obj.group.rotation.x = -TAP_LEAN;
             c.obj.group.position.set(cx, cy - (CW / 2) * (1 - Math.cos(TAP_LEAN)), z - (CW / 2) * Math.sin(TAP_LEAN));
           } else c.obj.group.position.set(cx, cy, z);
+        } else if (stock) {
+          // Same-size sleeves, square to one another with a little of each edge showing.
+          c.obj.group.position.z = upright ? -0.026 * i : 0.014 * ((ready || drawn.length) - 1 - i);
         } else {
           // Unlike cards are a staircase: each one slab under the one over it, turned a little past it, its edge showing.
           const st = SIZE.copyStep;
@@ -397,20 +403,27 @@ class UnitView implements PieceView {
     } else {
       this.cards.forEach((c, i) => c.face(drawn[i]?.face ?? v.face));
     }
-    this.presence(v, d);
+    this.presence(v, d, stock);
     this.light(d, v.mark);
     this.dressing(d);
     const wellChanged = this.wellLook(d, rebuilt);
     const geometryChanged = rebuilt || this.lift !== lift || wellChanged;
     const turned = !!v.face?.tapped;
-    // A block of identical cards says how many with dice on the vellum at its foot, never a tab or a chip on a card.
+    // Identical cards use the count strip at their foot. The prototype replaces the dice only on copy piles.
     const counted = !well && !d.mixed && v.shown > 1;
-    if (counted && !this.dice) {
+    const marker = d.unit === "pile" ? copyDesign : null;
+    const useDice = marker !== "pull" && marker !== "clasp";
+    if (counted && marker && marker !== "stock" && !this.copyMarker) {
+      this.copyMarker = new CopyMarker(marker);
+      this.ground.group.add(this.copyMarker.group);
+    }
+    this.copyMarker?.set(counted ? v.shown : 0);
+    if (counted && useDice && !this.dice) {
       this.dice = new Dice(this.host, d.seed);
       this.dice.group.position.set(DICE_AT.x, 0, DICE_AT.z);
       this.ground.group.add(this.dice.group);
     }
-    this.dice?.set(counted ? v.shown : 0);
+    this.dice?.set(counted && useDice ? v.shown : 0);
     // The tab can give way to the count chip when its projected bounds crowd another label or face.
     const chip = v.shown > 1 && !well && !counted;
     const mixed = d.mixed && d.copies.some((c) => c.face && c.face.name !== v.face?.name);
@@ -497,8 +510,8 @@ class UnitView implements PieceView {
    * The cards a unit draws whole: a well's short stack; a staircase of unlike cards; of identical cards only the top one
    * (and a tapped copy behind it), the rest being the block under it.
    */
-  private drawnOf(plan: readonly { face: FaceSpec | null; tapped: boolean }[], d: Extract<Draw, { t: "unit" }>): readonly { face: FaceSpec | null; tapped: boolean }[] {
-    if (d.well) return plan;
+  private drawnOf(plan: readonly { face: FaceSpec | null; tapped: boolean }[], d: Extract<Draw, { t: "unit" }>, stock: boolean): readonly { face: FaceSpec | null; tapped: boolean }[] {
+    if (stock || d.well) return plan;
     if (d.mixed) return plan.slice(0, slab.stairShow);
     const top = plan.find((c) => !c.tapped) ?? plan[0];
     const spent = plan.find((c) => c.tapped);
@@ -509,7 +522,7 @@ class UnitView implements PieceView {
    * The unit as a thing on the vellum: the block of the cards it does not draw whole under (lying) or behind (standing)
    * the ones it does, its height its count; a lying unit rides on its block, its contact shadow under the lot.
    */
-  private presence(v: ActorView, d: Extract<Draw, { t: "unit" }>): void {
+  private presence(v: ActorView, d: Extract<Draw, { t: "unit" }>, stock: boolean): void {
     const upright = uprightOf(d.posture);
     const rest = Math.max(0, v.shown - this.cards.length);
     const h = d.well || d.mixed ? blockHeight(rest, slab.depth) : blockHeight(rest);
@@ -521,7 +534,8 @@ class UnitView implements PieceView {
     }
     this.block?.set(rest, h);
     // Standing, the block stands behind the hindmost card; lying, under the lowest, and everything rides up on it.
-    if (this.block) this.block.mesh.position.z = upright ? base - slab.depth * Math.max(0, ready - 1) : base + h;
+    const backStep = stock ? 0.026 : slab.depth;
+    if (this.block) this.block.mesh.position.z = upright ? base - backStep * Math.max(0, ready - 1) : base + h;
     const lift = upright ? 0 : h;
     if (lift !== this.lift) {
       for (const c of this.cards) c.obj.group.position.z += lift - this.lift;
@@ -643,8 +657,16 @@ class UnitView implements PieceView {
     const flat = v.hl?.flat ?? 0;
     // (what the moment brings forward wears the lamp's light round its edge, unless a mark says more)
     const signal: Signal | null = v.mark ?? (d.light === "forward" ? "lit" : null);
-    for (const c of this.cards) {
+    const upright = uprightOf(d.posture);
+    const angle = (s.tap * Math.PI) / 2;
+    const stock = copyDesign === "stock" && d.unit === "pile" && !d.well && !d.mixed;
+    for (const [i, c] of this.cards.entries()) {
       const own = c.obj.group.userData["tapped"] === true;
+      if (stock && !own) {
+        const x = 0.065 * i, y = upright ? 0 : -0.043 * i;
+        c.obj.group.position.x = x * Math.cos(angle) + y * Math.sin(angle);
+        c.obj.group.position.y = y * Math.cos(angle) - x * Math.sin(angle);
+      }
       // Shaded by what the card is (tapped), never by how far it has turned: a tap may turn it only a notch.
       c.look(d.well ? 0 : own ? 1 : s.tap, s.fade, signal, s.glow, spent || own || (!d.well && !!v.face?.tapped), flat);
     }
@@ -668,7 +690,18 @@ class UnitView implements PieceView {
     this.mote?.effect.tick(clock.t, level, clock.still);
     this.dice?.tick(clock.t, clock.still);
     // On the vellum: a standing card's foot (where its ground is) stands a little off the page.
-    if (this.dice) this.dice.group.position.y = uprightOf(d.posture) ? -STAND_OFF / Math.max(1e-3, s.s) : 0;
+    const groundY = upright ? -STAND_OFF / Math.max(1e-3, s.s) : 0;
+    if (this.copyMarker) {
+      const reach = upright ? CH : CH * Math.cos(angle) + CW * Math.sin(angle);
+      const foot = (reach - CH) / 2;
+      this.copyMarker.group.position.set(0, groundY, foot);
+      if (this.dice) {
+        const digits = v.shown > 20 ? String(v.shown).length : 1;
+        this.dice.group.position.set(-0.098 * (digits - 1), groundY + 0.029, foot + 0.148);
+      }
+    } else if (this.dice) {
+      this.dice.group.position.y = groundY;
+    }
     this.well?.effect.tick(clock.t, level, clock.still);
     // The block and the contact shadow turn with the pile; the cast shadow is the lamp's own.
     this.pile.rotation.z = d.well ? 0 : -s.tap * (Math.PI / 2);
@@ -697,6 +730,7 @@ class UnitView implements PieceView {
     this.contact?.dispose();
     this.foot?.dispose();
     this.dice?.dispose();
+    this.copyMarker?.dispose();
   }
 }
 
