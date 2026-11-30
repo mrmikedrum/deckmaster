@@ -24,6 +24,7 @@ import { bindPointer } from "../input";
 import { HAND_INSET, cardSize, fanLeft, labelFont } from "./fan";
 import { HandMotion, progress, running, sameScreen } from "./frame";
 import { Hand } from "./hand";
+import { HandPrints } from "./frame/prints";
 import { Inspector } from "./inspector";
 import { LogSheet, LogStrip, LossSheet } from "./log";
 import { Chips, GameButton, HandList, Menu, Mulligan, SheetMarks, SiftBar } from "./layers";
@@ -38,6 +39,8 @@ import type { ChromeIntent, ChromeLayer, ChromePorts, ChromeReport, ChromeView, 
 import "./chrome.css";
 
 export interface ChromeRenderer {
+  /** Measures a card in the current fan, including any in-progress CSS movement. */
+  handPose(card: CardId): ScreenPose | undefined;
   show(view: ChromeView, now: Ms): ChromeReport;
   dispose(): void;
 }
@@ -178,6 +181,8 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
     const inside = (r: { left: number; top: number; right: number; bottom: number } | null) => !!r && x >= r.left && x < r.right && y >= r.top && y < r.bottom;
     return !inside(reserved(area.reserve, "hand")) && !inside(reserved(area.reserve, "prompt"));
   };
+  const prints = new HandPrints();
+  let handPose: ChromeRenderer["handPose"] = () => undefined;
   const motion = new HandMotion(
     {
       tap: (card, at) => handAct({ a: "tap", on: { card } }, at),
@@ -282,10 +287,13 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
   };
 
   return {
+    handPose: (card) => handPose(card),
     show(view, t) {
+      handPose = () => undefined;
       try {
         if (cut) {
           motion.cut();
+          prints.clear();
           binding.reset();
           cut = false;
         }
@@ -337,14 +345,17 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
           const size = cardSize(u);
           const ox = handRect.left + fanLeft(u), oy = handRect.bottom - HAND_INSET.bottom * u;
           const font = labelFont(u);
-          const frame = motion.step(view.hand, { u, ox, oy, vw: w, vh: h, measure: (word) => measure(word, font) }, view.commit, t);
-          handActive = frame.active;
+          const layout = { u, ox, oy, vw: w, vh: h, measure: (word: string) => measure(word, font) };
+          const frame = motion.step(view.hand, layout, view.commit, t);
+          const reveal = prints.step(view.hand, t, frame.loose);
+          handActive = frame.active || reveal.pending;
           carried = reanchored(view.hand.carried, frame.loose);
           render(
             <Hand
               hand={view.hand}
               frame={frame}
               looks={view.looks}
+              prints={reveal.faces}
               ox={ox}
               oy={oy}
               vh={h}
@@ -354,7 +365,25 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
             />,
             handHost,
           );
-        } else render(null, handHost);
+          if (!view.hand.away) {
+            const draws = new Map(frame.cards.map((d) => [d.id, d]));
+            handPose = (id) => {
+              const draw = draws.get(id);
+              if (!draw || (reveal.faces.has(id) && reveal.faces.get(id) === undefined)) return;
+              const box = handHost.querySelector<HTMLElement>(`.held .hcard[data-id="${id}"]`)?.getBoundingClientRect();
+              if (!box?.width || !box.height) return;
+              // The box includes the current CSS translate. Undo rotation about the bottom centre to recover the pivot.
+              const angle = draw.rot * Math.PI / 180;
+              const halfW = size.w * draw.scale / 2, halfH = size.h * draw.scale / 2;
+              const x = (box.left + box.right) / 2 - Math.sin(angle) * halfH;
+              const bottom = (box.top + box.bottom) / 2 + Math.cos(angle) * halfH;
+              return { rect: { left: x - halfW, top: bottom - 2 * halfH, right: x + halfW, bottom }, rotation: draw.rot, scale: draw.scale };
+            };
+          }
+        } else {
+          prints.clear();
+          render(null, handHost);
+        }
 
         const prompt = prompt0;
         // The mulligan's question is its overlay's, not the prompt's (set aside, its chip brings it back); with neither
@@ -448,6 +477,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
         return { active: handActive || binding.active || counting, fault: null, ...(carried.length ? { carried } : {}) };
       } catch (e) {
         cut = true;
+        handPose = () => undefined;
         return { active: false, fault: errorText(e) };
       }
     },

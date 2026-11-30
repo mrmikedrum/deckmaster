@@ -30,6 +30,9 @@ function defenderName(model: TableModel, w: ClashWing): string {
 /** A defender as a key: "s<seat>" or "c<card>". */
 const defenderKey = (d: Defender): string => ("seat" in d ? `s${d.seat}` : `c${d.card}`);
 
+/** Forge's damage steps and end of combat no longer need a prediction from the attackers' power. */
+const powerPending = (model: TableModel): boolean =>
+  !/^COMBAT_(?:(?:FIRST_STRIKE_)?DAMAGE|END)$/.test(model.phase) && !model.combat?.damage.length;
 
 /**
  * The combat damage dealt in this combat to each defender, by defender key: Forge's facts (the engine's
@@ -121,14 +124,18 @@ export function clashViewOf(model: TableModel, plan: TablePlan | null): ClashVie
   if (!plan || !g?.focus) return null;
   const me = model.viewer.perspective, u = designUnit(plan.viewport);
   const dealt = combatDamage(model);
+  const pending = powerPending(model);
   const plaques: ClashView["plaques"][number][] = [], brands: ClashView["brands"][number][] = [], clasps: ClashView["clasps"][number][] = [];
   for (const w of g.wings) {
     const tone = toneOf(w, me), place = placeOf(model, w.attacker);
     const words = plaqueWords(model, w, dealt);
-    plaques.push({ key: `${w.attacker}>${"seat" in w.defender ? w.defender.seat : w.defender.card}`, x: w.plaque.x, y: w.plaque.y, w: plaqueWidth(words, u), words, tone, place });
+    const cue = dealt.has(defenderKey(w.defender)) ? "damage" : pending ? "power" : null;
+    const head = words.slice(0, words.lastIndexOf(" · "));
+    const width = plaqueWidth(cue ? words : head, u) + (cue === "power" ? 22 * u : 0);
+    plaques.push({ key: `${w.attacker}>${"seat" in w.defender ? w.defender.seat : w.defender.card}`, x: w.plaque.x, y: w.plaque.y, w: width, words, cue, tone, place });
     for (const c of w.columns) {
       if (c.clasp) clasps.push({ key: c.unit, x: c.clasp.x, y: c.clasp.y });
-      if (!c.slot) continue;
+      if (!pending || !c.slot) continue;
       const xs = c.slot.map((p) => p.x), ys = c.slot.map((p) => p.y);
       const l = Math.min(...xs), r = Math.max(...xs), t = Math.min(...ys), b = Math.max(...ys);
       brands.push({ key: c.unit, x: (l + r) / 2, y: (t + b) / 2, size: Math.min(r - l, b - t) * 0.52, figure: c.power > 0 ? String(c.power) : null, count: c.attackers.length > 1 ? c.attackers.length : null, tone, place, down: w.defenderSeat === me });
@@ -136,10 +143,10 @@ export function clashViewOf(model: TableModel, plan: TablePlan | null): ClashVie
   }
   // An attacked planeswalker's tally, by its loyalty (on its top edge); the "more" column's count and power.
   // (A planeswalker whose wing waits whole in "more" keeps its tally there.)
-  const tallies = g.wings.flatMap((w) => {
+  const tallies = pending ? g.wings.flatMap((w) => {
     const at = w.walker ? { key: w.walker.unit, x: w.walker.x, y: w.walker.top } : w.tallyAt && "card" in w.defender ? { key: `c${w.defender.card}`, ...w.tallyAt } : null;
     return at && w.unblocked > 0 ? [{ ...at, figure: `−${w.unblocked}`, tone: toneOf(w, me) }] : [];
-  });
+  }) : [];
   let more: ClashView["more"] = null;
   if (g.moreAt && g.more.length) {
     const attackers = new Set(plan.combat?.attacks.map((a) => a.attacker) ?? []);
@@ -159,7 +166,7 @@ export function clashViewOf(model: TableModel, plan: TablePlan | null): ClashVie
 export function withTallies(plates: readonly PlateView[], model: TableModel, plan: TablePlan | null): readonly PlateView[] {
   const g = plan?.gathering;
   // (Once damage is dealt the plaque says what was; the tally, which counts what is coming, gives way.)
-  if (!g || !g.wings.length || /DAMAGE|COMBAT_END/.test(model.phase)) return plates;
+  if (!g || !g.wings.length || !powerPending(model)) return plates;
   const me = model.viewer.perspective;
   const by = new Map<string, { sum: number; tone: PlateTally["tone"]; place: SeatPlace }>();
   const attacking = new Set(g.wings.map((w) => String(w.attacker)));

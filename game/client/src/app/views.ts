@@ -96,6 +96,7 @@ function handOf(s: AppState, model: TableModel, scene: SceneReport | null): Hand
     if (m.owner === "chrome" && !sceneHas(m, consumed) && m.key.card !== sheetCarried?.card) carried.push({ card: m.key.card, pose: m.from });
   const top = model.stack[model.stack.length - 1];
   return {
+    gen: model.gen,
     cards: cards.map((c) => handCard(c, board.marks.hand.has(c.id))),
     away: board.handAway || isOpen(s.focus, "sift") || isOpen(s.focus, "lean") || isOpen(s.focus, "mulligan") || choosingCards(s, model),
     respond: !!top && top.controller !== me && board.marks.hand.size > 0,
@@ -164,11 +165,15 @@ export function chromeView(s: AppState, scene: SceneReport | null = null, measur
   // A sheet's caption shows while the table shows the sheet: a spell that took the table since hides it with its cards.
   const sheet = sheetFocusOf(tableTop(f));
   const watch = narrative.watching(n, model, settlingOf(s));
+  const prompt = controls.prompt;
+  // The active player still owns the turn when someone else has priority.
+  const priority = model?.priority && model.priority !== model.viewer.perspective ? model.seat(model.priority) : null;
+  const waitingOnPriority = priority && !s.session.decision && prompt?.headline === "…" && !prompt.busy;
   return {
     commit: s.commit,
     viewport: s.viewport,
     reserve: s.reserve,
-    controls,
+    controls: waitingOnPriority ? { ...controls, prompt: { ...prompt, headline: `Waiting for ${priority.name}` } } : controls,
     hand: model ? handOf(s, model, scene) : { cards: [], away: true, respond: false, carried: [], fresh: [] },
     looks: looksOf(s, model),
     named: namedOf(s),

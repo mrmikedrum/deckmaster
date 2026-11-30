@@ -48,12 +48,14 @@ async function main() {
   // The recorder starts a local fixture server on an available port.
   const env = { ...process.env };
   delete env.BASE;
-  run(process.execPath, ["tools/reel.js", motionDir, MOTION.join(","), "--motion-only", "--fps", "15", "--jobs", "1"], env);
+  run(process.execPath, ["tools/reel.js", motionDir, MOTION.join(","), "--motion-only",
+    "--viewport", `${width}x${height}`, "--fps", "15", "--jobs", "1"], env);
   run(process.execPath, ["tools/packet.js", motionDir]);
   const clips = MOTION.map((name) => {
     const dir = path.join(motionDir, name);
     const track = JSON.parse(fs.readFileSync(path.join(dir, "track.json"), "utf8"));
     assert.equal(track.errors.length, 0, `${name}: ${track.errors.join(" | ")}`);
+    assert.deepEqual(track.viewport, [width, height], name);
     const file = `motion/${name}/clip.mp4`;
     const video = fs.existsSync(path.join(out, file)) ? file : null;
     // The frames run to ~100 MB a round; the clip and its numbered sheets are the evidence.

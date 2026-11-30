@@ -2,6 +2,7 @@
 // and the peek. A pure projection of the HandView and the hand's motion for this commit (chrome/frame/hand.ts): the
 // gestures are read on the host element by the renderer, not here. Cards are focusable: Enter taps, arrows turn.
 import type { JSX } from "preact";
+import { useCallback } from "preact/hooks";
 import type { CardId } from "../protocol";
 import type { ScreenPose } from "../play";
 import type { HandFrame } from "./frame";
@@ -12,6 +13,7 @@ interface HandProps {
   readonly hand: HandView;
   readonly frame: HandFrame;
   readonly looks: ReadonlyMap<CardId, CardLook>;
+  readonly prints: ReadonlyMap<CardId, HTMLImageElement | null | undefined>;
   /** The fan's origin on screen and the card's size (CSS px). */
   readonly ox: number;
   readonly oy: number;
@@ -23,16 +25,21 @@ interface HandProps {
 
 const px = (n: number): string => `${Math.round(n * 100) / 100}px`;
 const deg = (n: number): string => `${Math.round(n * 1000) / 1000}deg`;
-// A card is its printed image. Under it, as the stand-in while the image loads or where there is none, the painted face:
-// the art under a name strip as wide as the fan gives it, rounded up; a name breaks only between words, and where a
-// bunched card's strip is narrower than its longest word the name shrinks to fit (`--label-k`), ellipsized at the floor
-// (`tight`). The image covers it as soon as it decodes, with no motion.
-
-function Face({ card, tight = false }: { card: HandCard; tight?: boolean }): JSX.Element {
+function Face({ card, tight = false, printed, drawn = false }: {
+  card: HandCard;
+  tight?: boolean;
+  printed: string | HTMLImageElement | null | undefined;
+  drawn?: boolean;
+}): JSX.Element {
+  const image = typeof printed === "string" ? null : printed;
+  const paint = useCallback((canvas: HTMLCanvasElement | null) => {
+    if (canvas && image) canvas.getContext("2d")?.drawImage(image, 0, 0);
+  }, [image]);
   return (
-    <div class="l-hand-face">
-      <StandIn card={card} tight={tight} />
-      {card.image ? <div class="l-hand-print" style={`background-image:url("${card.image}")`} /> : null}
+    <div class={printed === undefined ? "l-hand-face pending" : "l-hand-face"}>
+      {!drawn || printed === null ? <StandIn card={card} tight={tight} showArt={!drawn} /> : null}
+      {typeof printed === "string" ? <img class="l-hand-print" src={printed} alt="" /> : null}
+      {image ? <canvas class="l-hand-print" width={image.naturalWidth} height={image.naturalHeight} ref={paint} /> : null}
     </div>
   );
 }
@@ -50,10 +57,10 @@ function Ribbon({ card }: { card: HandCard }): JSX.Element {
   );
 }
 
-function StandIn({ card, tight }: { card: HandCard; tight: boolean }): JSX.Element {
+function StandIn({ card, tight, showArt }: { card: HandCard; tight: boolean; showArt: boolean }): JSX.Element {
   return (
     <>
-      <div class="l-hand-art" style={card.art ? `background-image:url("${card.art}")` : undefined} />
+      {showArt && card.art ? <div class="l-hand-art" style={`background-image:url("${card.art}")`} /> : null}
       <div class={tight ? "l-hand-label tight" : "l-hand-label"}>
         {card.name}
         {card.cost ? (
@@ -91,6 +98,10 @@ function looseStyle(pose: ScreenPose, w: number, h: number): string {
 export function Hand(p: HandProps): JSX.Element {
   const cards = new Map(p.hand.cards.map((c) => [c.id, c]));
   const fresh = new Set(p.hand.fresh);
+  const face = (card: HandCard, tight = false): JSX.Element => {
+    const drawn = p.prints.has(card.id);
+    return <Face card={card} tight={tight} printed={drawn ? p.prints.get(card.id) : card.image} drawn={drawn} />;
+  };
   const peek = p.frame.peek ? cards.get(p.frame.peek.id) : undefined;
   return (
     <div class={p.hand.away ? "g-hand away" : "g-hand"} data-audit="hand" style={`--hw:${px(p.cardW)};--hh:${px(p.cardH)}`}>
@@ -99,7 +110,6 @@ export function Hand(p: HandProps): JSX.Element {
           const c = lookOf(d.id, cards, p.looks);
           const cls = [
             "hcard",
-            c.image ? "printed" : "",
             c.playable ? "playable" : "",
             d.reading ? "reading" : "",
             d.dragging ? "dragging" : "",
@@ -124,18 +134,21 @@ export function Hand(p: HandProps): JSX.Element {
                 if (p.onKey(d.id, e.key)) e.preventDefault();
               }}
             >
-              <Face card={c} tight={d.fit.tight} />
+              {face(c, d.fit.tight)}
               {!d.dragging && (c.castCost || (bunched && c.cost)) ? <Ribbon card={c} /> : null}
             </div>
           );
         })}
       </div>
       <div class="l-loose">
-        {p.frame.loose.map((l) => (
-          <div key={l.id} class="hcard casting" data-card={l.id} aria-hidden="true" style={looseStyle(l.pose, p.cardW, p.cardH)}>
-            <Face card={lookOf(l.id, cards, p.looks)} />
-          </div>
-        ))}
+        {p.frame.loose.map((l) => {
+          const card = lookOf(l.id, cards, p.looks);
+          return (
+            <div key={l.id} class="hcard casting" data-card={l.id} aria-hidden="true" style={looseStyle(l.pose, p.cardW, p.cardH)}>
+              {face(card)}
+            </div>
+          );
+        })}
       </div>
       {p.frame.peek && peek?.image ? (
         <div

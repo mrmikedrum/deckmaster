@@ -14,10 +14,10 @@ import type { ChromeRenderer } from "../chrome";
 import { bindPointer } from "../input";
 import type { Gesture, PointerBinding } from "../input";
 import type { HitGroup, Point, SeatId } from "../layout";
-import type { Act, Target } from "../play";
+import type { Act, ScreenPose, Target } from "../play";
 import type { Ms } from "../platform";
 import { now } from "../platform";
-import type { StopId } from "../protocol";
+import type { CardId, StopId } from "../protocol";
 import { createScene } from "../scene/three/scene";
 import type { SceneHandle } from "../scene/three/scene";
 import type { Renderer } from "./loop";
@@ -25,6 +25,7 @@ import type { InputMsg } from "./msg";
 import type { RenderReport } from "./slots";
 import type { AppState } from "./state";
 import { chromeView, sceneFrame } from "./views";
+import { withHandOrigins } from "./moments";
 
 export interface PagePorts {
   readonly canvas: HTMLCanvasElement;
@@ -71,6 +72,8 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   let failed = false;
   let failure: string | null = null;
   let binding: PointerBinding | null = null;
+  const handPoses = new Map<CardId, { seq: number; pose: ScreenPose }>();
+  let handGen: number | undefined;
   /** What the last commit showed: canvas gestures are stamped with it and aimed at its stop. */
   let drawn: { commit: number; attack: boolean; stop: StopId | null; chooser: number | null } = { commit: 0, attack: false, stop: null, chooser: null };
   /** The last press, read by the recognizer's `pick` as the pointer goes down (each gesture keeps its own). */
@@ -190,8 +193,22 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
       build(state);
       binding?.tick(now);
       const frame = sceneFrame(state);
-      const sceneReport = scene && sceneReady && frame ? scene.show(frame, now) : null;
+      if (frame?.model.gen !== handGen || frame?.mode === "cut") handPoses.clear();
+      handGen = frame?.model.gen;
+      // Measure before chrome replaces the old hand. Queued casts keep that one measurement until taken.
+      const sceneReport = scene && sceneReady && frame ? scene.show(withHandOrigins(frame, (card, seq) => {
+        const cached = handPoses.get(card);
+        if (cached?.seq === seq) return cached.pose;
+        const pose = chrome!.handPose(card);
+        if (pose) handPoses.set(card, { seq, pose });
+        return pose;
+      }), now) : null;
       const c = chrome!.show(chromeView(state, sceneReport, measure), now);
+      const consumed = sceneReport?.consumedSeq ?? -Infinity;
+      for (const [id, { seq }] of handPoses) {
+        const zone = frame?.model.cards.get(id)?.zone;
+        if (seq <= consumed || (zone !== "hand" && zone !== "stack")) handPoses.delete(id);
+      }
       drawn = { commit: state.commit, attack: state.session.decision?.kind === "attack", stop: frame?.cues.stop ?? null, chooser: state.focus.layers.find((e) => e.layer === "sift")?.choosing ?? null };
       const terminal = failure;
       failure = null;
@@ -204,6 +221,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
       return { active, fault: sceneReport?.fault ?? c.fault, scene: sceneReport, ...more };
     },
     dispose() {
+      handPoses.clear();
       binding?.dispose();
       ports.canvas.removeEventListener("pointerdown", ports.wake);
       ports.canvas.removeEventListener("pointerdown", capture);

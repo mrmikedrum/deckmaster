@@ -41,6 +41,7 @@
 //   script               only with `?script` (main.ts): push(envelope), reply(token, outcome, attempt?), link(up),
 //                        art(names), catalog(json), decks(list, error?) (the Game menu's /api/decks), and
 //                        answers(), cardRequests(), acks() as plain data
+import { preloadHandImage } from "../chrome";
 import type { Zone } from "../model";
 import { seatId } from "../model";
 import { designUnit, seatShapes } from "../layout";
@@ -96,17 +97,6 @@ export interface DebugExtras {
   readonly script?: ScriptedTransport;
   /** Queues the player's input (the zoom's trial, driven from the console or a recorder). */
   readonly input?: (m: InputMsg) => void;
-}
-
-/** Images kept decoded for the page's CSS (the hand's art): held so the browser keeps them. */
-const kept: HTMLImageElement[] = [];
-
-function preloadImage(url: string): Promise<void> {
-  if (typeof Image === "undefined") return Promise.resolve();
-  const img = new Image();
-  kept.push(img);
-  img.src = url;
-  return img.decode().catch(() => undefined);
 }
 
 /**
@@ -192,7 +182,7 @@ export function installDebug(loop: Loop, renderer: PageRenderer, extras: DebugEx
       async preload(urls: readonly string[]): Promise<void> {
         await renderer.ready;
         host()?.preloadArt(urls);
-        await Promise.all(urls.map(preloadImage));
+        await Promise.all(urls.map(preloadHandImage));
         if (globalThis.document) repaintPictures(globalThis.document.body);
         // On the platform clock: a recorder preloads before it freezes its virtual clock.
         while (artPending() > 0) await new Promise<void>((r) => void after(20, r));

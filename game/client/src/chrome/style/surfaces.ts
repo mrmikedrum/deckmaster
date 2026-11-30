@@ -113,7 +113,6 @@ export function surfaces(): readonly (readonly [string, string])[] {
     ["--card-shadow", "-4px 2px 14px rgba(0,0,0,.55)"],
     ["--card-lifted-shadow", "0 18px 40px rgba(0,0,0,.7)"],
     ["--card-art-ground", "#302419"],
-    ["--card-art-rule", "rgba(44,30,16,.65)"],
     [
       "--card-playable",
       `0 0 0 2px color-mix(in srgb, ${signal.option} 95%, transparent), 0 0 28px rgba(255,120,30,.75), 0 0 8px rgba(255,170,80,.6), -4px 2px 14px rgba(0,0,0,.55)`,
