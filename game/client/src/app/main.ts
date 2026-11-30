@@ -30,7 +30,7 @@ import { initialState } from "./state";
 import "./app.css";
 
 // Each design branch can set a default. An explicit ?combat=today always shows the original.
-const DEFAULT_COMBAT_DESIGN: CombatDesign | null = null;
+const DEFAULT_COMBAT_DESIGN: CombatDesign | null = "muster";
 
 /** A scenario for `?script=<url>`. */
 interface Scenario {
