@@ -96,6 +96,7 @@ function handOf(s: AppState, model: TableModel, scene: SceneReport | null): Hand
     if (m.owner === "chrome" && !sceneHas(m, consumed) && m.key.card !== sheetCarried?.card) carried.push({ card: m.key.card, pose: m.from });
   const top = model.stack[model.stack.length - 1];
   return {
+    gen: model.gen,
     cards: cards.map((c) => handCard(c, board.marks.hand.has(c.id))),
     away: board.handAway || isOpen(s.focus, "sift") || isOpen(s.focus, "lean") || isOpen(s.focus, "mulligan") || choosingCards(s, model),
     respond: !!top && top.controller !== me && board.marks.hand.size > 0,

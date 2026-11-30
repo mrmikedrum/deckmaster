@@ -26,6 +26,8 @@ export interface HandCard {
 }
 
 export interface HandView {
+  /** The game's generation, so a new hand can reuse card IDs. */
+  readonly gen?: number;
   /** In hand order. */
   readonly cards: readonly HandCard[];
   /** Slid away below the screen (the mulligan, a sift): play's `handAway`, or the app's focus. */

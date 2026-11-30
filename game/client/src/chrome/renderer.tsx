@@ -24,6 +24,7 @@ import { bindPointer } from "../input";
 import { HAND_INSET, cardSize, fanLeft, labelFont } from "./fan";
 import { HandMotion, progress, running, sameScreen } from "./frame";
 import { Hand } from "./hand";
+import { HandPrints } from "./frame/prints";
 import { Inspector } from "./inspector";
 import { LogSheet, LogStrip, LossSheet } from "./log";
 import { Chips, GameButton, HandList, Menu, Mulligan, SheetMarks, SiftBar } from "./layers";
@@ -178,6 +179,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
     const inside = (r: { left: number; top: number; right: number; bottom: number } | null) => !!r && x >= r.left && x < r.right && y >= r.top && y < r.bottom;
     return !inside(reserved(area.reserve, "hand")) && !inside(reserved(area.reserve, "prompt"));
   };
+  const prints = new HandPrints();
   const motion = new HandMotion(
     {
       tap: (card, at) => handAct({ a: "tap", on: { card } }, at),
@@ -286,6 +288,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
       try {
         if (cut) {
           motion.cut();
+          prints.clear();
           binding.reset();
           cut = false;
         }
@@ -338,13 +341,15 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
           const ox = handRect.left + fanLeft(u), oy = handRect.bottom - HAND_INSET.bottom * u;
           const font = labelFont(u);
           const frame = motion.step(view.hand, { u, ox, oy, vw: w, vh: h, measure: (word) => measure(word, font) }, view.commit, t);
-          handActive = frame.active;
+          const reveal = prints.step(view.hand, t);
+          handActive = frame.active || reveal.pending;
           carried = reanchored(view.hand.carried, frame.loose);
           render(
             <Hand
               hand={view.hand}
               frame={frame}
               looks={view.looks}
+              prints={reveal.faces}
               ox={ox}
               oy={oy}
               vh={h}
@@ -354,7 +359,10 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
             />,
             handHost,
           );
-        } else render(null, handHost);
+        } else {
+          prints.clear();
+          render(null, handHost);
+        }
 
         const prompt = prompt0;
         // The mulligan's question is its overlay's, not the prompt's (set aside, its chip brings it back); with neither

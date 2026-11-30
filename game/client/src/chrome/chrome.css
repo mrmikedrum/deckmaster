@@ -1136,13 +1136,17 @@
     pointer-events: none;
   }
   /* The printed card fills the card; its own black border is the edge (no border of ours). */
-  .hcard.printed {
+  .held .hcard:has(.l-hand-print) {
     border: 0;
+  }
+  .hcard:has(.l-hand-face.pending) {
+    visibility: hidden;
   }
   .l-hand-print {
     position: absolute;
     inset: 0;
-    background: center / 100% 100% no-repeat;
+    width: 100%;
+    height: 100%;
     pointer-events: none;
   }
   /* A bunched card's cost: a small vellum ribbon hanging above its top-left corner, outside the image. */
