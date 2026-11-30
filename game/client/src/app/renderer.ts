@@ -72,7 +72,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   let failed = false;
   let failure: string | null = null;
   let binding: PointerBinding | null = null;
-  const handPoses = new Map<CardId, ScreenPose>();
+  const handPoses = new Map<CardId, { seq: number; pose: ScreenPose }>();
   let handGen: number | undefined;
   /** What the last commit showed: canvas gestures are stamped with it and aimed at its stop. */
   let drawn: { commit: number; attack: boolean; stop: StopId | null; chooser: number | null } = { commit: 0, attack: false, stop: null, chooser: null };
@@ -195,13 +195,20 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
       const frame = sceneFrame(state);
       if (frame?.model.gen !== handGen || frame?.mode === "cut") handPoses.clear();
       handGen = frame?.model.gen;
-      const sceneReport = scene && sceneReady && frame ? scene.show(withHandOrigins(frame, handPoses), now) : null;
+      // Measure before chrome replaces the old hand. Queued casts keep that one measurement until taken.
+      const sceneReport = scene && sceneReady && frame ? scene.show(withHandOrigins(frame, (card, seq) => {
+        const cached = handPoses.get(card);
+        if (cached?.seq === seq) return cached.pose;
+        const pose = chrome!.handPose(card);
+        if (pose) handPoses.set(card, { seq, pose });
+        return pose;
+      }), now) : null;
       const c = chrome!.show(chromeView(state, sceneReport, measure), now);
-      for (const id of handPoses.keys()) {
+      const consumed = sceneReport?.consumedSeq ?? -Infinity;
+      for (const [id, { seq }] of handPoses) {
         const zone = frame?.model.cards.get(id)?.zone;
-        if (zone !== "hand" && zone !== "stack") handPoses.delete(id);
+        if (seq <= consumed || (zone !== "hand" && zone !== "stack")) handPoses.delete(id);
       }
-      for (const { card, pose } of c.handPoses ?? []) handPoses.set(card, pose);
       drawn = { commit: state.commit, attack: state.session.decision?.kind === "attack", stop: frame?.cues.stop ?? null, chooser: state.focus.layers.find((e) => e.layer === "sift")?.choosing ?? null };
       const terminal = failure;
       failure = null;

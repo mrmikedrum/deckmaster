@@ -39,6 +39,8 @@ import type { ChromeIntent, ChromeLayer, ChromePorts, ChromeReport, ChromeView, 
 import "./chrome.css";
 
 export interface ChromeRenderer {
+  /** Measures a card in the current fan, including any in-progress CSS movement. */
+  handPose(card: CardId): ScreenPose | undefined;
   show(view: ChromeView, now: Ms): ChromeReport;
   dispose(): void;
 }
@@ -180,6 +182,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
     return !inside(reserved(area.reserve, "hand")) && !inside(reserved(area.reserve, "prompt"));
   };
   const prints = new HandPrints();
+  let handPose: ChromeRenderer["handPose"] = () => undefined;
   const motion = new HandMotion(
     {
       tap: (card, at) => handAct({ a: "tap", on: { card } }, at),
@@ -284,7 +287,9 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
   };
 
   return {
+    handPose: (card) => handPose(card),
     show(view, t) {
+      handPose = () => undefined;
       try {
         if (cut) {
           motion.cut();
@@ -335,7 +340,6 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
         binding.tick(t);
         let handActive = false;
         let carried: Carried[] = [];
-        const handPoses: Carried[] = [];
         if (view.waiting === null) {
           const handRect = reserved(view.reserve, "hand") ?? { left: 0, top: h, right: 0, bottom: h };
           const size = cardSize(u);
@@ -363,19 +367,18 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
           );
           if (!view.hand.away) {
             const draws = new Map(frame.cards.map((d) => [d.id, d]));
-            for (const card of handHost.querySelectorAll<HTMLElement>(".held .hcard[data-id]")) {
-              const id = Number(card.dataset["id"]) as CardId;
+            handPose = (id) => {
               const draw = draws.get(id);
-              if (!draw || (reveal.faces.has(id) && reveal.faces.get(id) === undefined)) continue;
-              const box = card.getBoundingClientRect();
-              if (!box.width || !box.height) continue;
+              if (!draw || (reveal.faces.has(id) && reveal.faces.get(id) === undefined)) return;
+              const box = handHost.querySelector<HTMLElement>(`.held .hcard[data-id="${id}"]`)?.getBoundingClientRect();
+              if (!box?.width || !box.height) return;
               // The box includes the current CSS translate. Undo rotation about the bottom centre to recover the pivot.
               const angle = draw.rot * Math.PI / 180;
               const halfW = size.w * draw.scale / 2, halfH = size.h * draw.scale / 2;
               const x = (box.left + box.right) / 2 - Math.sin(angle) * halfH;
               const bottom = (box.top + box.bottom) / 2 + Math.cos(angle) * halfH;
-              handPoses.push({ card: id, pose: { rect: { left: x - halfW, top: bottom - 2 * halfH, right: x + halfW, bottom }, rotation: draw.rot, scale: draw.scale } });
-            }
+              return { rect: { left: x - halfW, top: bottom - 2 * halfH, right: x + halfW, bottom }, rotation: draw.rot, scale: draw.scale };
+            };
           }
         } else {
           prints.clear();
@@ -471,9 +474,10 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
         );
         settleFocus(view.layers, topModal);
         const counting = bar !== null && c.mayAnswer && running(bar.countdown, t);
-        return { active: handActive || binding.active || counting, fault: null, handPoses, ...(carried.length ? { carried } : {}) };
+        return { active: handActive || binding.active || counting, fault: null, ...(carried.length ? { carried } : {}) };
       } catch (e) {
         cut = true;
+        handPose = () => undefined;
         return { active: false, fault: errorText(e) };
       }
     },

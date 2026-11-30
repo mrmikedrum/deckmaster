@@ -14,15 +14,15 @@ import type { Ms, ScreenPose } from "../play";
 import type { MomentView, SceneFrame } from "../scene/stage/types";
 
 /** A cast the player did not drag still starts where the chrome last showed the card. */
-export function withHandOrigins(frame: SceneFrame, poses: ReadonlyMap<CardId, ScreenPose>): SceneFrame {
-  if (frame.mode === "cut" || !poses.size) return frame;
+export function withHandOrigins(frame: SceneFrame, poseOf: (card: CardId, seq: number) => ScreenPose | undefined): SceneFrame {
+  if (frame.mode === "cut") return frame;
   const carried = new Set(frame.moments.map((m) => m.card));
   const origins: MomentView[] = [];
   for (const set of frame.changes) {
     for (const move of set.changes) {
       if (move.t !== "moved" || move.kind !== "cast" || move.from !== "hand") continue;
       if (move.after?.controller !== frame.model.viewer.perspective || carried.has(move.card)) continue;
-      const pose = poses.get(move.card);
+      const pose = poseOf(move.card, set.seq);
       if (!pose) continue;
       origins.push({ id: `hand:${set.seq}:${move.card}`, card: move.card, pose, owner: "scene" });
       carried.add(move.card);
