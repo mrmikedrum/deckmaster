@@ -48,6 +48,7 @@ function blockDecision(attackers) {
 function attackDecision() {
   const refs = [];
   for (const m of MINE) for (const to of ["Marath", "Atraxa", "Dack"]) refs.push({ card: m, to });
+  refs.push({ card: 1057, to: 1073 });
   return { id: 8, kind: "attack", prompt: "Declare attackers", options: refs.map(() => "attack"), refs, min: 0, max: refs.length };
 }
 

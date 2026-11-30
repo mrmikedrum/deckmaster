@@ -7,10 +7,11 @@
 //   cardsWanted(model, d)   -> the card names a decision is about: the host has their data before it offers it
 //
 // Pure: no DOM, no three.js, no platform, no clock (time arrives in events); imports protocol, model and layout.
-import { INITIAL, seal } from "./state";
+import { INITIAL, open, seal } from "./state";
 import type { State } from "./types";
 
 export const initial: State = seal(INITIAL);
+export const attackTarget = (state: State): string | number | null => open(state).draft.attackTo;
 export { step } from "./step";
 export { present } from "./present";
 export { AUTO_PASS_MS } from "./auto";

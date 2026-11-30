@@ -81,6 +81,7 @@ export type Act =
    * is play's, and it plays only a card let go over the table.
    */
   | { readonly a: "release"; readonly card: CardId; readonly dy: number; readonly pose: ScreenPose; readonly overTable: boolean }
+  | { readonly a: "attackAt"; readonly defender: string | CardId; readonly all?: boolean }
   | { readonly a: "press"; readonly button: ButtonId }
   /** A sheet item by option number; with `card`, the inspector's action on that card (whatever sheet is open). */
   | { readonly a: "pick"; readonly option: number; readonly card?: CardId }

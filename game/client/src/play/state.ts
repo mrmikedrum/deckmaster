@@ -21,6 +21,7 @@ export interface Draft {
   readonly holding: CardId | null;
   /** attack: who new attackers go at (a seat, or a planeswalker's card). */
   readonly attackTo: string | number | null;
+  readonly attackFocused?: boolean;
   /** number: the stepper's value. */
   readonly value: number;
   /** targets, choose: board or sheet, fixed once the player has picked. */

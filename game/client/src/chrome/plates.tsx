@@ -112,11 +112,12 @@ function Portrait({ card, seat, mine, send }: { card: PickedCard & { readonly ca
  * of another kind (a menu, a sheet, the inspector): a plate answers decisions, so it is reached only from the table or
  * from the nameplate focus, where another plate is the way to another seat.
  */
-export function Plates({ plates, open, inert, send, focus, rankPlates, chooseRank }: {
+export function Plates({ plates, open, inert, send, focus, rankPlates, chooseRank, choosingAttack }: {
   plates: readonly PlateView[]; open: string | null; inert: boolean; send: Send;
   focus?: ReadonlySet<string> | undefined;
   rankPlates?: ReadonlyMap<string, RankPlate>;
   chooseRank?: (seat: string) => void;
+  choosingAttack?: boolean;
 }): JSX.Element {
   return (
     <div class={`l-plates${rankPlates ? " rank-nameplates" : ""}`} inert={inert}>
@@ -150,7 +151,7 @@ export function Plates({ plates, open, inert, send, focus, rankPlates, chooseRan
                 if (cmd.dataset["cmd"]) return send({ a: "tap", on: { card: Number(cmd.dataset["cmd"]) as CardId } });
               }
               // An offered engine target still uses its nameplate click. Its combat tally can switch the local tab.
-              if (rank && (!p.ring || (e.target as Element).closest?.(".rank-tab-tally"))) return chooseRank?.(p.seat);
+              if (rank && (choosingAttack || !p.ring || (e.target as Element).closest?.(".rank-tab-tally"))) return chooseRank?.(p.seat);
               send(p.out ? { t: "seat", seat: p.seat } : { a: "tap", on: { group: p.group as never, members: [] } });
             }}
           >

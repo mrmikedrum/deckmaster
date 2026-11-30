@@ -152,6 +152,11 @@ export interface CombatPrototypeView {
   readonly outgoing: boolean;
   readonly design: CombatDesign;
   readonly choosingBlocks: boolean;
+  readonly declaration?: {
+    readonly kind: "attack" | "block";
+    readonly available: readonly CombatFighter[];
+    readonly target: string | number | null;
+  };
   readonly source: string;
   readonly step: string | null;
   readonly resolved: boolean;

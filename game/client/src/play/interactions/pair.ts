@@ -39,6 +39,12 @@ export function everyone(refs: readonly AttackRef[], to: string | number | null)
   return [...new Set(refs.map((r) => r.card))].map((c) => pairFor(refs, c, to));
 }
 
+/** Add unassigned attackers that have a legal option at this target, preserving picks on other fronts. */
+export function addAttackers(sel: Sel, refs: readonly AttackRef[], to: string | number | null): number[] {
+  const picked = new Set(sel.map((o) => refs[o - 1]?.card));
+  return [...sel, ...refs.flatMap((r, i) => r.to === to && !picked.has(r.card) ? [i + 1] : [])];
+}
+
 /** Drag a creature onto a defender: that pair, or null when there is none. */
 export function aim(sel: Sel, refs: readonly AttackRef[], card: CardId, to: string | number): number[] | null {
   const j = refs.findIndex((r) => r.card === card && r.to === to);

@@ -51,7 +51,32 @@ const largeMoments = ["my-three-defenders", "my-twelve", "sixteen-tokens"].map((
 const largeStart = MOMENTS["before-combat"].env;
 
 const threeDefenders = MOMENTS["my-three-defenders"].env;
+const attackStart = MOMENTS["my-attack-choosing"].env;
+const blockStart = MOMENTS["choosing-blocks"].env;
+const declare = (name, first, beats, answer) => ({
+  name, manual: true, ms: beats.at(-1).at + 1000, about: "Declare combat from the printed Ranks focus.",
+  first, catalog: catalogFor([first], design.catalog), beats, answer,
+});
+const at = (at, label, gesture) => ({ at, label, gesture });
 module.exports = [
+  declare("choose-attackers", attackStart, [
+    at(400, "Select Atraxa on the nameplate", tap({ plate: "bo" })),
+    at(1250, "All eligible creatures attack Atraxa", { button: "All attack" }),
+    at(2400, "Submit the declaration", { button: "Attack (7)" }),
+  ], [2, 5, 8, 11, 14, 17, 20]),
+  declare("choose-split", attackStart, [
+    at(400, "Send Princess Yue at Marath", { rankCard: 1010 }),
+    at(1250, "Select Atraxa and leave Marath’s lane in place", tap({ plate: "bo" })),
+    at(2100, "Send Meloku at Atraxa", { rankCard: 1089 }),
+    at(2900, "Review Marath's pairing", tap({ plate: "ana" })),
+    at(3700, "Submit both assignments", { button: "Attack (2)" }),
+  ], [1, 11]),
+  declare("choose-double-block", blockStart, [
+    at(400, "Pick Master of Waves from the focus", { rankCard: 1057 }),
+    at(1200, "Assign it to Steel Overseer", { rankCard: 1041 }),
+    at(2100, "Drag Mulldrifter to Steel Overseer as the second blocker", { rankDrag: [1141, 1041] }),
+    at(3400, "Submit the double block", { button: "Block (2)" }),
+  ], [14, 32]),
   { name: "ranks-tabs", manual: true, ms: 6000, about: "Open each of three defending seats using the combat nameplate tabs.",
     first: largeStart,
     catalog: catalogFor([largeStart, threeDefenders], design.catalog),

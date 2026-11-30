@@ -74,6 +74,22 @@ async function gesture(p, g) {
     await button.waitFor({ state: "visible", timeout: 3000 });
     const r = await button.boundingBox();
     await p.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
+  } else if (g.rankCard) {
+    const card = p.locator(`[data-combat-card="${g.rankCard}"]`).first();
+    const r = await card.boundingBox();
+    if (!r) throw new Error(`Missing printed combat card ${g.rankCard}`);
+    await p.touchscreen.tap(r.x + r.width / 2, r.y + r.height / 2);
+  } else if (g.rankDrag) {
+    const rect = async (id) => {
+      const r = await p.locator(`[data-combat-card="${id}"]`).first().boundingBox();
+      if (!r) throw new Error(`Missing printed combat card ${id}`);
+      return [r.x + r.width / 2, r.y + r.height / 2];
+    };
+    const from = await rect(g.rankDrag[0]), onto = await rect(g.rankDrag[1]);
+    await p.mouse.move(...from);
+    await p.mouse.down();
+    await p.mouse.move(...onto, { steps: 10 });
+    await p.mouse.up();
   } else if (g.drag) {
     const from = await locate(p, { hand: g.drag.hand }), m = p.mouse;
     await m.move(from.x, from.y); await m.down();
@@ -97,6 +113,10 @@ async function motion(ctx, clip, dir) {
     await step(p, f === 0 ? 0 : dt);
     track.push({ frame: f, ms: Math.round(f * dt), ...(await p.evaluate(TRACK)) });
     await p.screenshot({ path: path.join(dir, "frames", String(f).padStart(3, "0") + ".jpg"), type: "jpeg", quality: 88 });
+  }
+  if (clip.answer) {
+    const replies = await p.evaluate(() => window.__deckmaster.script.answers().map((a) => a.body.answer));
+    if (JSON.stringify(replies) !== JSON.stringify([clip.answer])) throw new Error(`${clip.name}: expected one answer ${JSON.stringify(clip.answer)}, got ${JSON.stringify(replies)}`);
   }
   await p.close();
   return { beats, track, errors, frames };

@@ -10,7 +10,8 @@ import type {
 } from "../chrome/view";
 import type { CombatPairs } from "../layout";
 import type { SeatId, TableModel } from "../model";
-import type { CardId } from "../protocol";
+import { seatId } from "../model";
+import type { AttackDecision, BlockDecision, CardId } from "../protocol";
 import { shortName } from "../theme";
 import { combatDamage } from "./clash";
 
@@ -44,6 +45,8 @@ export function combatPrototypeOf(
   design: CombatDesign,
   choosingBlocks: boolean,
   arrows: CombatArrows,
+  decision?: AttackDecision | BlockDecision,
+  attackTo: string | number | null = null,
 ): CombatPrototypeView | null {
   const damage = model.combat?.damage ?? [];
   const attacks = new Map((combat?.attacks ?? []).map((a) => [a.attacker, a]));
@@ -88,15 +91,14 @@ export function combatPrototypeOf(
   };
 
   const fronts = new Map<string, CombatFront & { pairings: CombatPairing[] }>();
-  for (const a of attacks.values()) {
-    const card = model.cards.get(a.attacker),
-      attacker = fighter(a.attacker);
-    if (!card || !attacker) continue;
-    const key = keyOf(a.defender),
-      targetCard = "card" in a.defender ? fighter(a.defender.card) : null;
+  const frontOf = (defender: Attack["defender"], defendingHint?: SeatId) => {
+    const key = keyOf(defender);
+    const targetCard = "card" in defender ? fighter(defender.card) : null;
     const defending =
-      "seat" in a.defender ? a.defender.seat : (a.defending ?? model.cards.get(a.defender.card)?.controller);
-    const front = fronts.get(key) ?? {
+      "seat" in defender ? defender.seat : (defendingHint ?? model.cards.get(defender.card)?.controller);
+    const found = fronts.get(key);
+    if (found) return found;
+    const front = {
       key,
       targetSeat: defending ?? null,
       crest: crestOf(defending),
@@ -110,8 +112,23 @@ export function combatPrototypeOf(
       incoming: defending === model.viewer.perspective,
       unblocked: 0,
       dealt: dealt.get(key) ?? 0,
-      pairings: [],
+      pairings: [] as CombatPairing[],
     };
+    fronts.set(key, front);
+    return front;
+  };
+  if (decision?.kind === "attack") {
+    for (const to of new Set(decision.refs.map((ref) => ref.to))) {
+      frontOf(typeof to === "number" ? { card: to } : { seat: seatId(to) });
+    }
+  }
+
+  for (const a of attacks.values()) {
+    const card = model.cards.get(a.attacker),
+      attacker = fighter(a.attacker);
+    if (!card || !attacker) continue;
+    const front = frontOf(a.defender, a.defending);
+    const key = front.key;
     const associated = new Set(combat?.blocks.filter((b) => b.attacker === a.attacker).map((b) => b.blocker));
     for (const d of damage) {
       let other: CardId | null = null;
@@ -139,8 +156,22 @@ export function combatPrototypeOf(
     fronts.set(key, { ...front, unblocked: front.unblocked + (blocked ? 0 : Math.max(0, card.power ?? 0)) });
   }
   const first = attacks.values().next().value;
-  if (!first || !fronts.size) return null;
-  const source = model.cards.get(first.attacker)?.controller ?? model.active;
+  if (!fronts.size) return null;
+  const source =
+    decision?.kind === "attack"
+      ? model.viewer.perspective
+      : ((first && model.cards.get(first.attacker)?.controller) ?? model.active);
+  const picked = new Set(decision?.kind === "block" ? combat?.blocks.map((b) => b.blocker) : attacks.keys());
+  const offered = [
+    ...new Set(decision?.refs.filter((ref) => !("to" in ref) || ref.to === attackTo).map((ref) => ref.card)),
+  ];
+  const declaration = decision
+    ? {
+        kind: decision.kind,
+        target: attackTo,
+        available: offered.flatMap((id) => (picked.has(id) ? [] : (fighter(id) ?? []))),
+      }
+    : undefined;
   return {
     design,
     arrows,
@@ -149,6 +180,7 @@ export function combatPrototypeOf(
     crest: crestOf(source),
     outgoing: source === model.viewer.perspective,
     choosingBlocks,
+    ...(declaration ? { declaration } : {}),
     source: source ? (model.seat(source)?.name ?? String(source)) : "Combat",
     step:
       model.phase === "COMBAT_FIRST_STRIKE_DAMAGE"

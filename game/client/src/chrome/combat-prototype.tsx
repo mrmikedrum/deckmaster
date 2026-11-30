@@ -337,6 +337,8 @@ function Duel({ lanes, resolved }: { lanes: readonly Lane[]; resolved: boolean }
 }
 
 function PositionedRanks({ view, send }: { view: CombatPrototypeView; send: Send }): JSX.Element {
+  const declaration = view.declaration;
+  const aim = declaration?.kind === "attack" ? declaration.target : null;
   const dense = view.fronts.reduce((n, f) => n + f.pairings.length, 0) > 6;
   const ranks = view.fronts.map((front) => ({ front, columns: columnsOf(front.pairings, dense, view.resolved) }));
   const columns = ranks.flatMap((f) => f.columns);
@@ -346,95 +348,127 @@ function PositionedRanks({ view, send }: { view: CombatPrototypeView; send: Send
   const units = columns.reduce((n, c) => n + (c.compact ? 0 : Math.max(1, c.pair.blockers.length)), 0);
   return (
     <section
-      class={`combat-prototype combat-position${view.choosingBlocks ? " choosing-blocks" : ""}`}
+      class={`combat-prototype combat-position${view.choosingBlocks ? " choosing-blocks" : ""}${declaration ? " declaring" : ""}`}
       aria-label="Combat"
       style={{
         "--rank-units": Math.max(1, units),
         "--rank-compact": narrow,
-        "--rank-columns": columns.length,
+        "--rank-columns": Math.max(1, columns.length),
         "--rank-breaches": columns.filter((c) => breaches(c.pair)).length,
       }}
     >
       <button class="combat-close" type="button" aria-label="Dismiss combat" onClick={() => send({ t: "dismiss" })}>
         ✕
       </button>
-      <div class="rank-fronts">
-        {ranks.map(({ front, columns: lanes }) => (
-          <div
-            class={`rank-front${!front.incoming && !view.outgoing ? " spectating" : ""}`}
-            key={front.key}
-            aria-label={front.target}
-            data-rank-front={front.key}
-          >
-            <div class="rank-front-heading">
-              {front.targetCard ? (
-                <div class="rank-walker" data-combat-card={front.targetCard.id}>
-                  {front.targetCard.image ? <img src={front.targetCard.image} alt="" /> : null}
-                  <span>{front.targetCard.name}</span>
-                </div>
-              ) : ranks.length > 1 ? (
-                <span>{front.target}</span>
-              ) : null}
-            </div>
-            <div
-              class={`rank-lanes${view.outgoing ? " ascending" : ""}`}
-              data-direction={view.outgoing ? "up" : "down"}
-            >
-              {lanes.map(({ pair, compact, count }) => {
-                const breach = breaches(pair);
-                return (
-                  <div
-                    key={pair.attacker.id}
-                    class={`rank-lane${compact ? " compact" : ""}`}
-                    data-attacker-count={count}
-                    style={{
-                      "--rank-blockers": Math.max(1, pair.blockers.length),
-                      "--rank-breach": breach ? "34px" : "0px",
-                    }}
+      {declaration?.kind === "attack" ? (
+        <div class="rank-aims" aria-label="Defenders">
+          {view.fronts.some((f) => f.targetCard)
+            ? view.fronts.map((front) => {
+                const to = front.targetCard?.id ?? front.targetSeat;
+                return to !== null ? (
+                  <button
+                    key={front.key}
+                    type="button"
+                    data-combat-card={front.targetCard?.id}
+                    aria-pressed={aim === to}
+                    onClick={() => send({ a: "attackAt", defender: to })}
                   >
-                    <div class="rank-attacker">
-                      <Face card={pair.attacker} symbols />
-                    </div>
-                    <div class={`rank-trajectory ${pair.blocked ? "blocked" : "unblocked"}`}>
-                      {pair.blockers.length > 1 ? (
-                        <span class="rank-staves">
-                          {pair.blockers.map((b) => (
-                            <RankArrow key={b.id} />
-                          ))}
-                        </span>
-                      ) : (
-                        <RankArrow />
-                      )}
-                      <RankMark pair={pair} resolved={view.resolved} count={count} />
-                    </div>
-                    {pair.blockers.length ? (
-                      <div class="rank-blockers combat-blockers">
-                        {pair.blockers.map((b) => (
-                          <Face key={b.id} card={b} symbols />
-                        ))}
-                      </div>
-                    ) : null}
-                    {breach ? (
-                      <div
-                        class={`rank-breach${pair.dealt ? " connected" : " potential"}`}
-                        aria-label={pair.dealt ? `${pair.dealt} damage through` : "Possible trample"}
-                      >
-                        <RankArrow />
-                        <span>{pair.dealt ? `✦${pair.dealt}` : "?"}</span>
-                      </div>
-                    ) : null}
-                    {pair.attacker.keywords.some((k) => k !== "Trample") ? (
-                      <span class="rank-strike">
-                        {pair.attacker.keywords.filter((k) => k !== "Trample").join(" · ")}
-                      </span>
-                    ) : null}
+                    {front.target}
+                  </button>
+                ) : null;
+              })
+            : null}
+        </div>
+      ) : null}
+      <div class="rank-fronts">
+        {ranks
+          .filter((entry) => entry.columns.length)
+          .map(({ front, columns: lanes }) => (
+            <div
+              class={`rank-front${!front.incoming && !view.outgoing ? " spectating" : ""}`}
+              key={front.key}
+              aria-label={front.target}
+              data-rank-front={front.key}
+            >
+              <div class="rank-front-heading">
+                {front.targetCard ? (
+                  <div class="rank-walker" data-combat-card={front.targetCard.id}>
+                    {front.targetCard.image ? <img src={front.targetCard.image} alt="" /> : null}
+                    <span>{front.targetCard.name}</span>
                   </div>
-                );
-              })}
+                ) : ranks.length > 1 ? (
+                  <span>{front.target}</span>
+                ) : null}
+              </div>
+              <div
+                class={`rank-lanes${view.outgoing ? " ascending" : ""}`}
+                data-direction={view.outgoing ? "up" : "down"}
+              >
+                {lanes.map(({ pair, compact, count }) => {
+                  const breach = breaches(pair);
+                  return (
+                    <div
+                      key={pair.attacker.id}
+                      class={`rank-lane${compact ? " compact" : ""}`}
+                      data-attacker-count={count}
+                      style={{
+                        "--rank-blockers": Math.max(1, pair.blockers.length),
+                        "--rank-breach": breach ? "34px" : "0px",
+                      }}
+                    >
+                      <div class="rank-attacker">
+                        <Face card={pair.attacker} symbols />
+                      </div>
+                      <div class={`rank-trajectory ${pair.blocked ? "blocked" : "unblocked"}`}>
+                        {pair.blockers.length > 1 ? (
+                          <span class="rank-staves">
+                            {pair.blockers.map((b) => (
+                              <RankArrow key={b.id} />
+                            ))}
+                          </span>
+                        ) : (
+                          <RankArrow />
+                        )}
+                        <RankMark pair={pair} resolved={view.resolved} count={count} />
+                      </div>
+                      {pair.blockers.length ? (
+                        <div class="rank-blockers combat-blockers">
+                          {pair.blockers.map((b) => (
+                            <Face key={b.id} card={b} symbols />
+                          ))}
+                        </div>
+                      ) : null}
+                      {breach ? (
+                        <div
+                          class={`rank-breach${pair.dealt ? " connected" : " potential"}`}
+                          aria-label={pair.dealt ? `${pair.dealt} damage through` : "Possible trample"}
+                        >
+                          <RankArrow />
+                          <span>{pair.dealt ? `✦${pair.dealt}` : "?"}</span>
+                        </div>
+                      ) : null}
+                      {pair.attacker.keywords.some((k) => k !== "Trample") ? (
+                        <span class="rank-strike">
+                          {pair.attacker.keywords.filter((k) => k !== "Trample").join(" · ")}
+                        </span>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        ))}
+          ))}
       </div>
+      {declaration?.available.length ? (
+        <div class="rank-tray">
+          <span>{declaration.kind === "attack" ? "Available attackers" : "Available blockers"}</span>
+          <div class="rank-tray-cards">
+            {declaration.available.map((card) => (
+              <Face key={card.id} card={card} symbols />
+            ))}
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }

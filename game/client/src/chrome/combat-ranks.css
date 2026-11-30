@@ -326,3 +326,65 @@
     border-bottom: 3px double #f7bc78;
   }
 }
+
+@layer chrome {
+  .combat-position.declaring {
+    --rank-card: clamp(
+      56px,
+      calc((100vw - 110px - var(--rank-columns) * 11px - var(--rank-compact) * var(--rank-small)) / var(--rank-units)),
+      81px
+    );
+    --rank-gap: 46px;
+  }
+
+  .declaring .rank-fronts {
+    min-height: calc(24px + 2 * var(--rank-row) + var(--rank-gap));
+  }
+
+  .declaring .rank-front-heading {
+    height: 24px;
+  }
+  .rank-aims {
+    min-height: 34px;
+    display: flex;
+    gap: 8px;
+  }
+  .rank-aims button {
+    pointer-events: auto;
+    cursor: pointer;
+    min-height: 34px;
+    padding: 3px 12px;
+    border: 1px solid #a97955;
+    border-radius: 5px;
+    background: #392019;
+    color: #ffe7bd;
+    font-family: var(--serif);
+  }
+  .rank-aims button[aria-pressed="true"] {
+    background: #751f19;
+    border-color: #ffd394;
+  }
+  .rank-tray {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    max-width: calc(100% - 140px);
+    --face-width: 66px;
+  }
+  .rank-tray > span {
+    padding: 1px 8px;
+    border-radius: 3px;
+    background: #382119;
+    color: #ffe2b5;
+    font: 400 16px/1.2 var(--serif);
+  }
+  .rank-tray-cards {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    justify-content: center;
+  }
+  .rank-tray .combat-pt {
+    font-size: 13px;
+  }
+}

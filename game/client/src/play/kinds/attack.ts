@@ -6,11 +6,12 @@ import { seatId } from "../../model";
 import type { Target as ModelTarget } from "../../model";
 import { cardOf, hasSeat, inPlay } from "../facts";
 import { shortCard } from "../text";
-import { aim, defaultDefender, everyone, retarget, toggleAttacker } from "../interactions/pair";
+import { addAttackers, aim, defaultDefender, everyone, retarget, toggleAttacker } from "../interactions/pair";
 import { base, btn } from "./kind";
 import type { Btn, Kind } from "./kind";
 
-const defenderOf = (to: string | number): ModelTarget => (typeof to === "number" ? { card: to as CardId } : { seat: seatId(to) });
+const defenderOf = (to: string | number): ModelTarget =>
+  typeof to === "number" ? { card: to as CardId } : { seat: seatId(to) };
 
 export const attack: Kind<AttackDecision> = {
   ...base<AttackDecision>(),
@@ -25,14 +26,22 @@ export const attack: Kind<AttackDecision> = {
   words(c) {
     const to = c.draft.attackTo;
     const name = typeof to === "number" ? shortCard(cardOf(c.f, to as CardId)?.display ?? "") : (to ?? "");
-    return { headline: "Declare attackers", ...(c.draft.sel.length ? {} : { hint: `Tap: ${name} · drag: another player` }) };
+    return {
+      headline: "Declare attackers",
+      ...(c.draft.sel.length ? {} : { hint: `Tap: ${name} · drag: another player` }),
+    };
   },
   buttons(c) {
-    const { d, draft } = c, n = draft.sel.length;
-    const out: Btn[] = [btn("attack", n ? `Attack (${n})` : "No attack", () => ({ answer: { answer: [...draft.sel] } }), { tone: "primary" })];
+    const { d, draft } = c,
+      n = draft.sel.length;
+    const out: Btn[] = [
+      btn("attack", n ? `Attack (${n})` : "No attack", () => ({ answer: { answer: [...draft.sel] } }), {
+        tone: "primary",
+      }),
+    ];
     if (n) out.unshift(btn("clear", "Clear", () => ({ draft: { ...draft, sel: [] } })));
-    if (new Set(d.refs.map((r) => r.card)).size > n)
-      out.unshift(btn("everyone", "All attack", () => ({ draft: { ...draft, sel: everyone(d.refs, draft.attackTo) } })));
+    const all = draft.attackFocused ? addAttackers(draft.sel, d.refs, draft.attackTo) : everyone(d.refs, draft.attackTo);
+    if (all.length > n) out.unshift(btn("everyone", "All attack", () => ({ draft: { ...draft, sel: all } })));
     return out;
   },
   marks(c, m) {
@@ -48,13 +57,25 @@ export const attack: Kind<AttackDecision> = {
     const { d, f, draft } = c;
     if (at.seat !== null) {
       if (at.seat === f.me || !d.refs.some((r) => (r.to as string | number) === (at.seat as string))) return null;
-      return { draft: { ...draft, attackTo: at.seat, sel: retarget(draft.sel, d.refs, at.seat) } };
+      return {
+        draft: {
+          ...draft,
+          attackTo: at.seat,
+          sel: draft.attackFocused ? draft.sel : retarget(draft.sel, d.refs, at.seat),
+        },
+      };
     }
     const id = at.ids.find((x) => inPlay(f, x) && d.refs.some((r) => r.card === x));
     if (id === undefined) {
       const walker = at.ids.find((x) => inPlay(f, x) && d.refs.some((r) => r.to === x));
       return walker === undefined ? null : { draft: { ...draft, attackTo: walker } };
     }
+    if (
+      draft.attackFocused &&
+      !draft.sel.some((o) => d.refs[o - 1]?.card === id) &&
+      !d.refs.some((r) => r.card === id && r.to === draft.attackTo)
+    )
+      return { toast: "It can't attack there" };
     return { draft: { ...draft, sel: toggleAttacker(draft.sel, d.refs, id, draft.attackTo) } };
   },
   drag(c, from, onto) {
@@ -63,7 +84,9 @@ export const attack: Kind<AttackDecision> = {
     if (id === undefined || (onto.seat === null && !onto.ids.length)) return {};
     const to =
       onto.seat ??
-      onto.ids.map((x) => (d.refs.some((r) => r.to === x) ? x : (cardOf(f, x)?.controller ?? null))).find((x) => x !== null) ??
+      onto.ids
+        .map((x) => (d.refs.some((r) => r.to === x) ? x : (cardOf(f, x)?.controller ?? null)))
+        .find((x) => x !== null) ??
       null;
     const sel = to === null ? null : aim(draft.sel, d.refs, id, to);
     if (sel === null) return { toast: "It can't attack there" };

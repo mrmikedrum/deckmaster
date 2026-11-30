@@ -196,8 +196,10 @@ export function chromeView(s: AppState, scene: SceneReport | null = null, measur
   // A sheet's caption shows while the table shows the sheet: a spell that took the table since hides it with its cards.
   const sheet = sheetFocusOf(tableTop(f));
   const watch = narrative.watching(n, model, settlingOf(s));
+  const d = s.session.decision;
+  const declaration = controls.mayAnswer && s.combatDesign === "ranks" && s.combatArrows === "red" && (d?.kind === "attack" || d?.kind === "block") ? d : undefined;
   const combatPrototype = model && s.combatDesign && tableTop(f)?.layer === "clash"
-    ? combatPrototypeOf(model, s.plan?.combat ?? null, board.marks.cards, s.combatDesign, controls.mayAnswer && s.session.decision?.kind === "block", s.combatArrows)
+    ? combatPrototypeOf(model, s.plan?.combat ?? null, board.marks.cards, s.combatDesign, controls.mayAnswer && s.session.decision?.kind === "block", s.combatArrows, declaration, play.attackTarget(s.play))
     : null;
   const positionalRanks = s.combatDesign === "ranks" && s.combatArrows === "red";
   const focusSeats = positionalRanks ? plateFocus(s) : undefined;

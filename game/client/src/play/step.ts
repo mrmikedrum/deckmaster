@@ -9,6 +9,7 @@ import { AUTO_PASS_MS, autoArms, autoId } from "./auto";
 import { factsOf } from "./facts";
 import type { Facts } from "./facts";
 import { playOptions } from "./kinds/play";
+import { addAttackers } from "./interactions/pair";
 import { kindOf } from "./kinds";
 import type { Reaction } from "./kinds/kind";
 import { ctxOf, promptOf, sheetOf } from "./prompt";
@@ -189,6 +190,9 @@ function onAct(was: S, e: Extract<Event, { t: "act" }>): Out {
   const c = ctxOf(s);
   const live = !!c && !s.inflight && f.mayAnswer;
   switch (act.a) {
+    case "attackAt":
+      return live && c?.d.kind === "attack" && c.d.refs.some((r) => r.to === act.defender)
+        ? apply(s, { draft: { ...c.draft, attackTo: act.defender, attackFocused: true, sel: act.all ? addAttackers(c.draft.sel, c.d.refs, act.defender) : c.draft.sel } }) : same(s);
     case "press": {
       const all = [...(promptOf(s)?.buttons ?? []), ...(sheetOf(s)?.buttons ?? [])];
       const b = all.find((x) => x.id === act.button);

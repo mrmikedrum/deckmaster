@@ -413,8 +413,10 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
           rankSelection = null;
         }
         const tabs = ranks ? rankTabs(ranks) : [];
-        const defaultSplit = splitRanks(tabs);
-        const selected = tabs.find((tab) => tab.seat === rankSelection);
+        const attack = ranks?.declaration?.kind === "attack" ? ranks.declaration : null;
+        const aimingAt = attack ? (typeof attack.target === "number" ? `c${attack.target}` : `s${attack.target}`) : null;
+        const defaultSplit = !attack && splitRanks(tabs);
+        const selected = tabs.find((tab) => attack ? tab.fronts.some((f) => f.key === aimingAt) : tab.seat === rankSelection);
         const visible = selected ? [selected] : defaultSplit ? tabs : tabs.slice(0, 1);
         const inCombat = !!ranks && view.layers.at(-1)?.layer === "clash";
         const activeSeats = new Set(inCombat ? [...visible.map((tab) => tab.seat), ranks.sourceSeat ?? ""] : view.focusSeats ?? []);
@@ -422,8 +424,21 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
           total: tab.total, resolved: ranks.resolved, active: visible.includes(tab),
         }]) : []);
         const chooseRank = (seat: string) => {
+          if (attack) {
+            const options = tabs.find((tab) => tab.seat === seat)?.fronts;
+            const to = options?.find((f) => f.key === `s${seat}`) ?? options?.[0];
+            if (to) send({ a: "attackAt", defender: to.targetCard?.id ?? seat });
+            return;
+          }
           rankSelection = defaultSplit && rankSelection === seat ? null : seat;
           ports.wake();
+        };
+        const sendCombatPrompt: Send = (what, how) => {
+          if (inCombat && attack && "a" in what && what.a === "press" && what.button === "everyone" && attack.target !== null) {
+            const defender = typeof attack.target === "number" ? attack.target as CardId : attack.target;
+            return send({ a: "attackAt", defender, all: true }, how);
+          }
+          send(what, how);
         };
         const combatShown = ranks && visible.length ? { ...ranks, fronts: visible.flatMap((tab) => tab.fronts) } : combat;
         render(
@@ -432,10 +447,10 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
               {view.waiting !== null ? <WaitingPrompt text={view.waiting} inset={inset} newGame={view.newGame} send={send} /> : null}
               {bar ? (
                 <Prompt
-                  prompt={bar}
+                  prompt={inCombat && attack && !attack.available.length ? { ...bar, buttons: bar.buttons.filter((b) => b.id !== "everyone") } : bar}
                   mayAnswer={c.mayAnswer}
                   now={t}
-                  send={send}
+                  send={sendCombatPrompt}
                   inset={inset}
                   newGame={view.newGame}
                   stackOpen={view.stackOpen}
@@ -463,7 +478,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
             {view.waiting === null && view.clash ? <Clash view={view.clash} /> : null}
             {view.waiting === null ? (
               <Plates plates={view.plates} open={view.seatFocus?.seat ?? null} inert={topModal !== null && topModal !== "seat"} send={send}
-                {...(view.positionalRanks ? { focus: inCombat || view.focusSeats ? activeSeats : undefined, rankPlates: tabPlates, chooseRank } : {})}
+                {...(view.positionalRanks ? { focus: inCombat || view.focusSeats ? activeSeats : undefined, rankPlates: tabPlates, chooseRank, choosingAttack: !!attack } : {})}
               />
             ) : null}
             <div class={view.toast !== null ? "l-toast on" : "l-toast"} role="status" aria-live="polite">
