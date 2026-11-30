@@ -192,20 +192,21 @@ export class StageRenderer {
         e = undefined;
       }
       if (!e) {
-        labelsChanged = true;
+        labelsChanged ||= v.kind === "unit" && v.visible;
         const pv = createPiece(this.env(), v);
         e = { kind: v.kind, form: v.form, mods: v.mods, view: pv, up: false, above: false };
         if (pv) this.root.add(pv.group);
         this.pieces.set(v.id, e);
       } else if (e.mods !== v.mods || (this.arrived.size > 0 && artWanted(v).some((u) => this.arrived.has(u)))) {
-        labelsChanged = true;
-        e.view?.patch(v);
+        if (e.view?.patch(v) && v.visible) labelsChanged = true;
         e.mods = v.mods;
       }
       e.up = v.draw.t === "stack" && v.draw.up;
       if (!e.view) continue;
-      if (e.view.group.visible !== v.visible || (v.visible && !sameLabelPose(e.labelSample, v.sample))) labelsChanged = true;
-      e.labelSample = v.sample;
+      if (e.kind === "unit") {
+        if (e.view.group.visible !== v.visible || (v.visible && !sameLabelPose(e.labelSample, v.sample))) labelsChanged = true;
+        e.labelSample = v.sample;
+      }
       placeGroup(e.view.group, v.sample);
       e.view.group.visible = v.visible;
       e.view.look(v, clock);
@@ -229,7 +230,7 @@ export class StageRenderer {
     }
     for (const [id, e] of [...this.pieces]) if (!seen.has(id)) {
       this.drop(id, e);
-      labelsChanged = true;
+      labelsChanged ||= e.kind === "unit" && !!e.view?.group.visible;
     }
     if (labelsChanged) {
       for (const e of this.pieces.values()) if (e.view?.group.visible) this.fitLabels(e.view.group);
@@ -561,13 +562,13 @@ export class StageRenderer {
     for (const s of signs) {
       const alts = s.m.userData[SIGN_ALTS] as SignAlts | undefined;
       const line = alts?.line ?? null, lineTag = line?.userData[LABEL] as LabelTag | undefined;
-      const forms = [...sizes(s.tag).map((k) => ({ m: s.m, k })), ...(line && lineTag ? sizes(lineTag).map((k) => ({ m: line, k })) : [])];
+      const forms = [...sizes(s.tag).map((k) => ({ m: s.m, k, tag: s.tag })), ...(line && lineTag ? sizes(lineTag).map((k) => ({ m: line, k, tag: lineTag })) : [])];
       const show = (m: Mesh | null): void => {
         s.m.visible = m === s.m;
         if (line) line.visible = m === line;
       };
       let done = false;
-      for (const { m, k } of forms) {
+      for (const { m, k, tag } of forms) {
         show(m);
         const tab = s.tag.foot !== undefined;
         const base = (m.userData["baseX"] as number | undefined) ?? m.position.x;
@@ -575,10 +576,15 @@ export class StageRenderer {
         const sx = m.scale.x, sy = m.scale.y, y = m.position.y;
         m.scale.x = sx * k;
         m.scale.y = sy * k;
+        const geometry = m.geometry as unknown as { parameters?: { height: number } };
+        const halfHeight = (geometry.parameters?.height ?? 1) / 2;
+        const minHeight = LABEL_PX.floor * tag.h / Math.min(...tag.fonts);
         find: for (const dy of tab ? [0, 0.12, 0.24] : [0])
           for (const dx of [0, 1, -1, 2, -2]) {
             m.position.setX(base + dx * step).setY(y + dy);
             m.updateMatrixWorld(true);
+            const top = at(0, halfHeight, 0, m), foot = at(0, -halfHeight, 0, m);
+            if (Math.hypot(top[0] - foot[0], top[1] - foot[1]) < minHeight) continue;
             const box = planeBox(m);
             if (box[1] < 0 || fixed.some((f) => (tab || f.id !== s.id) && meets(f.box, box))) continue;
             fixed.push({ id: s.id, box });

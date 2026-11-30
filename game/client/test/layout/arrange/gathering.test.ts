@@ -83,7 +83,7 @@ describe("the clash", () => {
     // the wing: Tekuthal (3) and Phyrexian Metamorph (0) unblocked
     expect(g.wings).toHaveLength(1);
     expect(g.wings[0]!.unblocked).toBe(3);
-    expect(g.wings[0]!.columns.filter((c) => c.slot).flatMap((c) => c.attackers).sort()).toEqual([id(1072), id(1169)]);
+    expect(g.wings[0]!.columns.filter((c) => c.slot).map((c) => c.attackers)).toEqual([[id(1169)], [id(1072)]]);
   });
 
   it("a tap on an unblocked attacker's brand (its empty slot) reaches that attacker", () => {
@@ -112,12 +112,30 @@ describe("the clash", () => {
     const m = { ...frame.model, combat: { ...frame.model.combat!, blockers: frame.model.combat!.blockers.slice(0, 1) } };
     const raised = drawn(m);
     const aside = planTable(tableInputOf(m, { viewport: VP, combatForm: "table", memory: raised.memory }));
-    const assignments = (p: TablePlan) => p.gathering!.wings.flatMap((w) => w.columns.map((c) => [c.attackers, c.blockers, c.blocked]));
+    const assignments = (p: TablePlan) => p.gathering!.wings
+      .flatMap((w) => w.columns.flatMap((c) => c.attackers.map((a) => ({ attacker: a, blockers: c.blockers, blocked: c.blocked }))))
+      .sort((a, b) => a.attacker - b.attacker);
     expect(raised.gathering!.focus).toBe(true);
     expect(aside.gathering!.focus).toBe(false);
     expect(raised.gathering!.wings[0]!.unblocked).toBe(15);
     expect(aside.gathering!.wings[0]!.unblocked).toBe(15);
     expect(assignments(aside)).toEqual(assignments(raised));
+  });
+
+  it("an offered attachment stays tappable in the clash, including when the fighter leaves an entry pile", () => {
+    const frame = benchInputs(design).find((input) => input.name === "combat12")!.frames[0]!;
+    const fighter = id(1083), attachment = id(1122);
+    const input = tableInputOf(frame.model, { viewport: VP, engine: { decision: { kind: "targets", options: [attachment], draft: [] } } });
+    const leaves = input.engine.leaves.filter((leaf) => !leaf.cards.some((c) => c.id === fighter));
+    const fallback = { ...input, engine: { ...input.engine, leaves } };
+    for (const [state, unitId] of [[input, `u:c${fighter}`], [fallback, `fight:${fighter}`]] as const) {
+      const plan = planTable(state);
+      expect(plan.gathering?.focus).toBe(true);
+      const unit = unitOf(plan, fighter);
+      expect(unit).toMatchObject({ id: unitId, fighting: true, dressing: [attachment] });
+      const group = plan.hits.groups.find((g) => g.id === unit.id)!;
+      expect(hitTest(plan, centre(group.face ?? group.quad))).toMatchObject({ id: unit.id, members: [fighter, attachment] });
+    }
   });
 
   it("one attacker: the same picture, one column in the middle at step 1.8", () => {

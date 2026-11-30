@@ -107,7 +107,7 @@ export function arrCard(model: TableModel, id: CardId): ArrCard | null {
  * on an Equipment on a creature rides with the creature. The immediate host stays on the card (`attachedTo`). A cycle
  * is rooted at its lowest id. Cards attached to nothing here are absent.
  */
-export function attachmentRoots(cards: readonly ArrCard[]): Map<CardId, CardId> {
+export function attachmentRoots(cards: readonly Pick<ArrCard, "id" | "attachedTo">[]): Map<CardId, CardId> {
   const here = new Map(cards.map((c) => [c.id, c]));
   const host = (id: CardId): CardId | null => {
     const h = here.get(id)?.attachedTo ?? null;

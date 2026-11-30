@@ -25,6 +25,7 @@ import type { PlanContext } from "./flights";
 import { Flights } from "./inflight";
 import { Membership } from "./membership";
 import { DURATION, PATH, SCRIM, paced } from "./motion";
+import { LabelLayout } from "./labels";
 import type { Measure } from "./labels";
 import type { Pace } from "./motion";
 import { retitle } from "./piles";
@@ -109,6 +110,7 @@ interface DescribedFrom {
   readonly highlight: string;
   readonly news: SceneFrame["news"];
   readonly desc: Description;
+  readonly labels: LabelLayout;
 }
 
 /** A highlight request as a key: what it holds and how it looks (a new request each commit, the same key). */
@@ -252,6 +254,7 @@ export class Stage {
     const d = this.described;
     const highlight = highlightKey(frame.highlight);
     if (d && d.model === frame.model && d.plan === frame.plan && d.cues === frame.cues && d.focus === focus && d.hover === frame.hover && d.highlight === highlight && d.news === frame.news) return d.desc;
+    const labels = d?.plan === frame.plan ? d.labels : new LabelLayout(frame.plan, this.opts.measure);
     const desc = describe({
       model: frame.model,
       plan: frame.plan,
@@ -260,9 +263,8 @@ export class Stage {
       hover: frame.hover,
       ...(frame.highlight ? { highlight: frame.highlight } : {}),
       ...(frame.news ? { news: frame.news } : {}),
-      ...(this.opts.measure ? { measure: this.opts.measure } : {}),
-    });
-    this.described = { model: frame.model, plan: frame.plan, cues: frame.cues, focus, hover: frame.hover, highlight, news: frame.news, desc };
+    }, labels);
+    this.described = { model: frame.model, plan: frame.plan, cues: frame.cues, focus, hover: frame.hover, highlight, news: frame.news, desc, labels };
     return desc;
   }
 

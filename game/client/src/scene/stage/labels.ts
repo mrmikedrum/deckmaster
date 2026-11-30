@@ -109,3 +109,50 @@ export function placeLabels(plan: TablePlan, asks: readonly LabelAsk[], measure:
   }
   return placed;
 }
+
+/**
+ * My well's sign, said short enough to stop short of its neighbours' cards at 12 px: no wider than twice the row's pitch
+ * less a card and 8 px; its name shortened (labels.ts `shorter`), never its count.
+ */
+function fitWellSign(plan: TablePlan, id: string, sign: string, measure: Measure): string {
+  const g = plan.hits.groups.find((x) => x.id === id);
+  if (!g) return sign;
+  const box = (q: typeof g.quad) => ({ l: Math.min(...q.map((p) => p.x)), r: Math.max(...q.map((p) => p.x)), t: Math.min(...q.map((p) => p.y)), b: Math.max(...q.map((p) => p.y)) });
+  const me = box(g.quad), w = me.r - me.l, cx = (me.l + me.r) / 2;
+  const row = plan.hits.groups.filter((x) => x.id !== id && x.seat === g.seat && x.kind === "well").map((x) => box(x.quad)).filter((b) => b.t < me.b && b.b > me.t);
+  if (!row.length) return sign;
+  const pitch = Math.min(...row.map((b) => Math.abs((b.l + b.r) / 2 - cx)));
+  const room = 2 * pitch - w - 8;
+  const m = /^(.*?)( ×\d+)?$/.exec(sign)!, count = m[2] ?? "";
+  for (const name of shorter(m[1]!)) if (measure(name + count, LABEL_PX.theirs) + LABEL_PX.pad * LABEL_PX.theirs <= room) return name + count;
+  return (shorter(m[1]!).at(-1) ?? m[1]!) + count;
+}
+
+/** Reuse label placement while the plan and the text it places are the same. */
+export class LabelLayout {
+  private asks: readonly LabelAsk[] = [];
+  private placed = new Map<string, PlacedLabel>();
+  private readonly wells = new Map<string, { sign: string; fitted: string }>();
+
+  constructor(private readonly plan: TablePlan, private readonly measure: Measure = estimate) {}
+
+  place(asks: readonly LabelAsk[]): ReadonlyMap<string, PlacedLabel> {
+    const same = this.asks.length === asks.length && asks.every((a, i) => {
+      const b = this.asks[i]!;
+      return a.id === b.id && a.mine === b.mine && a.name === b.name && a.count === b.count && a.tap === b.tap;
+    });
+    if (!same) {
+      this.asks = asks;
+      this.placed = placeLabels(this.plan, asks, this.measure);
+    }
+    return this.placed;
+  }
+
+  well(id: string, sign: string): string {
+    const cached = this.wells.get(id);
+    if (cached?.sign === sign) return cached.fitted;
+    const fitted = fitWellSign(this.plan, id, sign, this.measure);
+    this.wells.set(id, { sign, fitted });
+    return fitted;
+  }
+}

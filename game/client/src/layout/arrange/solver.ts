@@ -1230,13 +1230,13 @@ function place(input: ArrangeInput, policy: Policy, ctx: PolicyCtx, bands: reado
     placed: placedList,
     memory(ranking, didTidy, forget) {
       const slotsOut: Record<UnitKey, SlotRef> = {}, lin: Record<UnitKey, string> = {}, tops: Record<string, CardId> = {}, tiers: Record<UnitKey, TierId> = {}, heldOut: Record<string, UnitKey> = {}, bases: Record<string, TierId> = {};
-      // (a card whose data has not arrived is not remembered: placed again once it has, by what it is)
+      // A provisional pile keeps its slot on redraw. Individual guesses are dealt again as their data arrives.
       const guess = (id: CardId) => !!ctx.cards.get(id)?.provisional || forget.has(id);
       for (const un of units) {
         lin[un.key] = un.id;
         if (un.top !== null) tops[un.key] = un.top;
         const all = [...un.members, ...un.dressing];
-        if (all.length && all.every(guess)) continue;
+        if (all.length && all.every(guess) && (un.members.length < 2 || all.every((id) => forget.has(id)))) continue;
         slotsOut[un.key] = un.slot;
         tiers[un.key] = un.tier;
         for (const id of all) if (!guess(id)) heldOut[id] = un.key;

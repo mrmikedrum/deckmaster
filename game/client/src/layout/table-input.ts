@@ -9,7 +9,6 @@ import type { LayoutMemory } from "./seat";
 import type { CardId, Insets, SeatId, Viewport } from "./types";
 import { engineCombat, fighters, mergeCombat } from "./combat";
 import type { CombatPairs } from "./combat";
-import { combatFormOf } from "./arrange/gathering";
 import type { CombatForm } from "./arrange/gathering";
 import type { TableModel } from "../model";
 import { leafInputOf } from "./arrange/leaves";
@@ -50,8 +49,7 @@ export function tableInputOf(model: TableModel, o: TableInputOptions): TableInpu
     attacks: merged.attacks.filter((a) => model.cards.get(a.attacker)?.zone === "battlefield"),
     blocks: merged.blocks.filter((b) => model.cards.get(b.blocker)?.zone === "battlefield"),
   };
-  const fightersInClash = fighters(combat);
-  for (const id of fightersInClash) involved.add(id);
+  for (const id of fighters(combat)) involved.add(id);
   const blocked = new Set<CardId>([...(o.blocked ?? []), ...(model.combat?.attackers.filter((a) => a.blocked === true).map((a) => a.attacker) ?? [])]);
   // What the stack aims at acts too; on the engine's containers it is lit where it is instead (a moment makes nothing sit
   // down), unless it also fights.
@@ -72,10 +70,6 @@ export function tableInputOf(model: TableModel, o: TableInputOptions): TableInpu
   // empty and its plate says so). The other places are the opponents still in the game: one out gives its room back
   // (its plate stays, a chip). With none left the game is over and the table is the near place alone.
   const seats = boards(model).filter((b, i) => i === 0 || !model.seat(b.seat)?.out);
-  // A combat with a clash reserves the same homes on both views. Gathering reads individual fighters out of those
-  // homes, so entering the clash spends no new battlefield slots and setting it aside leaves the same anchors.
-  const raised = combatFormOf(combat, model.viewer.perspective, (id) => model.cards.get(id)?.controller ?? undefined, blocked) === "clash";
-  const arranged = raised ? new Set([...fighting].filter((id) => !fightersInClash.has(id))) : fighting;
   return {
     viewport: o.viewport,
     ...(o.safe ? { safe: o.safe } : {}),
@@ -91,7 +85,7 @@ export function tableInputOf(model: TableModel, o: TableInputOptions): TableInpu
     // Forge's verdict on each attacker (it holds when the blockers leave), and any the app adds.
     ...(blocked.size ? { blocked } : {}),
     ...(o.order?.length ? { order: o.order } : {}),
-    engine: engineInputOf(model, seats, arranged, aimed, o.settling ?? false, o.engine ?? {}, o.memory ?? null),
+    engine: engineInputOf(model, seats, fighting, aimed, o.settling ?? false, o.engine ?? {}, o.memory ?? null),
   };
 }
 

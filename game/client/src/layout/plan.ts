@@ -243,7 +243,7 @@ export function planTable(input: TableInput): TablePlan {
       ...(input.blocked ? { blocked: input.blocked } : {}),
       ...(input.order ? { order: input.order } : {}),
       tapped: (id) => tapped.has(id),
-      attachedTo: (id) => (roots ??= attachmentRoots([...input.engine.leaves.flatMap((leaf) => leaf.cards), ...(input.engine.mine?.cards ?? [])])).get(id),
+      attachedTo: (id) => (roots ??= attachmentRoots([...cards.values()])).get(id),
       ...(duels ? { duels } : {}),
     });
   // The parting (§5.3): what rests on the middle at table size (duels, the stack) asks for a card standing there, clear

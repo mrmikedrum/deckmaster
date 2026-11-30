@@ -14,7 +14,7 @@ import type { BoardCues, Mark } from "../../play";
 import { canonical, faceKey, materials, shortName } from "../../theme";
 import type { FaceSpec } from "../../theme";
 import { DIM } from "./motion";
-import { LABEL_PX, estimate, placeLabels, shorter } from "./labels";
+import { LabelLayout } from "./labels";
 import type { LabelAsk, Measure } from "./labels";
 import { chipsOf, colourOf, faceOfCard, inkOf, placeOf, plateOf, strongest } from "./faces";
 import { pagePose, platePose, poseQuad, screenPose, square, stackPose, unitPose } from "./poses";
@@ -54,7 +54,7 @@ const SCRIM_HEIGHT = 8;
 /** The shade a sheet lays over the table (live.js `laySift`, which the old client ran: 0.32 of near-black). */
 export const SIFT_SHADE = 0.32;
 
-export function describe(input: DescribeInput): Description {
+export function describe(input: DescribeInput, labels = new LabelLayout(input.plan, input.measure)): Description {
   const { model, plan, cues, focus } = input;
   const me = model.viewer.perspective;
   const pieces = new Map<string, Piece>();
@@ -122,7 +122,7 @@ export function describe(input: DescribeInput): Description {
     const rows = mine ? wellRows(sp.units) : new Map<string, { alt: boolean; small: boolean }>();
     for (const u of sp.units) {
       // (A fighter in the clash is in full light, whoever's turn it is.)
-      const piece = unitPiece(input, seat, u, mine, clash && u.fighting ? 0 : dimOf(seat), lookOf, markOf, rows.get(u.id));
+      const piece = unitPiece(input, labels, seat, u, mine, clash && u.fighting ? 0 : dimOf(seat), lookOf, markOf, rows.get(u.id));
       put({ ...piece, ...(u.fighting ? { fight: true } : {}) });
     }
 
@@ -224,7 +224,7 @@ export function describe(input: DescribeInput): Description {
       asks.push({ id: p.id, seat: p.seat, mine: p.seat === me, name, count: +m[2]!, tap: p.draw.tapNote });
     }
   }
-  const labelled = placeLabels(plan, asks, input.measure);
+  const labelled = labels.place(asks);
   for (const a of asks) {
     const p = pieces.get(a.id)!, d = p.draw as Extract<Draw, { t: "unit" }>, l = labelled.get(a.id) ?? null;
     pieces.set(a.id, { ...p, draw: { ...d, label: l }, mods: `${p.mods}#${l ? `${l.name}|${l.px}|${l.slide}` : "chip"}` });
@@ -372,6 +372,7 @@ function aimsOf(model: TableModel, pieces: ReadonlyMap<string, Piece>, home: Rea
 
 function unitPiece(
   input: DescribeInput,
+  labels: LabelLayout,
   seat: SeatId,
   u: Unit,
   mine: boolean,
@@ -392,7 +393,7 @@ function unitPiece(
   const face = top ? faceOfCard(model, top, mark, small) : null;
   const chips = top ? chipsOf(top) : [];
   const looked = u.kind === "well" ? wellLook(model, u, mine) : null;
-  const well = looked ? { ...looked, sign: looked.theirs ? looked.sign : fitWellSign(plan, u.id, looked.sign, input.measure ?? estimate), ...row } : null;
+  const well = looked ? { ...looked, sign: looked.theirs ? looked.sign : labels.well(u.id, looked.sign), ...row } : null;
   const dressed = u.dressing
     .map((id) => model.cards.get(id))
     .filter((c): c is Card => !!c)
@@ -560,24 +561,6 @@ function wellLook(model: TableModel, u: Unit, mine: boolean): Omit<WellLook, "al
   const rep = model.cards.get(u.top);
   const sign = u.title ?? `${shortName(rep?.face.name ?? "")}${n > 1 ? ` ×${n}` : ""}`;
   return { sign, sub: tapped ? (n > 1 ? `${tapped} tapped` : "tapped") : null, colours, spent, shown, theirs: false };
-}
-
-/**
- * My well's sign, said short enough to stop short of its neighbours' cards at 12 px: no wider than twice the row's pitch
- * less a card and 8 px; its name shortened (labels.ts `shorter`), never its count.
- */
-function fitWellSign(plan: TablePlan, id: string, sign: string, measure: Measure): string {
-  const g = plan.hits.groups.find((x) => x.id === id);
-  if (!g) return sign;
-  const box = (q: typeof g.quad) => ({ l: Math.min(...q.map((p) => p.x)), r: Math.max(...q.map((p) => p.x)), t: Math.min(...q.map((p) => p.y)), b: Math.max(...q.map((p) => p.y)) });
-  const me = box(g.quad), w = me.r - me.l, cx = (me.l + me.r) / 2;
-  const row = plan.hits.groups.filter((x) => x.id !== id && x.seat === g.seat && x.kind === "well").map((x) => box(x.quad)).filter((b) => b.t < me.b && b.b > me.t);
-  if (!row.length) return sign;
-  const pitch = Math.min(...row.map((b) => Math.abs((b.l + b.r) / 2 - cx)));
-  const room = 2 * pitch - w - 8;
-  const m = /^(.*?)( ×\d+)?$/.exec(sign)!, count = m[2] ?? "";
-  for (const name of shorter(m[1]!)) if (measure(name + count, LABEL_PX.theirs) + LABEL_PX.pad * LABEL_PX.theirs <= room) return name + count;
-  return (shorter(m[1]!).at(-1) ?? m[1]!) + count;
 }
 
 /** My wells by row (h.js `rowsOf(plan.L)`): neighbours' signs alternate near and far; a row of more than 5, smaller. */
