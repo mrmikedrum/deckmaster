@@ -98,13 +98,16 @@ function looseStyle(pose: ScreenPose, w: number, h: number): string {
 export function Hand(p: HandProps): JSX.Element {
   const cards = new Map(p.hand.cards.map((c) => [c.id, c]));
   const fresh = new Set(p.hand.fresh);
+  const face = (card: HandCard, tight = false): JSX.Element => {
+    const drawn = p.prints.has(card.id);
+    return <Face card={card} tight={tight} printed={drawn ? p.prints.get(card.id) : card.image} drawn={drawn} />;
+  };
   const peek = p.frame.peek ? cards.get(p.frame.peek.id) : undefined;
   return (
     <div class={p.hand.away ? "g-hand away" : "g-hand"} data-audit="hand" style={`--hw:${px(p.cardW)};--hh:${px(p.cardH)}`}>
       <div class="held" style={`left:${px(p.ox)};bottom:${px(p.vh - p.oy)}`}>
         {p.frame.cards.map((d) => {
           const c = lookOf(d.id, cards, p.looks);
-          const drawn = p.prints.has(d.id);
           const cls = [
             "hcard",
             c.playable ? "playable" : "",
@@ -131,7 +134,7 @@ export function Hand(p: HandProps): JSX.Element {
                 if (p.onKey(d.id, e.key)) e.preventDefault();
               }}
             >
-              <Face card={c} tight={d.fit.tight} printed={drawn ? p.prints.get(d.id) : c.image} drawn={drawn} />
+              {face(c, d.fit.tight)}
               {!d.dragging && (c.castCost || (bunched && c.cost)) ? <Ribbon card={c} /> : null}
             </div>
           );
@@ -142,7 +145,7 @@ export function Hand(p: HandProps): JSX.Element {
           const card = lookOf(l.id, cards, p.looks);
           return (
             <div key={l.id} class="hcard casting" data-card={l.id} aria-hidden="true" style={looseStyle(l.pose, p.cardW, p.cardH)}>
-              <Face card={card} printed={card.image} />
+              {face(card)}
             </div>
           );
         })}

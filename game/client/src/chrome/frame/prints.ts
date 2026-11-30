@@ -50,13 +50,14 @@ export class HandPrints {
     this.draws.clear();
   }
 
-  step(hand: HandView, now: Ms): { faces: ReadonlyMap<CardId, HTMLImageElement | null | undefined>; pending: boolean } {
+  step(hand: HandView, now: Ms, loose: readonly { readonly id: CardId }[]): { faces: ReadonlyMap<CardId, HTMLImageElement | null | undefined>; pending: boolean } {
     if (this.gen !== hand.gen) {
       this.clear();
       this.gen = hand.gen;
     }
     const ids = new Set(hand.cards.map((c) => c.id));
-    for (const id of this.draws.keys()) if (!ids.has(id)) this.draws.delete(id);
+    const held = new Set(loose.map((card) => card.id));
+    for (const id of this.draws.keys()) if (!ids.has(id) && !held.has(id)) this.draws.delete(id);
     for (const id of hand.fresh)
       if (ids.has(id) && !this.draws.has(id)) this.draws.set(id, { until: now + PRINT_WAIT_MS, url: null, request: null, face: undefined });
 
@@ -75,6 +76,10 @@ export class HandPrints {
       }
       faces.set(card.id, draw.face);
       if (draw.face === undefined) pending = true;
+    }
+    for (const id of held) {
+      const draw = this.draws.get(id);
+      if (draw) faces.set(id, draw.face);
     }
     return { faces, pending };
   }

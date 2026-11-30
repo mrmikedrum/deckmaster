@@ -448,6 +448,29 @@ describe("the hand", () => {
     expect(loose.dataset["card"]).toBe("123");
     expect(loose.getAttribute("style")).toContain("top:");
   });
+  it("keeps a drawn card's text face when carried out of the fan and returned", () => {
+    const carried = OFFER.carried!;
+    const drawn = HAND.find((c) => c.id === carried.card)!;
+    const cards = HAND.map((c) => c.id === drawn.id ? { ...c, image: null } : c);
+    const hand = { cards, away: false, respond: false, carried: [], fresh: [drawn.id] };
+    show(view({ commit: 1, hand }), 1000);
+    show(view({ commit: 2, hand }), 1250);
+    const fan = `.held .hcard[data-id="${drawn.id}"]`;
+    expect($(`${fan} .l-hand-label`)?.textContent).toContain(drawn.name);
+
+    // The image arrives after the reveal. The engine may no longer list the card in the hand while it is held.
+    const updated = drawn.image ? drawn : { ...drawn, image: "cache/card/frantic-search.jpg" };
+    const looks = new Map([[drawn.id, updated]]);
+    show(view({ commit: 3, looks, controls: controls(MAIN, { sheet: OFFER }), hand: {
+      ...hand, cards: cards.filter((c) => c.id !== drawn.id), carried: [carried], fresh: [],
+    } }), 1266);
+    expect($(".l-loose .l-hand-label")?.textContent).toContain(drawn.name);
+    expect($(".l-loose .l-hand-print")).toBeNull();
+
+    show(view({ commit: 4, hand: { ...hand, cards: cards.map((c) => c.id === drawn.id ? updated : c), fresh: [] } }), 1282);
+    expect($(`${fan} .l-hand-label`)?.textContent).toContain(drawn.name);
+    expect($(`${fan} .l-hand-print`)).toBeNull();
+  });
   it("a resize while a card is carried reports its re-anchored pose, once: the app moves the moment there", () => {
     const carried = OFFER.carried!;
     const handOf = (pose: typeof carried.pose) => ({ cards: HAND, away: false, respond: false, carried: [{ card: carried.card, pose }], fresh: [] });

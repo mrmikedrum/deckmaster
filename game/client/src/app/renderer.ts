@@ -199,7 +199,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
       const c = chrome!.show(chromeView(state, sceneReport, measure), now);
       for (const id of handPoses.keys()) {
         const zone = frame?.model.cards.get(id)?.zone;
-        if (zone && zone !== "hand" && zone !== "stack") handPoses.delete(id);
+        if (zone !== "hand" && zone !== "stack") handPoses.delete(id);
       }
       for (const { card, pose } of c.handPoses ?? []) handPoses.set(card, pose);
       drawn = { commit: state.commit, attack: state.session.decision?.kind === "attack", stop: frame?.cues.stop ?? null, chooser: state.focus.layers.find((e) => e.layer === "sift")?.choosing ?? null };

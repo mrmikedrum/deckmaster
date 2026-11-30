@@ -22,7 +22,7 @@ import type { CardId } from "../protocol";
 import { installCss } from "../theme";
 import { bindPointer } from "../input";
 import { HAND_INSET, cardSize, fanLeft, labelFont } from "./fan";
-import { HandMotion, progress, running, sameScreen, toScreen } from "./frame";
+import { HandMotion, progress, running, sameScreen } from "./frame";
 import { Hand } from "./hand";
 import { HandPrints } from "./frame/prints";
 import { Inspector } from "./inspector";
@@ -37,9 +37,6 @@ import { Sheet } from "./sheet";
 import { installSurfaces } from "./style/surfaces";
 import type { ChromeIntent, ChromeLayer, ChromePorts, ChromeReport, ChromeView, LayerView, Order } from "./view";
 import "./chrome.css";
-
-/** How far a playable card stands proud of the fan, in design px. */
-const HAND_PLAY_RISE = 6;
 
 export interface ChromeRenderer {
   show(view: ChromeView, now: Ms): ChromeReport;
@@ -298,7 +295,6 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
         const { w, h, safe } = view.viewport;
         const u = designUnit(view.viewport);
         el.style.setProperty("--u", `${u}px`);
-        el.style.setProperty("--hand-play-rise", `${HAND_PLAY_RISE * u}px`);
         el.style.setProperty("--safe-top", `${safe.top}px`);
         el.style.setProperty("--safe-right", `${safe.right}px`);
         el.style.setProperty("--safe-bottom", `${safe.bottom}px`);
@@ -339,7 +335,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
         binding.tick(t);
         let handActive = false;
         let carried: Carried[] = [];
-        let handPoses: Carried[] = [];
+        const handPoses: Carried[] = [];
         if (view.waiting === null) {
           const handRect = reserved(view.reserve, "hand") ?? { left: 0, top: h, right: 0, bottom: h };
           const size = cardSize(u);
@@ -347,18 +343,9 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
           const font = labelFont(u);
           const layout = { u, ox, oy, vw: w, vh: h, measure: (word: string) => measure(word, font) };
           const frame = motion.step(view.hand, layout, view.commit, t);
-          const reveal = prints.step(view.hand, t);
+          const reveal = prints.step(view.hand, t, frame.loose);
           handActive = frame.active || reveal.pending;
           carried = reanchored(view.hand.carried, frame.loose);
-          if (!view.hand.away) {
-            const playable = new Set(view.hand.cards.filter((c) => c.playable).map((c) => c.id));
-            handPoses = frame.cards
-              .filter((d) => !reveal.faces.has(d.id) || reveal.faces.get(d.id) !== undefined)
-              .map((d) => {
-                const rise = playable.has(d.id) && !d.dragging ? HAND_PLAY_RISE * u : 0;
-                return { card: d.id, pose: toScreen({ ...d, y: d.y - rise }, layout) };
-              });
-          }
           render(
             <Hand
               hand={view.hand}
@@ -374,6 +361,22 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
             />,
             handHost,
           );
+          if (!view.hand.away) {
+            const draws = new Map(frame.cards.map((d) => [d.id, d]));
+            for (const card of handHost.querySelectorAll<HTMLElement>(".held .hcard[data-id]")) {
+              const id = Number(card.dataset["id"]) as CardId;
+              const draw = draws.get(id);
+              if (!draw || (reveal.faces.has(id) && reveal.faces.get(id) === undefined)) continue;
+              const box = card.getBoundingClientRect();
+              if (!box.width || !box.height) continue;
+              // The box includes the current CSS translate. Undo rotation about the bottom centre to recover the pivot.
+              const angle = draw.rot * Math.PI / 180;
+              const halfW = size.w * draw.scale / 2, halfH = size.h * draw.scale / 2;
+              const x = (box.left + box.right) / 2 - Math.sin(angle) * halfH;
+              const bottom = (box.top + box.bottom) / 2 + Math.cos(angle) * halfH;
+              handPoses.push({ card: id, pose: { rect: { left: x - halfW, top: bottom - 2 * halfH, right: x + halfW, bottom }, rotation: draw.rot, scale: draw.scale } });
+            }
+          }
         } else {
           prints.clear();
           render(null, handHost);

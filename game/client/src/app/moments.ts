@@ -20,7 +20,7 @@ export function withHandOrigins(frame: SceneFrame, poses: ReadonlyMap<CardId, Sc
   const origins: MomentView[] = [];
   for (const set of frame.changes) {
     for (const move of set.changes) {
-      if (move.t !== "moved" || move.kind !== "cast" || (move.from !== "hand" && move.from !== null)) continue;
+      if (move.t !== "moved" || move.kind !== "cast" || move.from !== "hand") continue;
       if (move.after?.controller !== frame.model.viewer.perspective || carried.has(move.card)) continue;
       const pose = poses.get(move.card);
       if (!pose) continue;

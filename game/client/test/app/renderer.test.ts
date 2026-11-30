@@ -8,6 +8,8 @@ import { NO_INSETS, now } from "../../src/platform";
 import { decodeSnapshot } from "../../src/protocol";
 import type { CardId } from "../../src/protocol";
 import type { InputMsg } from "../../src/app/msg";
+import { withHandOrigins } from "../../src/app/moments";
+import { diff } from "../../src/model";
 import { pageRenderer } from "../../src/app/renderer";
 import type { PageRenderer } from "../../src/app/renderer";
 import { initialState } from "../../src/app/state";
@@ -65,6 +67,25 @@ beforeEach(async () => {
   await page.ready;
 });
 afterEach(() => page.dispose());
+
+describe("the cast's hand origin", () => {
+  it("uses a recorded pose for a direct hand cast and ignores it for a cast from out of sight", () => {
+    const frame = sceneFrame(stateAt(1, 1))!;
+    const card = frame.model.cards.get(frame.model.zone(frame.model.viewer.perspective, "hand")[0]!)!;
+    const after = { ...card, zone: "stack" as const };
+    const pose = { rect: { left: 70, right: 170, top: 690, bottom: 830 }, rotation: 5, scale: 1 };
+    const poses = new Map([[card.id, pose]]);
+    const cast = (from: "hand" | null) => ({
+      ...frame, mode: "animate" as const, changes: [{
+        ...diff(null, frame.model, 2),
+        changes: [{ t: "moved" as const, kind: "cast" as const, card: card.id, from, to: "stack" as const, before: from ? card : null, after }],
+      }],
+    });
+    expect(withHandOrigins(cast("hand"), poses).moments[0]?.pose).toEqual(pose);
+    // A card put back on top of the library later arrives on the stack with no visible source zone.
+    expect(withHandOrigins(cast(null), poses).moments).toEqual([]);
+  });
+});
 
 describe("a canvas gesture is aimed at what was on screen at pointer-down", () => {
   it("a tap pressed under decision 1 and released after decision 2 is shown carries decision 1's stop and commit", () => {
