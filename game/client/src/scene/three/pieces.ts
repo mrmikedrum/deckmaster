@@ -26,6 +26,7 @@ import type { FaceSpec, SeatPlace } from "../../theme";
 import type { ActorView, Draw, GhostView, Sample } from "../stage/types";
 import { siftRoll } from "../stage/poses";
 import { LABEL_PX } from "../stage/labels";
+import type { PlacedLabel } from "../stage/labels";
 import { SIFT_SHADE } from "../stage/describe";
 import { createCard, setLook, setSignal } from "./cards";
 import type { Signal } from "./materials";
@@ -83,8 +84,8 @@ const VELLUM_TILE = 9;
 /** What every piece view does. */
 export interface PieceView {
   readonly group: Group;
-  /** Its mods changed (or art arrived): repaint what it shows. */
-  patch(v: ActorView): void;
+  /** Repaint what it shows. Return true when a label or its obstacles changed shape. */
+  patch(v: ActorView): boolean | void;
   /** Every frame: the cheap channels (tap, dim, the mark's glow) and its effects' clock. */
   look(v: ActorView, clock: Clock): void;
   /** The face of the card it shows on top, for the layout audit's measures (view.ts `measure`); none for a page or plate. */
@@ -111,8 +112,9 @@ export interface LabelTag {
   readonly want?: number;
   readonly foot?: number;
   readonly overlap?: number;
+  /** A compact caption fixed to its own pile, sized on screen like a tab. */
+  readonly compact?: true;
 }
-const LABEL_OVERLAP = 3;
 /**
  * A sign's lesser forms (a well's, a zone's), on its mesh: hidden until the renderer falls back on one where the sign
  * would meet another label (view.ts `settleSigns`): the sign on one line (its second dropped, never shrunk under the
@@ -159,7 +161,10 @@ function faceLease(host: Host, spec: FaceSpec | null): Lease {
 export function artWanted(v: ActorView): readonly string[] {
   const urls: string[] = [];
   if (v.face?.art) urls.push(v.face.art);
-  if (v.draw.t === "unit") for (const d of v.draw.dressed) if (d.face.art) urls.push(d.face.art);
+  if (v.draw.t === "unit") {
+    for (const d of v.draw.dressed) if (d.face.art) urls.push(d.face.art);
+    for (const c of v.draw.copies) if (c.face?.art) urls.push(c.face.art);
+  }
   if (v.draw.t === "stack" && v.draw.img) urls.push(v.draw.img);
   return urls;
 }
@@ -309,8 +314,9 @@ class UnitView implements PieceView {
   private dress: CardPart[] = [];
   private dressKey = "";
   private sign: Decal | null = null;
+  private signKey = "";
   private chips: Decal[] = [];
-  private key = "";
+  private chipKey = "";
   private copyKey = "";
   private readonly ground: Ground;
   private readonly marks: MarkFx;
@@ -320,6 +326,7 @@ class UnitView implements PieceView {
   private mote: { effect: Effect; cue: NonNullable<Extract<Draw, { t: "unit" }>["cue"]> } | null = null;
   private well: { effect: Effect; key: string } | null = null;
   private wellSign: Decal | null = null;
+  private wellSignKey = "";
   private wellAlts: Decal[] = [];
 
   constructor(
@@ -341,14 +348,17 @@ class UnitView implements PieceView {
     return this.cards[0]?.obj.front ?? null;
   }
 
-  patch(v: ActorView): void {
+  patch(v: ActorView): boolean {
     const d = v.draw as Extract<Draw, { t: "unit" }>;
     const well = d.well;
     const copies = Math.min(Math.max(1, d.copies.length), well ? Math.max(1, Math.min(well.shown, v.shown)) : Math.max(1, Math.min(SIZE.copies, v.shown)));
     // Each copy stands for members of the pile and wears their state (while members are still arriving, the first).
     const plan = d.copies.length ? d.copies.slice(0, copies) : [{ face: null, tapped: false }];
     const copyKey = plan.map((c) => (c.tapped ? "t" : "r")).join("") + `|${copies}|${d.posture}|${d.mixed}`;
-    if (this.cards.length !== this.drawnOf(plan, d).length || this.copyKey !== copyKey) {
+    const drawn = this.drawnOf(plan, d);
+    const rebuilt = this.cards.length !== drawn.length || this.copyKey !== copyKey;
+    const lift = this.lift;
+    if (rebuilt) {
       for (const c of this.cards) {
         this.group.remove(c.obj.group);
         c.dispose();
@@ -356,7 +366,6 @@ class UnitView implements PieceView {
       this.cards = [];
       this.copyKey = copyKey;
       this.lift = 0;
-      const drawn = this.drawnOf(plan, d);
       const mixedTap = drawn.some((c) => c.tapped) && drawn.some((c) => !c.tapped);
       const upright = uprightOf(d.posture);
       const ready = drawn.filter((c) => !c.tapped).length;
@@ -386,13 +395,13 @@ class UnitView implements PieceView {
         this.group.add(c.obj.group);
       });
     } else {
-      const drawn = this.drawnOf(plan, d);
       this.cards.forEach((c, i) => c.face(drawn[i]?.face ?? v.face));
     }
     this.presence(v, d);
     this.light(d, v.mark);
     this.dressing(d);
-    this.wellLook(d);
+    const wellChanged = this.wellLook(d, rebuilt);
+    const geometryChanged = rebuilt || this.lift !== lift || wellChanged;
     const turned = !!v.face?.tapped;
     // A block of identical cards says how many with dice on the vellum at its foot, never a tab or a chip on a card.
     const counted = !well && !d.mixed && v.shown > 1;
@@ -402,28 +411,54 @@ class UnitView implements PieceView {
       this.ground.group.add(this.dice.group);
     }
     this.dice?.set(counted ? v.shown : 0);
-    // A mixed pile whose title gave way (no room on screen) shows its count as a chip on its face.
-    const chip = (d.title === null || d.label === null) && v.shown > 1 && !well && !counted;
-    const key = `${d.tapNote ?? ""}|${d.title ?? ""}|${d.label ? `${d.label.name}|${d.label.px}|${d.label.slide}` : ""}|${turned}|${d.chips.map((c) => c.text + c.sub).join(",")}|${chip ? v.shown : ""}|${!!well}`;
-    if (key === this.key) return;
-    this.key = key;
-    this.sign?.dispose();
-    if (this.sign) this.group.remove(this.sign.mesh);
-    this.sign = null;
-    if (d.title && d.label && !well && !counted) this.sign = this.titleTab(d, turned);
-    for (const c of this.chips) {
-      this.cards[0]!.obj.body.remove(c.mesh);
-      c.dispose();
+    // The tab can give way to the count chip when its projected bounds crowd another label or face.
+    const chip = v.shown > 1 && !well && !counted;
+    const mixed = d.mixed && d.copies.some((c) => c.face && c.face.name !== v.face?.name);
+    const label = d.label ?? (mixed ? { name: "Mixed", px: LABEL_PX.floor, slide: 0 } : null);
+    const signKey = d.title && label && chip ? JSON.stringify([d.title, d.tapNote, label, turned]) : "";
+    const signChanged = signKey !== this.signKey;
+    if (signChanged) {
+      this.signKey = signKey;
+      this.sign?.mesh.removeFromParent();
+      this.sign?.dispose();
+      this.sign = signKey ? this.titleTab(d, label!, turned) : null;
     }
-    this.chips = [];
-    // (A well's count is on its sign.)
-    const specs = [...d.chips, ...(chip ? [{ text: `×${v.shown}`, ink: colour.ink, sub: null }] : [])];
-    specs.forEach((spec, i) => {
-      const chip = new Decal(this.host.painter.chip(spec), SIZE.chip, SIZE.chip, { renderOrder: 6 });
-      chip.mesh.position.set(SIZE.chipAt.x - i * SIZE.chipStep, SIZE.chipAt.y, SIZE.chipAt.z);
-      this.cards[0]!.obj.body.add(chip.mesh);
-      this.chips.push(chip);
-    });
+    const compact = chip && mixed ? { text: `Mix ${v.shown}`, colour: null, sub: d.tapNote } : null;
+    const chipKey = JSON.stringify([d.chips, chip ? v.shown : 0, compact]);
+    let compactChanged = false;
+    if (rebuilt || chipKey !== this.chipKey) {
+      this.chipKey = chipKey;
+      compactChanged = !!compact || this.chips.some(({ mesh }) => mesh.userData[LABEL]);
+      for (const c of this.chips) {
+        c.mesh.removeFromParent();
+        c.dispose();
+      }
+      // A well's count is on its sign.
+      const specs = [...d.chips, ...(chip && !compact ? [{ text: `×${v.shown}`, ink: colour.ink, sub: null }] : [])];
+      this.chips = specs.map((spec, i) => {
+        const decal = new Decal(this.host.painter.chip(spec), SIZE.chip, SIZE.chip, { renderOrder: 6 });
+        decal.mesh.position.set(SIZE.chipAt.x - i * SIZE.chipStep, SIZE.chipAt.y, SIZE.chipAt.z);
+        this.cards[0]!.obj.body.add(decal.mesh);
+        return decal;
+      });
+      if (compact) {
+        const lease = this.host.painter.sign(compact);
+        const decal = new Decal(lease, lease.width * SIGN_U, lease.height * SIGN_U, { renderOrder: 6 });
+        const fonts = compact.sub ? [SIGN_FONT.text, SIGN_FONT.sub] : [SIGN_FONT.text];
+        const want = LABEL_PX.floor * SIGN_FONT.text / Math.min(...fonts);
+        decal.mesh.userData[LABEL] = { fonts, h: lease.height, want, compact: true } satisfies LabelTag;
+        decal.mesh.position.set(0, compact.sub ? -0.25 : -0.1, compact.sub ? 0.18 : 0.16);
+        if (compact.sub) decal.mesh.scale.x = 0.82;
+        this.cards[0]!.obj.group.add(decal.mesh);
+        this.chips.push(decal);
+      }
+    }
+    const fallback = chip ? this.chips[d.chips.length]?.mesh : undefined;
+    if (fallback) {
+      fallback.visible = !this.sign?.mesh.visible;
+      if (this.sign) this.sign.mesh.userData[SIGN_ALTS] = { line: null, chip: fallback } satisfies SignAlts;
+    }
+    return geometryChanged || signChanged || compactChanged;
   }
 
   /**
@@ -510,13 +545,12 @@ class UnitView implements PieceView {
    * A pile's title on a tab standing up from its top card's top edge, as the ledger placed it (stage labels.ts): one
    * line, its text kept at its size on screen by the renderer (`fitLabels`), slid along the edge by its share of a card.
    */
-  private titleTab(d: Extract<Draw, { t: "unit" }>, turned: boolean): Decal {
-    const l = d.label!;
+  private titleTab(d: Extract<Draw, { t: "unit" }>, l: PlacedLabel, turned: boolean): Decal {
     const count = /(\d+)$/.exec(d.title ?? "")?.[1] ?? "";
     const lease = this.host.painter.sign({ text: [l.name, count, d.tapNote].filter(Boolean).join(" "), colour: null, sub: null });
     const top = turned ? CW / 2 : CH / 2, across = turned ? CH : CW;
     const tab = new Decal(lease, lease.width * SIGN_U, lease.height * SIGN_U);
-    tab.mesh.userData[LABEL] = { fonts: [SIGN_FONT.text], h: lease.height, want: l.px, foot: top, overlap: LABEL_OVERLAP } satisfies LabelTag;
+    tab.mesh.userData[LABEL] = { fonts: [SIGN_FONT.text], h: lease.height, want: l.px, foot: top, overlap: LABEL_PX.overlap } satisfies LabelTag;
     tab.mesh.position.set(l.slide * across, top, TH / 2 + 0.03);
     this.group.add(tab.mesh);
     return tab;
@@ -548,7 +582,7 @@ class UnitView implements PieceView {
   }
 
   /** A well's pool under its lands and its sign (mine in front, alternating rows; theirs over the card in its seat's colour). */
-  private wellLook(d: Extract<Draw, { t: "unit" }>): void {
+  private wellLook(d: Extract<Draw, { t: "unit" }>, rebuilt: boolean): boolean {
     const w = d.well;
     const key = w ? `${w.colours.join("")}|${w.spent}|${d.seed}` : "";
     if (this.well && this.well.key !== key) {
@@ -563,6 +597,9 @@ class UnitView implements PieceView {
       this.group.add(effect.object);
       this.well = { effect, key };
     }
+    const signKey = w ? JSON.stringify([w.sign, w.sub, w.theirs, w.alt, w.small, d.seatColour, this.lift]) : "";
+    if (this.wellSignKey === signKey && !(w && rebuilt)) return false;
+    this.wellSignKey = signKey;
     if (this.wellSign) {
       this.ground.group.remove(this.wellSign.mesh);
       this.wellSign.dispose();
@@ -573,7 +610,7 @@ class UnitView implements PieceView {
       a.dispose();
     }
     this.wellAlts = [];
-    if (!w) return;
+    if (!w) return true;
     const ws = SIZE.wellSign, z = w.theirs ? ws.theirs : ws.mine[w.alt ? 1 : 0];
     const signOf = (sub: string | null): Decal => {
       const lease = this.host.painter.sign({ text: w.sign, colour: w.theirs ? d.seatColour : null, sub });
@@ -582,7 +619,6 @@ class UnitView implements PieceView {
       sign.mesh.rotation.x = -Math.PI / 2 + ws.tilt;
       // Its size in the world: theirs fits the card's width; mine is a sign's own size, a little smaller in a long row.
       const fit = w.theirs ? Math.min(1, ws.theirsFit / (lease.width * SIGN_U)) : w.small ? 0.8 : 1;
-      sign.mesh.userData["fit"] = fit;
       const clear = ((lease.height * SIGN_U * fit) / 2) * Math.sin(ws.tilt) + 0.05;
       sign.mesh.position.set(0, Math.max(z < 0 ? ws.upFar : ws.up, clear) + this.lift, z);
       sign.mesh.renderOrder = 6;
@@ -595,6 +631,7 @@ class UnitView implements PieceView {
     for (const a of this.wellAlts) a.mesh.visible = false;
     sign.mesh.userData[SIGN_ALTS] = { line: line?.mesh ?? null, chip: chip?.mesh ?? null } satisfies SignAlts;
     this.wellSign = sign;
+    return true;
   }
 
   look(v: ActorView, clock: Clock): void {
@@ -612,12 +649,14 @@ class UnitView implements PieceView {
       c.look(d.well ? 0 : own ? 1 : s.tap, s.fade, signal, s.glow, spent || own || (!d.well && !!v.face?.tapped), flat);
     }
     for (const c of this.dress) c.look(0, s.fade, null, 0, false, flat);
+    const compact = this.chips[d.chips.length];
+    if (compact?.mesh.userData[LABEL]) {
+      compact.mesh.rotation.x = -this.env.pitch - s.rx - this.cards[0]!.obj.group.rotation.x;
+      compact.tone(1 - 0.8 * s.fade);
+    }
     this.sign?.tone(1 - 0.8 * s.fade);
     this.ground.follow(s.rx);
     for (const sign of this.wellSign ? [this.wellSign, ...this.wellAlts] : []) {
-      // Mine are a sign's own size in the world, whatever the well's scale; theirs fit the card. (The chip has no fit.)
-      const fit = sign.mesh.userData["fit"] as number | undefined;
-      if (fit !== undefined) sign.mesh.scale.setScalar(d.well?.theirs ? fit : fit / Math.max(1e-3, s.s));
       sign.tone(1 - 0.8 * s.fade);
     }
     const level = fxLevel(s.fade);
@@ -809,13 +848,14 @@ class StackView implements PieceView {
     if (d.up !== this.up) this.raise(d.up);
     this.sizeTag(d.tagScale);
   }
-  /** Held up as the focus the controller's tag hangs under the printed card, about the size it reads at set aside (h.js:
-   * `mid / hPx`) but never smaller than a readable share; an ability's slip hangs under it. */
+  /** A held spell wears its caster's tag on its top edge. An ability keeps its tag and slip together below. */
   private sizeTag(k: number): void {
     this.tagScale = k;
     const s = this.up ? Math.max(STACK_TAG_MIN, k) : k;
     this.tag.mesh.scale.setScalar(s);
-    this.tag.mesh.position.y = this.up ? -CH / 2 - 0.01 - (SIZE.tag.h * s) / 2 : SIZE.tag.y;
+    this.tag.mesh.position.y = this.up
+      ? this.slip ? -CH / 2 - 0.01 - (SIZE.tag.h * s) / 2 : CH / 2 + (SIZE.tag.h * s) / 2 - 0.008
+      : SIZE.tag.y;
     if (this.slip) {
       const h = (this.slip.mesh.geometry as PlaneGeometry).parameters.height;
       this.slip.mesh.position.y = this.tag.mesh.position.y - (SIZE.tag.h * s) / 2 - 0.012 - h / 2;
@@ -825,6 +865,7 @@ class StackView implements PieceView {
     this.card.look(0, v.sample.fade, v.mark, v.sample.glow, false, v.hl?.flat ?? 0);
     // It ignites the first frame it is drawn (h.js `buildStack`: a burst as it is cast).
     if (this.born === null) {
+      if (!v.visible) return;
       this.born = clock.t;
       if (this.burst) {
         this.group.remove(this.burst.object);
@@ -836,6 +877,7 @@ class StackView implements PieceView {
     }
     // The printed card comes up over the painted face as it rises, and goes as it is set aside (no motion of its own).
     const want = this.up ? 1 : 0;
+    if (this.turned === null && v.visible) this.fade = want;
     if (this.turned === null || want !== this.wanted) {
       this.turned = clock.t;
       this.fadeFrom = this.fade;
@@ -1091,6 +1133,7 @@ export function createPiece(env: PieceEnv, v: ActorView): PieceView | null {
 export class GhostPiece {
   readonly group = new Group();
   private readonly card: CardPart;
+  private print: Decal | null = null;
   private flare: { mesh: Mesh; mat: MeshBasicMaterial; geo: PlaneGeometry; lease: Lease } | null = null;
   constructor(
     private readonly host: Host,
@@ -1105,7 +1148,19 @@ export class GhostPiece {
   update(v: GhostView): void {
     placeGroup(this.group, v.sample);
     this.card.face(v.face);
-    this.card.look(0, v.sample.fade, null, 0);
+    this.card.look(v.sample.tap, v.sample.fade, null, 0);
+    if (v.print && v.print.alpha > 0 && !this.print) {
+      const lease = this.host.painter.printed(v.print.url);
+      if (lease) {
+        this.print = new Decal(lease, CW, CH, { renderOrder: 7 });
+        this.print.mesh.position.z = TH / 2 + 0.002;
+        this.card.obj.body.add(this.print.mesh);
+      }
+    }
+    if (this.print) {
+      (this.print.mesh.material as MeshBasicMaterial).opacity = v.print?.alpha ?? 0;
+      this.print.mesh.visible = !!v.print && v.print.alpha > 0;
+    }
     if (v.flare === null) return;
     if (!this.flare) {
       // The soft ring of mana light expands as the card flies.
@@ -1127,6 +1182,7 @@ export class GhostPiece {
   }
   dispose(): void {
     this.card.dispose();
+    this.print?.dispose();
     if (this.flare) {
       this.flare.lease.release();
       this.flare.geo.dispose();

@@ -402,6 +402,8 @@ export interface FlightPlan {
   readonly dest: Dest;
   /** The card as it looked while it flies. */
   readonly face: FaceSpec | null;
+  /** A printed card coming from the hand or going onto the stack. */
+  readonly print?: string;
   readonly token: boolean;
   /** Which motion: from the change. */
   readonly motion: "depart" | "spell" | "burn" | "fizzle" | "cast" | "join" | "return" | "withdraw";
@@ -442,6 +444,8 @@ export interface ActorView {
 export interface GhostView {
   readonly id: string;
   readonly face: FaceSpec | null;
+  readonly print?: { readonly url: string; readonly alpha: number };
+  readonly above?: boolean;
   readonly token: boolean;
   readonly sample: Sample;
   /** A flare where it burns out or fizzles: 0..1 through it, null for none. */

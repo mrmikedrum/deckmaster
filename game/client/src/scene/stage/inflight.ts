@@ -34,6 +34,8 @@ interface FlightState {
    * clears its page at once and waits just above it"), so the board can close up under it.
    */
   readonly early: boolean;
+  readonly print: string | null;
+  readonly above: boolean;
   /** Where it sets off from, when not the piece it left (a flight it took over from). */
   readonly from: (() => Sample) | null;
   readonly moment: MomentId | null;
@@ -108,7 +110,8 @@ export class Flights {
     const early = plan.departure && from === null && lift > 0 && !!origin && origin.piece.kind === "unit" && origin.shown.length === 1;
     const holds = plan.departure && plan.origin.from === "piece" && from === null && !early;
     const moment = (plan.origin.from === "hand" ? plan.origin.moment : null) ?? carried;
-    const f: FlightState = { id: `${seq}:${plan.key}`, seq, plan, start: at, dur, lift, big, holds, early, from, moment, stood: null, ghost: null, origin: null };
+    const stack = origin?.piece.draw.t === "stack" && origin.piece.draw.up ? origin.piece.draw : null;
+    const f: FlightState = { id: `${seq}:${plan.key}`, seq, plan, start: at, dur, lift, big, holds, early, from, moment, print: plan.print ?? stack?.img ?? null, above: !!origin?.piece.fight, stood: null, ghost: null, origin: null };
     if ((plan.origin.from === "piece" || plan.origin.from === "maker") && actors.has(plan.origin.piece)) f.stood = this.originSample(f);
     this.flights.set(f.id, f);
     if (early) this.liftOff(f, t);
@@ -200,7 +203,10 @@ export class Flights {
       const sample = f.ghost.step(t);
       const k = Math.max(0, Math.min(1, (t - f.start) / Math.max(1, f.dur)));
       const flare = f.plan.motion === "burn" || f.plan.motion === "fizzle" ? k : null;
-      out.push({ id: f.id, face: f.plan.face, token: f.plan.token, sample, flare, colours: f.plan.face ? colours(f.plan.face.frame) : [] });
+      const ontoStack = f.plan.dest.to === "piece" && f.plan.dest.piece.startsWith("stack:");
+      const alpha = ontoStack ? (f.plan.origin.from === "piece" ? Math.min(1, k / 0.35) : 1) : Math.min(1, Math.max(0, (0.98 - k) / 0.32));
+      const print = f.print ? { url: f.print, alpha } : undefined;
+      out.push({ id: f.id, face: f.plan.face, token: f.plan.token, sample, flare, colours: f.plan.face ? colours(f.plan.face.frame) : [], ...(print ? { print } : {}), ...(f.above ? { above: true } : {}) });
     }
     return out;
   }
@@ -249,7 +255,7 @@ export class Flights {
       if (f.stood) return f.stood;
     }
     if (o.from === "hand") {
-      if (o.pose) return plain({ ...LOOK, ...screenPose(this.proj(), o.pose, PATH.castHeight) });
+      if (o.pose) return { ...LOOK, ...screenPose(this.proj(), o.pose, PATH.castHeight), tap: o.pose.rotation / 90 };
       const hand = reserved(this.board.plan()!.reserve, "hand");
       const h = handPose(this.proj(), hand);
       const pos = hand ? this.proj().onTable((hand.left + hand.right) / 2, (hand.top + hand.bottom) / 2, PATH.castHeight) : h.pos;

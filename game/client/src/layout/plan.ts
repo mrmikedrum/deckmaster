@@ -23,6 +23,7 @@ import { LEAN, onFrame } from "./arrange/frame";
 import { PLATE_S } from "./geometry";
 import { S_TABLE } from "./arrange/scale";
 import { posed } from "./arrange/solver";
+import { attachmentRoots } from "./arrange/card";
 import { DUEL_ROW, combatFormOf, gathering } from "./arrange/gathering";
 import type { CombatForm, Gathering } from "./arrange/gathering";
 
@@ -225,6 +226,7 @@ export function planTable(input: TableInput): TablePlan {
   const fieldTop = openMiddle(tpl, projector, plans, u).b * u + 10 * u;
   const cards = new Map(input.seats.flatMap((x) => x.board.cards.map((c) => [c.id, c] as const)));
   const seatOf = (id: CardId) => input.seats.find((x) => x.board.cards.some((c) => c.id === id))?.seat;
+  let roots: ReturnType<typeof attachmentRoots> | undefined;
   let form = input.combatForm ?? combatFormOf(combat, input.seats[0]!.seat, seatOf, input.blocked);
   const gatherIn = (ps: readonly SeatPlan[], f: typeof form, duels: { foot: number; mid: number } | undefined) =>
     gathering({
@@ -241,6 +243,7 @@ export function planTable(input: TableInput): TablePlan {
       ...(input.blocked ? { blocked: input.blocked } : {}),
       ...(input.order ? { order: input.order } : {}),
       tapped: (id) => tapped.has(id),
+      attachedTo: (id) => (roots ??= attachmentRoots([...cards.values()])).get(id),
       ...(duels ? { duels } : {}),
     });
   // The parting (§5.3): what rests on the middle at table size (duels, the stack) asks for a card standing there, clear
@@ -576,8 +579,8 @@ function stackFocus(input: TableInput, proj: Projector, plans: readonly SeatPlan
     .filter((x): x is number => x !== null);
   const own = whose(items[0]!.controller ?? null);
   const dir = pull.length && own !== null && pull.reduce((t, x) => t + x, 0) / pull.length < own ? -1 : 1;
-  // A card h tall: its width, and the room under it its tag (or an ability's slip) takes.
-  const below = items[0]!.ability ? 92 : 28;
+  // Spells wear their caster's tag above the print. Allow room below for an ability's tag and slip.
+  const above = 28, below = items.some((s) => s.ability) ? 92 : 0;
   /** The group's offsets from the top card's middle, per card (in card widths), and its box, for a height. */
   const shape = (f: Pick<FocusAt, "h" | "row" | "share" | "shown">) => {
     const w = CW * f.h, k = (i: number) => (i === 0 ? 1 : f.row ? 0.8 : 1);
@@ -587,7 +590,7 @@ function stackFocus(input: TableInput, proj: Projector, plans: readonly SeatPlan
   };
   const boxAt = (f: Omit<FocusAt, "x" | "y">, x: number, y: number): Box => {
     const g = shape(f), mid = (g.l + g.r) / 2;
-    return { l: x - mid + g.l, r: x - mid + g.r, t: y - f.h / 2, b: y + f.h / 2 + below };
+    return { l: x - mid + g.l, r: x - mid + g.r, t: y - f.h / 2 - above, b: y + f.h / 2 + below };
   };
   const inside = (b: Box): boolean => b.l >= sl && b.r <= sr && b.t >= st && b.b <= sb;
   const clear = (b: Box): boolean => !aimed.some((a) => meets(a, b)) && !chrome.some((a) => meets(a, b));

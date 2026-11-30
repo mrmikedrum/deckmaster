@@ -25,6 +25,7 @@ import type { PlanContext } from "./flights";
 import { Flights } from "./inflight";
 import { Membership } from "./membership";
 import { DURATION, PATH, SCRIM, paced } from "./motion";
+import { LabelLayout } from "./labels";
 import type { Measure } from "./labels";
 import type { Pace } from "./motion";
 import { retitle } from "./piles";
@@ -109,6 +110,7 @@ interface DescribedFrom {
   readonly highlight: string;
   readonly news: SceneFrame["news"];
   readonly desc: Description;
+  readonly labels: LabelLayout;
 }
 
 /** A highlight request as a key: what it holds and how it looks (a new request each commit, the same key). */
@@ -252,6 +254,7 @@ export class Stage {
     const d = this.described;
     const highlight = highlightKey(frame.highlight);
     if (d && d.model === frame.model && d.plan === frame.plan && d.cues === frame.cues && d.focus === focus && d.hover === frame.hover && d.highlight === highlight && d.news === frame.news) return d.desc;
+    const labels = d?.plan === frame.plan ? d.labels : new LabelLayout(frame.plan, this.opts.measure);
     const desc = describe({
       model: frame.model,
       plan: frame.plan,
@@ -260,9 +263,8 @@ export class Stage {
       hover: frame.hover,
       ...(frame.highlight ? { highlight: frame.highlight } : {}),
       ...(frame.news ? { news: frame.news } : {}),
-      ...(this.opts.measure ? { measure: this.opts.measure } : {}),
-    });
-    this.described = { model: frame.model, plan: frame.plan, cues: frame.cues, focus, hover: frame.hover, highlight, news: frame.news, desc };
+    }, labels);
+    this.described = { model: frame.model, plan: frame.plan, cues: frame.cues, focus, hover: frame.hover, highlight, news: frame.news, desc, labels };
     return desc;
   }
 
@@ -431,6 +433,7 @@ export class Stage {
         continue;
       }
       const wasStack = st.piece.kind === "stack";
+      if (st.piece.fight && !piece.fight) st.returning = true;
       st.piece = piece;
       st.remnant = false;
       st.into = null;
@@ -452,6 +455,7 @@ export class Stage {
       const back = st.piece.draw.t === "sift" && this.actors.has(st.piece.draw.from) ? st.piece.draw.from : null;
       const into = back ?? (st.shown.length && st.piece.kind === "unit" ? this.foldTarget(st, latest) : null);
       if (into) {
+        if (st.piece.fight) st.returning = true;
         st.into = into;
         st.intoEnd = gate + paced(back ? DURATION.unsift : Math.max(DURATION.into, this.moveMs), pace);
         const dest = this.actors.get(into);
@@ -647,10 +651,11 @@ export class Stage {
       const hl = this.highlightAt(st.id, desc?.highlight.get(st.id) ?? null, t);
       const stepped = st.actor.step(t);
       if (p.kind === "hidden") continue;
+      if (st.returning && !st.actor.moving()) delete st.returning;
       // Stepped out of the light, a card on the table rises toward me (the stack's cards already stand up).
       const sample = hl && p.kind === "unit" ? this.lifted(stepped, hl.k) : stepped;
       // Above the scrim: what steps out of the light, and what the description raises (the clash's fighters, my choices).
-      const raised = !!hl || !!desc?.above.has(st.id);
+      const raised = !!hl || !!st.returning || !!desc?.above.has(st.id);
       if (raised) above.add(st.id);
       // A piece showing none of its cards (on their way to it, or still the chrome's) is not there to be tapped.
       const target = st.actor.target();

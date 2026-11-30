@@ -165,6 +165,11 @@ function policyHash(p: PolicyMemory): string {
   for (const f of p.folds) m.str(f);
   m.str(p.tidy ? `${p.tidy.turn}|${p.tidy.phase}|${p.tidy.ranking.join(",")}` : "-").str(p.seen ? `${p.seen.turn}|${p.seen.phase}` : "-");
   m.str((p.guessed ?? []).join(","));
+  if (p.provisionalPlaces) {
+    m.str(p.provisionalPlaces.state);
+    rec(p.provisionalPlaces.slots);
+    rec(p.provisionalPlaces.tiers);
+  }
   POLICY_HASH.set(p, (h = `${(m.a >>> 0).toString(36)}.${(m.b >>> 0).toString(36)}`));
   return h;
 }
@@ -194,8 +199,8 @@ const policyKey = (p: Policy): string => {
 
 const ids = (s: ReadonlySet<number>): string => [...s].sort((a, b) => a - b).join(",");
 
-/** Everything `arrange` reads, as one key: equal keys, equal arrangements. */
-export function inputKey(input: ArrangeInput, geometry: string): string {
+/** The repeatable input state for memory, and the full key for this process's arrangement cache. */
+export function inputKeys(input: ArrangeInput, geometry: string): { state: string; key: string } {
   const h = new Hash();
   const c = input.container;
   const [g1, g2] = strHash(geometry);
@@ -209,8 +214,9 @@ export function inputKey(input: ArrangeInput, geometry: string): string {
   h.str(input.relations.combat ? JSON.stringify(input.relations.combat) : "-").val(input.relations.homes.size);
   const a = input.acting;
   h.str(ids(a.involved)).str(ids(a.aimed ?? new Set())).str(ids(a.offered)).str(ids(a.usable)).val(a.choosing);
-  h.str(momentKey(input.moment)).str(policyKey(input.policy)).str(input.selection ? `${input.selection.policy}@${input.selection.since}` : "-");
+  h.str(momentKey(input.moment)).str(input.policy.id).str(input.selection ? `${input.selection.policy}@${input.selection.since}` : "-");
   const k = input.clock;
   h.val(k.turn).str(String(k.phase)).val(k.active).val(k.settling).val(input.minEdit ?? 0).val(!!input.auditPoses);
-  return `${h.done()}|${memoryHash(input.memory)}`;
+  const state = h.done();
+  return { state, key: `${state}|${policyKey(input.policy)}|${memoryHash(input.memory)}` };
 }

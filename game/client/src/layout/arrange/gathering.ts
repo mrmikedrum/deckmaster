@@ -9,7 +9,7 @@
 // their places, lit (the scene) and laned; each blocked fight stands as a duel in a row across the middle, at table
 // size (the attacker, then its blockers), in the room the parted mats open (`planTable`). Pure.
 import type { Reservations } from "../reservations";
-import { fightUnits, fighters } from "../combat";
+import { fighters, fightUnits } from "../combat";
 import type { CombatPairs } from "../combat";
 import type { Projector } from "../projector";
 import type { SeatPlan, Unit, UnitId } from "../seat";
@@ -45,6 +45,8 @@ export interface GatherInput {
   readonly order?: readonly CardId[];
   /** Whether a card is tapped (a fighter taken out of a summary). */
   readonly tapped: (id: CardId) => boolean;
+  /** An attachment's host at rest, including attachments on attachments. */
+  readonly attachedTo?: (card: CardId) => CardId | undefined;
   /** In the table form, stand each blocked attacker and its blockers as a duel in a row across the middle: their feet
    *  at screen height `foot` (px), the row centred on `mid`. The caller parts the mats so the row has room. */
   readonly duels?: { readonly foot: number; readonly mid: number };
@@ -149,31 +151,38 @@ export function combatFormOf(combat: CombatPairs | null, perspective: SeatId, se
 export function gathering(input: GatherInput): Gathering {
   const { combat, plans, projector: proj, perspective, u } = input;
   const want = fighters(combat);
-  const units = fightUnits(plans, want);
-  const seatOf = (card: CardId) => plans.find((p) => p.units.some((un) => un.members.includes(card) || un.dressing.includes(card)))?.seat;
+  const seatOf = (card: CardId) => plans.find((p) => p.home.has(card))?.seat;
   const clash = input.form === "clash";
-  const duelling = !clash && !!input.duels;
-  // A fighter (or an attacked planeswalker) held in a unit of several (a pile, the engine's entry summary) stands in the
-  // clash as its own.
+  const units = clash ? fightUnits(plans, want) : new Map<CardId, { unit: Unit; seat: SeatId }>();
+  // A fighter keeps its identity even when it shares a home and stays there in the table form.
   const attacked = new Set(combat.attacks.flatMap((a) => ("card" in a.defender ? [a.defender.card] : [])));
   const walkerUnits = new Map<CardId, { unit: Unit; seat: SeatId }>();
-  const carved = new Map<UnitId, { readonly from: UnitId; readonly seat: SeatId }>();
-  if (clash || duelling)
-    for (const id of [...want, ...(clash ? attacked : [])])
-      for (const p of plans) {
-        const walker = attacked.has(id) && !want.has(id);
-        const own = p.units.find((un) => un.members.length === 1 && un.members[0] === id);
-        if (walker && own) walkerUnits.set(id, { unit: own, seat: p.seat });
-        const holder = units.has(id) || own ? undefined : p.units.find((un) => un.members.length > 1 && un.members.includes(id));
-        if (!holder) continue;
-        const unit: Unit = { id: `fight:${id}`, role: walker ? "walker" : "creature", kind: "card", members: [id], dressing: [], top: id, title: null, mixed: false, acting: true, tapped: input.tapped(id), placement: holder.placement };
-        if (walker) walkerUnits.set(id, { unit, seat: p.seat });
-        else units.set(id, { unit, seat: p.seat });
-        carved.set(unit.id, { from: holder.id, seat: p.seat });
-      }
+  const carved = new Map<UnitId, UnitId>();
+  for (const p of plans) for (const home of p.units) for (const id of home.members) {
+    const fighter = want.has(id), walker = clash && !fighter && attacked.has(id);
+    if (!fighter && !walker) continue;
+    if (clash && units.has(id)) continue;
+    let unit = home;
+    if (home.members.length > 1) {
+      const dressing = home.dressing.filter((d) => input.attachedTo?.(d) === id);
+      const reachable = dressing.filter((d) => home.reach?.includes(d));
+      unit = { id: `fight:${id}`, role: walker ? "walker" : "creature", kind: "card", members: [id], dressing, ...(reachable.length ? { reach: [id, ...reachable] } : {}), top: id, title: null, mixed: false, acting: true, tapped: input.tapped(id), placement: home.placement };
+      carved.set(unit.id, home.id);
+    }
+    (walker ? walkerUnits : units).set(id, { unit, seat: p.seat });
+  }
   const none: Gathering = { plans: [...plans], form: input.form, area: null, extent: null, step: 1, wings: [], more: [], moreAt: null, focus: false, left: [...want], duels: null };
   if (!units.size) return none;
   const powerOf = (un: Unit) => un.members.reduce((t, id) => t + (want.has(id) ? Math.max(0, input.power(id) ?? 0) : 0), 0);
+  const blocked = new Set([...(input.blocked ?? []), ...combat.blocks.map((b) => b.attacker)]);
+  const wingKey = (from: SeatId, defender: Defender) => `${from}>${defKey(defender)}`;
+  const totals = new Map<string, number>();
+  for (const a of combat.attacks) {
+    const seat = seatOf(a.attacker);
+    if (seat === undefined || blocked.has(a.attacker)) continue;
+    const key = wingKey(seat, a.defender);
+    totals.set(key, (totals.get(key) ?? 0) + Math.max(0, input.power(a.attacker) ?? 0));
+  }
 
   // Formations: one per attacking unit, its blockers' units with it.
   const forms: Formation[] = [];
@@ -183,8 +192,7 @@ export function gathering(input: GatherInput): Gathering {
     let fm = forms.find((x) => x.ks.includes(f.unit));
     if (!fm) {
       const defSeat = "seat" in a.defender ? a.defender.seat : (a.defending ?? seatOf(a.defender.card) ?? null);
-      const blocked = combat.blocks.some((b) => b.attacker === a.attacker) || !!input.blocked?.has(a.attacker);
-      forms.push((fm = { ks: [f.unit], from: f.seat, bs: [], defender: a.defender, defSeat, blocked }));
+      forms.push((fm = { ks: [f.unit], from: f.seat, bs: [], defender: a.defender, defSeat, blocked: blocked.has(a.attacker) }));
     }
     for (const b of combat.blocks)
       if (b.attacker === a.attacker) {
@@ -228,7 +236,7 @@ export function gathering(input: GatherInput): Gathering {
   const wingsOf = (fs: readonly Formation[]) => {
     const out: { key: string; fs: Formation[] }[] = [];
     for (const f of fs) {
-      const k = `${f.from}>${defKey(f.defender)}`, w = out.at(-1);
+      const k = wingKey(f.from, f.defender), w = out.at(-1);
       if (w && w.key === k) w.fs.push(f);
       else out.push({ key: k, fs: [f] });
     }
@@ -241,7 +249,7 @@ export function gathering(input: GatherInput): Gathering {
       defenderSeat: w.fs[0]!.defSeat,
       plaque: { x: 0, y: 0 },
       w: 0,
-      unblocked: w.fs.filter((f) => !f.blocked).reduce((t, f) => t + f.ks.reduce((s, k) => s + powerOf(k), 0), 0),
+      unblocked: totals.get(w.key) ?? 0,
       columns: w.fs.map((f) => ({ unit: f.ks[0]!.id, attackers: f.ks.flatMap((k) => k.members), blockers: f.bs.flatMap((b) => b.members), x: 0, w: 0, slot: null, clasp: null, power: f.ks.reduce((s, k) => s + powerOf(k), 0), blocked: f.blocked })),
     }));
   if (!clash && !input.duels) return { ...none, wings: tableWings() };
@@ -262,8 +270,8 @@ export function gathering(input: GatherInput): Gathering {
       // the carved fighters leave the units that held them (an emptied one is gone)
       const gone = new Map<UnitId, Set<CardId>>();
       for (const un of out) {
-        const from = carved.get(un.id)!.from;
-        gone.set(from, new Set([...(gone.get(from) ?? []), un.top]));
+        const from = carved.get(un.id)!;
+        gone.set(from, new Set([...(gone.get(from) ?? []), un.top, ...un.dressing]));
       }
       const units2: Unit[] = [];
       for (const un of p.units) {
@@ -271,12 +279,16 @@ export function gathering(input: GatherInput): Gathering {
         if (!gn) units2.push(placed.has(un.id) ? standing(un) : un);
         else {
           const members = un.members.filter((id) => !gn.has(id));
-          if (members.length) units2.push({ ...un, members, top: gn.has(un.top) ? members[0]! : un.top, title: un.kind === "summary" ? `All ${members.length}` : un.title });
+          if (members.length) {
+            const dressing = un.dressing.filter((id) => !gn.has(id));
+            const reach = un.reach?.filter((id) => !gn.has(id));
+            units2.push({ ...un, members, dressing, ...(reach ? { reach } : {}), top: gn.has(un.top) ? members[0]! : un.top, title: un.kind === "summary" ? `All ${members.length}` : un.title });
+          }
         }
       }
       units2.push(...out.map(standing));
       const home = new Map(p.home);
-      for (const un of out) home.set(un.top, un.id);
+      for (const un of out) for (const id of [...un.members, ...un.dressing]) home.set(id, un.id);
       return { ...p, units: units2, home };
     });
   };
@@ -407,14 +419,10 @@ export function gathering(input: GatherInput): Gathering {
     { x: x - w / 2, y: foot },
   ];
   const width = widthOf(laid, kept, more.length ? m.wide(feet.atk) + CLASH.wingGap * u : 0);
+  const visible = wingsOf(kept);
   let x = cx0 - width / 2;
-  // Each wing's total counts every one of its attackers, those waiting in "more" too.
-  const wingKey = (f: Formation) => `${f.from}>${defKey(f.defender)}`;
-  const totals = new Map<string, number>();
-  for (const f of forms) totals.set(wingKey(f), (totals.get(wingKey(f)) ?? 0) + (f.blocked ? 0 : f.ks.reduce((s, k) => s + powerOf(k), 0)));
   const plaqueY = (top: number) => Math.min(top, safe.top + (CLASH.plaqueTop + CLASH.plaqueH / 2) * u);
   const wings: ClashWing[] = [];
-  const visible = wingsOf(kept);
   for (const w of visible) {
     const x0 = x, columns: ClashColumn[] = [];
     const ww0 = wingWidth(laid, w, visible.length);

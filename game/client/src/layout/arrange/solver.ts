@@ -31,7 +31,7 @@ import type {
   UnitKind,
 } from "./contract";
 import { auditUnits } from "./audit";
-import { Lru, containerKey, inputKey, memoryHash } from "./memo";
+import { Lru, containerKey, inputKeys, memoryHash } from "./memo";
 import { attachmentRoots } from "./card";
 import { mayShare, rowClassOf, runsOf } from "./breaks";
 import type { RowClass } from "./breaks";
@@ -129,22 +129,22 @@ const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 // ---- arrange --------------------------------------------------------------------------------------------------------
 
 /**
- * One container's arrangement. Kept by its whole input (memo.ts `inputKey`): a container whose cards, memory, moment
+ * One container's arrangement. Kept by its whole input (memo.ts `inputKeys`): a container whose cards, memory, moment
  * and everything else are unchanged since a plan is arranged again only once, so a snapshot that changes one seat
  * arranges one seat.
  */
 export function arrange(input: ArrangeInput): ArrangeResult {
   const c = input.container;
   const s = S_TABLE, u = designUnit(c.projector.viewport);
-  const key = inputKey(input, containerKey(c, s, u, bandsOf(input.policy.tiers)));
+  const { state, key } = inputKeys(input, containerKey(c, s, u, bandsOf(input.policy.tiers)));
   const hit = RESULTS.get(key);
   if (hit) return hit;
-  const r = arrangeNow(input);
+  const r = arrangeNow(input, state);
   memoryHash(r.fit.memory);
   return RESULTS.set(key, r);
 }
 
-function arrangeNow(input: ArrangeInput): ArrangeResult {
+function arrangeNow(input: ArrangeInput, state: string): ArrangeResult {
   const c = input.container;
   const cards = [...input.cards].sort((a, b) => a.id - b.id);
   const byId = new Map(cards.map((x) => [x.id, x]));
@@ -171,7 +171,11 @@ function arrangeNow(input: ArrangeInput): ArrangeResult {
     if (got.invalid !== null) throw new Error(`ready-tapped's own intent is invalid: ${got.invalid}`);
   }
   const intent = got.intent!;
-  const pm = input.memory?.policies[policy.id] ?? null;
+  const prior = input.memory?.policies[policy.id] ?? null;
+  const places = prior?.provisionalPlaces;
+  const pm = places?.state === state && prior
+    ? { ...prior, slots: { ...prior.slots, ...places.slots }, tiers: { ...prior.tiers, ...places.tiers } }
+    : prior;
   // Rows come from the space and the cards: bands of tiers, each taking the rows its units need (rows.ts).
   const bands = bandsOf(policy.tiers);
   // A container's rows are its geometry's, not its cards': the planner is kept between plans of the same container.
@@ -224,17 +228,24 @@ function arrangeNow(input: ArrangeInput): ArrangeResult {
   // ---- the compiled edit list (§5.1 step 1) ----
   // (where each group sat last plan: what a demote into a standing tier seated there goes first)
   const seatedIn = new Map(groups.flatMap((g) => { const t = pm?.tiers[pm.held[g.members[0]!] ?? ""]; return t ? [[g.key, t] as const] : []; }));
-  const edits = compile(policy, groups, tidy ? new Set() : incumbentKeys, tidy ? new Map() : seatedIn);
   const held = new Set(pm?.folds ?? []);
+  const edits = compile(policy, groups, tidy ? new Set() : incumbentKeys, tidy ? new Map() : seatedIn);
+  // Use the policy's own folds to seat arrivals before rearranging cards already shown separately.
+  const newcomers = new Set(groups.filter((g) => g.members.every((id) => prevSeq[id] === undefined)).map((g) => g.key));
+  const stableEdits = !tidy && pm && newcomers.size > 0
+    ? edits.filter((e) => e.group === null || e.step.op !== "stack" || held.has(e.id) || !incumbentKeys.has(e.group))
+      .sort((a, b) => a.index - b.index || Number(held.has(b.id)) - Number(held.has(a.id)) ||
+        (a.step.op === "demote" && !a.step.ifRoom ? Number(newcomers.has(b.group!)) - Number(newcomers.has(a.group!)) : 0))
+    : edits;
 
   // ---- walk, draw, audit; a failing band folds one place tighter, at most RETRIES times ----
   let audits = 0, candidates = 0;
-  const attempt = (exempt: ReadonlySet<string>): Candidate => {
+  const tryEdits = (exempt: ReadonlySet<string>, ladder: readonly Edit[]): Candidate => {
     let tight = new Map<number, number>();
     let best: Candidate | null = null;
     for (let k = 0; k <= RETRIES + 1; k++) {
       const forceSummary = k === RETRIES + 1;
-      const walked = walk(policy, groups, gByKey, edits, bands, bandOf, planner, tierOf, held, tight, input.clock.settling, s, forceSummary, exempt);
+      const walked = walk(policy, groups, gByKey, ladder, bands, bandOf, planner, tierOf, held, tight, input.clock.settling, s, forceSummary, exempt, tidy ? undefined : seatedIn);
       candidates += walked.estimates;
       const cand = place(input, policy, ctx, bands, planner, tight, walked, pm, tidy, s, u, geometry);
       audits += 1;
@@ -248,6 +259,13 @@ function arrangeNow(input: ArrangeInput): ArrangeResult {
       for (const r of bad) tight.set(r, (tight.get(r) ?? 0) + 1);
     }
     return best!;
+  };
+  const attempt = (exempt: ReadonlySet<string>): Candidate => {
+    if (stableEdits !== edits) {
+      const stable = tryEdits(exempt, stableEdits);
+      if (!stable.violations.length && !stable.unplaced.other.length && !stable.unplaced.actors.length && !stable.units.some((un) => un.kind === "summary")) return stable;
+    }
+    return tryEdits(exempt, edits);
   };
   // The moment's cards step out of the piles they would fold into, as many as the space holds, in the acting rank: on my
   // side while I choose, what the decision offers (§2.6: a land to pay with is tapped where it lies, not found in a
@@ -307,7 +325,7 @@ function arrangeNow(input: ArrangeInput): ArrangeResult {
           ? input.memory.selection
           : { policy: policy.id, since: input.clock.turn },
     arrivals: { next, seq },
-    policies: { ...(input.memory?.policies ?? {}), [policy.id]: cand.memory(ranking.map((g) => g.key), tidy, forget) },
+    policies: { ...(input.memory?.policies ?? {}), [policy.id]: cand.memory(ranking.map((g) => g.key), tidy, forget, state) },
   };
 
   // Cards no place could hold are reached through the entry, and said: actors past every place (a focus shows them), or
@@ -536,6 +554,7 @@ function walk(
   s: number,
   forceSummary: boolean,
   exempt: ReadonlySet<string> = new Set(),
+  seatedIn?: ReadonlyMap<string, TierId>,
 ): Walked {
   const st: State = { tier: new Map(groups.map((g) => [g.key, g.base])), stacked: new Set(groups.filter((g) => g.squared).map((g) => g.key)), fan: new Map(), summary: new Set() };
   const records: EditRecord[] = [], ran: string[] = [];
@@ -637,7 +656,8 @@ function walk(
       const apart = band.posture === "stand" && groups.some((o) => o.key !== g.key && !st.summary.has(o.key) && band.tiers.some((t) => t.id === st.tier.get(o.key)) && !mayShare(g.cls, o.cls));
       const moved: State = { ...st, tier: new Map(st.tier).set(g.key, to) };
       if (!apart) estimates++;
-      if (apart || lay(bands, planner, draftUnits(policy, groups, moved, tierOf, s), tight, null).over.has(band.index)) {
+      const seated = seatedIn?.get(g.key);
+      if ((seated !== undefined && seated !== to) || apart || lay(bands, planner, draftUnits(policy, groups, moved, tierOf, s), tight, null).over.has(band.index)) {
         need = false;
         batch = null;
       }
@@ -1014,7 +1034,7 @@ interface Candidate {
   /** What is drawn, per unit id, for a pose's audit. */
   readonly placed: readonly { readonly unit: ArrUnit; readonly row: RowGeo; readonly u: number; readonly w: number; readonly stands: boolean; readonly show: number }[];
   /** `forget`: cards no place is kept for (their data has just landed while cards are in flight). */
-  memory(ranking: readonly string[], tidy: boolean, forget: ReadonlySet<CardId>): PolicyMemory;
+  memory(ranking: readonly string[], tidy: boolean, forget: ReadonlySet<CardId>, state: string): PolicyMemory;
 }
 
 function place(input: ArrangeInput, policy: Policy, ctx: PolicyCtx, bands: readonly Band[], planner: RowPlanner, tight: ReadonlyMap<number, number>, walked: Walked, pm: PolicyMemory | null, tidy: boolean, s: number, du: number, geometry: string): Candidate {
@@ -1212,15 +1232,21 @@ function place(input: ArrangeInput, policy: Policy, ctx: PolicyCtx, bands: reado
     edits: walked.records,
     used: { frame: frameRect, screen: screenRect },
     placed: placedList,
-    memory(ranking, didTidy, forget) {
+    memory(ranking, didTidy, forget, state) {
       const slotsOut: Record<UnitKey, SlotRef> = {}, lin: Record<UnitKey, string> = {}, tops: Record<string, CardId> = {}, tiers: Record<UnitKey, TierId> = {}, heldOut: Record<string, UnitKey> = {}, bases: Record<string, TierId> = {};
-      // (a card whose data has not arrived is not remembered: placed again once it has, by what it is)
+      const provisionalSlots: Record<UnitKey, SlotRef> = {}, provisionalTiers: Record<UnitKey, TierId> = {};
+      // Provisional singletons keep their places on an identical replan. New data can give them different homes.
       const guess = (id: CardId) => !!ctx.cards.get(id)?.provisional || forget.has(id);
       for (const un of units) {
         lin[un.key] = un.id;
         if (un.top !== null) tops[un.key] = un.top;
         const all = [...un.members, ...un.dressing];
-        if (all.length && all.every(guess)) continue;
+        if (all.length && all.every((id) => forget.has(id))) continue;
+        if (un.members.length === 1 && all.every(guess)) {
+          provisionalSlots[un.key] = un.slot;
+          provisionalTiers[un.key] = un.tier;
+          continue;
+        }
         slotsOut[un.key] = un.slot;
         tiers[un.key] = un.tier;
         for (const id of all) if (!guess(id)) heldOut[id] = un.key;
@@ -1245,6 +1271,7 @@ function place(input: ArrangeInput, policy: Policy, ctx: PolicyCtx, bands: reado
         // the cards only the snapshot's facts placed (their data to come), and those whose data landed while a deal waited:
         // the next plan sees them land, once
         guessed: [...ctx.cards.values()].filter((x) => x.provisional || forget.has(x.id)).map((x) => x.id).sort((a, b) => a - b),
+        ...(Object.keys(provisionalSlots).length ? { provisionalPlaces: { state, slots: provisionalSlots, tiers: provisionalTiers } } : {}),
         // (a plan while cards are in flight does not count as seeing its phase: the re-sort it held back comes next)
         seen: input.clock.settling ? (pm?.seen ?? null) : { turn: input.clock.turn, phase: input.clock.phase },
       };
