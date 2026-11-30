@@ -286,6 +286,7 @@
   .combat-rank-wing {
     position: relative;
     display: grid;
+    align-content: start;
     justify-items: center;
     gap: calc(6 * var(--u));
   }
