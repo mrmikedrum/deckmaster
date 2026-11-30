@@ -816,13 +816,14 @@ class StackView implements PieceView {
     if (d.up !== this.up) this.raise(d.up);
     this.sizeTag(d.tagScale);
   }
-  /** Held up as the focus the controller's tag hangs under the printed card, about the size it reads at set aside (h.js:
-   * `mid / hPx`) but never smaller than a readable share; an ability's slip hangs under it. */
+  /** A held spell wears its caster's tag on its top edge. An ability keeps its tag and slip together below. */
   private sizeTag(k: number): void {
     this.tagScale = k;
     const s = this.up ? Math.max(STACK_TAG_MIN, k) : k;
     this.tag.mesh.scale.setScalar(s);
-    this.tag.mesh.position.y = this.up ? -CH / 2 - 0.01 - (SIZE.tag.h * s) / 2 : SIZE.tag.y;
+    this.tag.mesh.position.y = this.up
+      ? this.slip ? -CH / 2 - 0.01 - (SIZE.tag.h * s) / 2 : CH / 2 + (SIZE.tag.h * s) / 2 - 0.008
+      : SIZE.tag.y;
     if (this.slip) {
       const h = (this.slip.mesh.geometry as PlaneGeometry).parameters.height;
       this.slip.mesh.position.y = this.tag.mesh.position.y - (SIZE.tag.h * s) / 2 - 0.012 - h / 2;
