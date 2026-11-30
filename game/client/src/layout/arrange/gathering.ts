@@ -9,11 +9,10 @@
 // their places, lit (the scene) and laned; each blocked fight stands as a duel in a row across the middle, at table
 // size (the attacker, then its blockers), in the room the parted mats open (`planTable`). Pure.
 import type { Reservations } from "../reservations";
-import { fightUnits, fighters } from "../combat";
+import { fighters } from "../combat";
 import type { CombatPairs } from "../combat";
 import type { Projector } from "../projector";
 import type { SeatPlan, Unit, UnitId } from "../seat";
-import { bounds, seatShapes } from "../shape";
 import type { Quad } from "../shape";
 import { CH, CW } from "../geometry";
 import type { CardId, Point, SeatId, V3 } from "../types";
@@ -47,7 +46,7 @@ export interface GatherInput {
   /** Whether a card is tapped (a fighter taken out of a summary). */
   readonly tapped: (id: CardId) => boolean;
   /** An attachment's host at rest, including attachments on attachments. */
-  readonly attachedTo?: ReadonlyMap<CardId, CardId>;
+  readonly attachedTo?: (card: CardId) => CardId | undefined;
   /** In the table form, stand each blocked attacker and its blockers as a duel in a row across the middle: their feet
    *  at screen height `foot` (px), the row centred on `mid`. The caller parts the mats so the row has room. */
   readonly duels?: { readonly foot: number; readonly mid: number };
@@ -152,29 +151,24 @@ export function combatFormOf(combat: CombatPairs | null, perspective: SeatId, se
 export function gathering(input: GatherInput): Gathering {
   const { combat, plans, projector: proj, perspective, u } = input;
   const want = fighters(combat);
-  const units = fightUnits(plans, want);
-  const seatOf = (card: CardId) => plans.find((p) => p.units.some((un) => un.members.includes(card) || un.dressing.includes(card)))?.seat;
+  const units = new Map<CardId, { unit: Unit; seat: SeatId }>();
+  const seatOf = (card: CardId) => plans.find((p) => p.home.has(card))?.seat;
   const clash = input.form === "clash";
-  const duelling = !clash && !!input.duels;
-  // A fighter (or an attacked planeswalker) held in a unit of several (a pile, the engine's entry summary) stands in the
-  // clash as its own.
+  // A fighter keeps its identity even when it shares a home and stays there in the table form.
   const attacked = new Set(combat.attacks.flatMap((a) => ("card" in a.defender ? [a.defender.card] : [])));
   const walkerUnits = new Map<CardId, { unit: Unit; seat: SeatId }>();
-  const carved = new Map<UnitId, { readonly from: UnitId; readonly seat: SeatId }>();
-  if (clash || duelling)
-    for (const id of [...want, ...(clash ? attacked : [])])
-      for (const p of plans) {
-        const walker = attacked.has(id) && !want.has(id);
-        const own = p.units.find((un) => un.members.length === 1 && un.members[0] === id);
-        if (walker && own) walkerUnits.set(id, { unit: own, seat: p.seat });
-        const holder = own ? undefined : p.units.find((un) => un.members.length > 1 && un.members.includes(id));
-        if (!holder) continue;
-        const dressing = holder.dressing.filter((d) => input.attachedTo?.get(d) === id);
-        const unit: Unit = { id: `fight:${id}`, role: walker ? "walker" : "creature", kind: "card", members: [id], dressing, top: id, title: null, mixed: false, acting: true, tapped: input.tapped(id), placement: holder.placement };
-        if (walker) walkerUnits.set(id, { unit, seat: p.seat });
-        else units.set(id, { unit, seat: p.seat });
-        carved.set(unit.id, { from: holder.id, seat: p.seat });
-      }
+  const carved = new Map<UnitId, UnitId>();
+  for (const p of plans) for (const home of p.units) for (const id of home.members) {
+    const fighter = want.has(id), walker = clash && !fighter && attacked.has(id);
+    if (!fighter && !walker) continue;
+    let unit = home;
+    if (home.members.length > 1) {
+      const dressing = home.dressing.filter((d) => input.attachedTo?.(d) === id);
+      unit = { id: `fight:${id}`, role: walker ? "walker" : "creature", kind: "card", members: [id], dressing, top: id, title: null, mixed: false, acting: true, tapped: input.tapped(id), placement: home.placement };
+      carved.set(unit.id, home.id);
+    }
+    (walker ? walkerUnits : units).set(id, { unit, seat: p.seat });
+  }
   const none: Gathering = { plans: [...plans], form: input.form, area: null, extent: null, step: 1, wings: [], more: [], moreAt: null, focus: false, left: [...want], duels: null };
   if (!units.size) return none;
   const powerOf = (un: Unit) => un.members.reduce((t, id) => t + (want.has(id) ? Math.max(0, input.power(id) ?? 0) : 0), 0);
@@ -266,7 +260,7 @@ export function gathering(input: GatherInput): Gathering {
       // the carved fighters leave the units that held them (an emptied one is gone)
       const gone = new Map<UnitId, Set<CardId>>();
       for (const un of out) {
-        const from = carved.get(un.id)!.from;
+        const from = carved.get(un.id)!;
         gone.set(from, new Set([...(gone.get(from) ?? []), un.top, ...un.dressing]));
       }
       const units2: Unit[] = [];
@@ -416,42 +410,7 @@ export function gathering(input: GatherInput): Gathering {
   ];
   const width = widthOf(laid, kept, more.length ? m.wide(feet.atk) + CLASH.wingGap * u : 0);
   const visible = wingsOf(kept);
-  const left = cx0 - width / 2;
-  let x = left;
-  if (kept.length >= 4 && !more.length) {
-    // Slide a wide formation as a unit so it takes the least room over the cards still on their pages.
-    const occupied = plans.filter((p) => p.seat !== perspective).flatMap((p) => seatShapes(proj, p, false))
-      .filter((s) => s.kind !== "plate" && !s.members.every((id) => want.has(id) || attacked.has(id)))
-      .map((s) => bounds(s.face));
-    const covers: ReturnType<typeof bounds>[] = [];
-    const cover = (x: number, y: number, w: number) => covers.push(bounds(quadAt(x, y, w, m.tall(y))));
-    let at = left;
-    for (const w of visible) {
-      const ww = wingWidth(laid, w, visible.length), start = at;
-      at += (ww - colsWidth(laid, w)) / 2;
-      for (const f of w.fs) {
-        const sw = span(laid, f), mid = at + sw / 2;
-        cover(mid, feet.atk, m.wide(feet.atk));
-        for (const row of ["near", "far"] as const) {
-          const n = f.bs.filter((b) => blockSide(b) === row).length;
-          if (n) cover(mid, feet[row], n * m.wide(feet[row]) + (n - 1) * g);
-        }
-        at += sw + CLASH.columnGap * u;
-      }
-      at = start + ww + CLASH.wingGap * u;
-    }
-    const score = (dx: number) => occupied.reduce((sum, b) => sum + covers.reduce((loss, c) => {
-      const overlap = Math.max(0, Math.min(b.r, c.r + dx) - Math.max(b.l, c.l + dx)) * Math.max(0, Math.min(b.b, c.b) - Math.max(b.t, c.t));
-      return loss + overlap / ((b.r - b.l) * (b.b - b.t));
-    }, 0), 0);
-    let best = score(0);
-    for (let d = 8 * u; left - d >= area.l || left + d + width <= area.r; d += 8 * u)
-      for (const dx of [-d, d]) {
-        if (left + dx < area.l || left + dx + width > area.r) continue;
-        const loss = score(dx) + 0.003 * d / u;
-        if (loss < best) [best, x] = [loss, left + dx];
-      }
-  }
+  let x = cx0 - width / 2;
   // Each wing's total counts every one of its attackers, those waiting in "more" too.
   const wingKey = (f: Formation) => `${f.from}>${defKey(f.defender)}`;
   const totals = new Map<string, number>();

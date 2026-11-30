@@ -26,6 +26,7 @@ import type { FaceSpec, SeatPlace } from "../../theme";
 import type { ActorView, Draw, GhostView, Sample } from "../stage/types";
 import { siftRoll } from "../stage/poses";
 import { LABEL_PX } from "../stage/labels";
+import type { PlacedLabel } from "../stage/labels";
 import { SIFT_SHADE } from "../stage/describe";
 import { createCard, setLook, setSignal } from "./cards";
 import type { Signal } from "./materials";
@@ -112,7 +113,6 @@ export interface LabelTag {
   readonly foot?: number;
   readonly overlap?: number;
 }
-const LABEL_OVERLAP = 3;
 /**
  * A sign's lesser forms (a well's, a zone's), on its mesh: hidden until the renderer falls back on one where the sign
  * would meet another label (view.ts `settleSigns`): the sign on one line (its second dropped, never shrunk under the
@@ -407,20 +407,22 @@ class UnitView implements PieceView {
     this.dice?.set(counted ? v.shown : 0);
     // The tab can give way to the count chip when its projected bounds crowd another label or face.
     const chip = v.shown > 1 && !well && !counted;
-    const key = `${d.tapNote ?? ""}|${d.title ?? ""}|${d.label ? `${d.label.name}|${d.label.px}|${d.label.slide}` : ""}|${turned}|${d.chips.map((c) => c.text + c.sub).join(",")}|${chip ? v.shown : ""}|${!!well}`;
+    const mixed = d.mixed && d.copies.some((c) => c.face && c.face.name !== v.face?.name);
+    const label = d.label ?? (mixed ? { name: "Mixed", px: LABEL_PX.floor, slide: 0 } : null);
+    const key = `${d.tapNote ?? ""}|${d.title ?? ""}|${label ? `${label.name}|${label.px}|${label.slide}` : ""}|${turned}|${d.chips.map((c) => c.text + c.sub).join(",")}|${chip ? v.shown : ""}|${!!well}|${mixed}`;
     if (key === this.key) return;
     this.key = key;
     this.sign?.dispose();
     if (this.sign) this.group.remove(this.sign.mesh);
     this.sign = null;
-    if (d.title && d.label && !well && !counted) this.sign = this.titleTab(d, turned);
+    if (d.title && label && chip) this.sign = this.titleTab(d, label, turned);
     for (const c of this.chips) {
       this.cards[0]!.obj.body.remove(c.mesh);
       c.dispose();
     }
     this.chips = [];
     // (A well's count is on its sign.)
-    const specs = [...d.chips, ...(chip ? [{ text: `×${v.shown}`, ink: colour.ink, sub: null }] : [])];
+    const specs = [...d.chips, ...(chip ? [{ text: `×${v.shown}`, ink: colour.ink, sub: mixed ? "MIX" : null }] : [])];
     specs.forEach((spec, i) => {
       const chip = new Decal(this.host.painter.chip(spec), SIZE.chip, SIZE.chip, { renderOrder: 6 });
       chip.mesh.position.set(SIZE.chipAt.x - i * SIZE.chipStep, SIZE.chipAt.y, SIZE.chipAt.z);
@@ -517,13 +519,12 @@ class UnitView implements PieceView {
    * A pile's title on a tab standing up from its top card's top edge, as the ledger placed it (stage labels.ts): one
    * line, its text kept at its size on screen by the renderer (`fitLabels`), slid along the edge by its share of a card.
    */
-  private titleTab(d: Extract<Draw, { t: "unit" }>, turned: boolean): Decal {
-    const l = d.label!;
+  private titleTab(d: Extract<Draw, { t: "unit" }>, l: PlacedLabel, turned: boolean): Decal {
     const count = /(\d+)$/.exec(d.title ?? "")?.[1] ?? "";
     const lease = this.host.painter.sign({ text: [l.name, count, d.tapNote].filter(Boolean).join(" "), colour: null, sub: null });
     const top = turned ? CW / 2 : CH / 2, across = turned ? CH : CW;
     const tab = new Decal(lease, lease.width * SIGN_U, lease.height * SIGN_U);
-    tab.mesh.userData[LABEL] = { fonts: [SIGN_FONT.text], h: lease.height, want: l.px, foot: top, overlap: LABEL_OVERLAP } satisfies LabelTag;
+    tab.mesh.userData[LABEL] = { fonts: [SIGN_FONT.text], h: lease.height, want: l.px, foot: top, overlap: LABEL_PX.overlap } satisfies LabelTag;
     tab.mesh.position.set(l.slide * across, top, TH / 2 + 0.03);
     this.group.add(tab.mesh);
     return tab;
@@ -589,7 +590,6 @@ class UnitView implements PieceView {
       sign.mesh.rotation.x = -Math.PI / 2 + ws.tilt;
       // Its size in the world: theirs fits the card's width; mine is a sign's own size, a little smaller in a long row.
       const fit = w.theirs ? Math.min(1, ws.theirsFit / (lease.width * SIGN_U)) : w.small ? 0.8 : 1;
-      sign.mesh.userData["fit"] = fit;
       const clear = ((lease.height * SIGN_U * fit) / 2) * Math.sin(ws.tilt) + 0.05;
       sign.mesh.position.set(0, Math.max(z < 0 ? ws.upFar : ws.up, clear) + this.lift, z);
       sign.mesh.renderOrder = 6;
@@ -622,9 +622,6 @@ class UnitView implements PieceView {
     this.sign?.tone(1 - 0.8 * s.fade);
     this.ground.follow(s.rx);
     for (const sign of this.wellSign ? [this.wellSign, ...this.wellAlts] : []) {
-      // Mine are a sign's own size in the world, whatever the well's scale; theirs fit the card. (The chip has no fit.)
-      const fit = sign.mesh.userData["fit"] as number | undefined;
-      if (fit !== undefined) sign.mesh.scale.setScalar(d.well?.theirs ? fit : fit / Math.max(1e-3, s.s));
       sign.tone(1 - 0.8 * s.fade);
     }
     const level = fxLevel(s.fade);

@@ -8,7 +8,7 @@ import type { HighlightTone } from "../stage/types";
 import { materials } from "../../theme";
 import { batched } from "./batch";
 import type { Lease } from "./textures";
-import type { PieceKind, StageView } from "../stage/types";
+import type { PieceKind, Sample, StageView } from "../stage/types";
 import { Arc, FxKit, Ribbon, strikeFx } from "./fx";
 import type { Effect } from "./fx";
 import type { Host } from "./host";
@@ -105,6 +105,13 @@ interface Entry {
   above: boolean;
   /** Standing on the clash's plane (no shadow). */
   aloft?: boolean;
+  labelSample?: Sample;
+}
+
+/** The channels that move a face or its label in the projection. */
+function sameLabelPose(a: Sample | undefined, b: Sample): boolean {
+  return !!a && a.pos.x === b.pos.x && a.pos.y === b.pos.y && a.pos.z === b.pos.z &&
+    a.rx === b.rx && a.ry === b.ry && a.s === b.s && a.tap === b.tap && a.lift === b.lift;
 }
 
 /**
@@ -132,6 +139,10 @@ export class StageRenderer {
   private readonly arcs = new Map<string, Arc>();
   private readonly arcGroup = new Group();
   private kit: FxKit | null = null;
+  private readonly labelCamera = new Matrix4();
+  private readonly labelProjection = new Matrix4();
+  private labelWidth = 0;
+  private labelHeight = 0;
   /** Art that arrived since the last draw: the pieces whose faces want it repaint (a flying card repaints every frame). */
   private arrived = new Set<string>();
 
@@ -163,6 +174,16 @@ export class StageRenderer {
   draw(view: StageView): void {
     const clock: Clock = { t: view.now / 1000, still: view.still };
     const seen = new Set<string>();
+    const { camera, size } = this.host;
+    let labelsChanged = false;
+    if (camera && size && (this.labelWidth !== size.w || this.labelHeight !== size.h ||
+      !this.labelCamera.equals(camera.matrixWorld) || !this.labelProjection.equals(camera.projectionMatrix))) {
+      labelsChanged = true;
+      this.labelWidth = size.w;
+      this.labelHeight = size.h;
+      this.labelCamera.copy(camera.matrixWorld);
+      this.labelProjection.copy(camera.projectionMatrix);
+    }
     for (const v of view.actors) {
       seen.add(v.id);
       let e = this.pieces.get(v.id);
@@ -171,20 +192,23 @@ export class StageRenderer {
         e = undefined;
       }
       if (!e) {
+        labelsChanged = true;
         const pv = createPiece(this.env(), v);
         e = { kind: v.kind, form: v.form, mods: v.mods, view: pv, up: false, above: false };
         if (pv) this.root.add(pv.group);
         this.pieces.set(v.id, e);
       } else if (e.mods !== v.mods || (this.arrived.size > 0 && artWanted(v).some((u) => this.arrived.has(u)))) {
+        labelsChanged = true;
         e.view?.patch(v);
         e.mods = v.mods;
       }
       e.up = v.draw.t === "stack" && v.draw.up;
       if (!e.view) continue;
+      if (e.view.group.visible !== v.visible || (v.visible && !sameLabelPose(e.labelSample, v.sample))) labelsChanged = true;
+      e.labelSample = v.sample;
       placeGroup(e.view.group, v.sample);
       e.view.group.visible = v.visible;
       e.view.look(v, clock);
-      this.fitLabels(e.view.group);
       this.halo(v.id, e.view, v.hl);
       // Above the stack's scrim, or back on the table (its effects are made as it goes, so every frame while above).
       const above = view.scrim > 0 && view.above.has(v.id);
@@ -203,8 +227,14 @@ export class StageRenderer {
         e.aloft = aloft;
       }
     }
-    for (const [id, e] of [...this.pieces]) if (!seen.has(id)) this.drop(id, e);
-    this.settleSigns();
+    for (const [id, e] of [...this.pieces]) if (!seen.has(id)) {
+      this.drop(id, e);
+      labelsChanged = true;
+    }
+    if (labelsChanged) {
+      for (const e of this.pieces.values()) if (e.view?.group.visible) this.fitLabels(e.view.group);
+      this.settleSigns();
+    }
 
     const flying = new Set<string>();
     for (const g of view.ghosts) {
@@ -445,11 +475,15 @@ export class StageRenderer {
       const m = o as Mesh;
       if (!tag?.want || !m.isMesh) return;
       if (!updated) {
-        cam.updateMatrixWorld();
         group.updateWorldMatrix(true, true);
         updated = true;
       }
       const ph = (m.geometry as unknown as { parameters?: { height: number } }).parameters?.height ?? 1;
+      const base = m.userData["baseX"] as number | undefined;
+      if (base !== undefined) {
+        m.position.x = base;
+        m.updateMatrixWorld(true);
+      }
       const top = at(0, ph / 2, m), foot = at(0, -ph / 2, m), tall = Math.hypot(top[0] - foot[0], top[1] - foot[1]);
       if (tall < 1e-3) return;
       // Reserve a fraction of a pixel for perspective as a sign is moved along its plane.
@@ -502,8 +536,9 @@ export class StageRenderer {
       if (!e.view || !e.view.group.visible) continue;
       const front = e.kind === "unit" ? e.view.front?.() : null;
       if (front) {
+        front.updateWorldMatrix(true, false);
         const g = front.geometry;
-        g.computeBoundingBox();
+        if (!g.boundingBox) g.computeBoundingBox();
         const b = g.boundingBox!, z = (b.min.z + b.max.z) / 2, y0 = b.min.y, y1 = b.max.y, d = (y1 - y0) / 6;
         for (const y of [y1 - d, y0]) fixed.push({ id, box: boxOf([at(b.min.x, y, z, front), at(b.max.x, y, z, front), at(b.min.x, y + d, z, front), at(b.max.x, y + d, z, front)]) });
       }
@@ -521,6 +556,8 @@ export class StageRenderer {
     };
     // (In its parent's units a card is CW wide: a slide of an eighth of a card a step, a quarter at most.)
     const step = CW / 8;
+    // Zone and mana signs keep their room and lines before pile tabs look for one.
+    signs.sort((a, b) => Number(a.tag.foot !== undefined) - Number(b.tag.foot !== undefined));
     for (const s of signs) {
       const alts = s.m.userData[SIGN_ALTS] as SignAlts | undefined;
       const line = alts?.line ?? null, lineTag = line?.userData[LABEL] as LabelTag | undefined;
@@ -532,24 +569,27 @@ export class StageRenderer {
       let done = false;
       for (const { m, k } of forms) {
         show(m);
+        const tab = s.tag.foot !== undefined;
         const base = (m.userData["baseX"] as number | undefined) ?? m.position.x;
         m.userData["baseX"] = base;
-        const sx = m.scale.x, sy = m.scale.y;
+        const sx = m.scale.x, sy = m.scale.y, y = m.position.y;
         m.scale.x = sx * k;
         m.scale.y = sy * k;
-        for (const dx of [0, 1, -1, 2, -2]) {
-          m.position.x = base + dx * step;
-          m.updateMatrixWorld(true);
-          const box = planeBox(m);
-          if (fixed.some((f) => f.id !== s.id && meets(f.box, box))) continue;
-          fixed.push({ id: s.id, box });
-          done = true;
-          break;
-        }
+        find: for (const dy of tab ? [0, 0.12, 0.24] : [0])
+          for (const dx of [0, 1, -1, 2, -2]) {
+            m.position.setX(base + dx * step).setY(y + dy);
+            m.updateMatrixWorld(true);
+            const box = planeBox(m);
+            if (box[1] < 0 || fixed.some((f) => (tab || f.id !== s.id) && meets(f.box, box))) continue;
+            fixed.push({ id: s.id, box });
+            done = true;
+            break find;
+          }
         if (done) break;
         m.scale.x = sx;
         m.scale.y = sy;
         m.position.x = base;
+        m.position.y = y;
         m.updateMatrixWorld(true);
       }
       if (done) continue;

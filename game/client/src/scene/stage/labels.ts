@@ -1,7 +1,7 @@
 // Pile labels sized on screen, never meeting (intent.md: cards belong to the table they lie on). A pile's title is one
 // line, "<name> <count>" and its tapped count where the copies cannot show it, at 13 px on my page and 12 on the
 // others', never under 11. Each is placed on its top card's top edge as drawn and checked, in a ledger, against the labels
-// already placed and every other card's name strip and foot: where it meets one by more than 2 px it is shortened
+// already placed and every card's name strip and foot: where it meets one by more than 2 px it is shortened
 // (smaller to 11 px, then its qualifiers dropped, then its name ellipsized to five letters; the count never), then slid
 // along its card's top edge by up to a quarter of a card; failing all, it gives way to the count chip on the card's
 // face, which cannot collide. Pure: positions are the plan's quads at rest.
@@ -9,9 +9,9 @@ import type { HitGroup, TablePlan } from "../../layout";
 import type { SeatId } from "../../model";
 
 /** Text sizes (CSS px, like a finger: they never scale with the design unit): mine, theirs, the floor; a sign's height
- * and padding over its text's (the painted sign's canvas); how far it overlaps its card's top edge. */
-export const LABEL_PX = { mine: 13, theirs: 12, floor: 11, tall: 96 / 60, pad: 52 / 60, overlap: 3 } as const;
-/** A label may overlap its own card's top edge by this much, and meet anything else by no more than this (px). */
+ * and padding over its text's (the painted sign's canvas); its signed offset from the top edge. */
+export const LABEL_PX = { mine: 13, theirs: 12, floor: 11, tall: 96 / 60, pad: 52 / 60, overlap: -3 } as const;
+/** Signed offset from the card's top edge and tolerance for intersecting projections (px). */
 const OVERLAP = LABEL_PX.overlap, MEET = 2;
 /** Between a label and the next unit in its row (px). */
 const GAP = 6;
@@ -79,7 +79,7 @@ export const labelText = (name: string, count: number, tap: string | null): stri
 export function placeLabels(plan: TablePlan, asks: readonly LabelAsk[], measure: Measure = estimate): Map<string, PlacedLabel> {
   const groups = new Map(plan.hits.groups.map((g) => [g.id, g]));
   const units = plan.hits.groups.filter((g) => g.kind !== "plate" && g.kind !== "stack");
-  const obstacles: { id: string; box: Box }[] = units.flatMap((g) => strips(drawn(g)).map((box) => ({ id: g.id, box })));
+  const obstacles = units.flatMap((g) => strips(drawn(g)));
   const placed = new Map<string, PlacedLabel>();
   const order = [...asks].sort((a, b) => Number(b.mine) - Number(a.mine));
   for (const a of order) {
@@ -100,8 +100,8 @@ export function placeLabels(plan: TablePlan, asks: readonly LabelAsk[], measure:
           const tw = measure(labelText(name, a.count, a.tap), px), bw = tw + LABEL_PX.pad * px, bh = LABEL_PX.tall * px;
           if (bw > room) continue;
           const mid = cx + slide * w, drift = lean * bh, box: Box = [mid - bw / 2 + Math.min(0, drift), top - bh + OVERLAP, mid + bw / 2 + Math.max(0, drift), top + OVERLAP];
-          if (box[1] < 0 || obstacles.some((o) => o.id !== a.id && meets(o.box, box)) || faces.some((b) => meets(b, box))) continue;
-          obstacles.push({ id: a.id, box });
+          if (box[1] < 0 || obstacles.some((o) => meets(o, box)) || faces.some((b) => meets(b, box))) continue;
+          obstacles.push(box);
           done = { name, px, slide };
           break find;
         }

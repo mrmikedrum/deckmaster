@@ -132,7 +132,7 @@ export const highlight = {
  * fight competes with it, and nothing reads as a hole in the table. A fighter on the plane takes `fighters` of the lamp
  * it would have on the table beneath: the plane stands over the bright near middle, and its cards come from the leaves.
  */
-export const shade = { clash: 0.24, ground: { colour: 0xc9b48a, alpha: 0.32, feather: 26, pad: 8 }, fighters: 0.9 } as const;
+export const shade = { clash: 0.24, ground: { colour: 0xc9b48a, alpha: 0.86, feather: 26, pad: 14 }, fighters: 0.9 } as const;
 
 /**
  * A camera move onto a card or an area, and back: never free navigation, always a composed view. It comes down lower

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import type { SeatBoard } from "../../src/layout/board";
 import { planTable } from "../../src/layout/plan";
 import type { TablePlan } from "../../src/layout/plan";
 import { card, engineOf, resetIds, SEATS, cid, sid } from "./boards";
 import type { TestCard } from "./boards";
 import type { SeatId } from "../../src/layout/types";
+import { benchInputs, planFrame } from "../../src/scene/workbench/bench-inputs";
 
 const VP = { w: 1180, h: 820 };
 const NAMES = SEATS;
@@ -21,6 +23,17 @@ const run = (cards: Record<string, TestCard[]>, memory: TablePlan["memory"] | nu
 const posOf = (p: TablePlan, seat: SeatId) => new Map(p.seats.get(seat)!.units.map((u) => [u.id, u.placement.pos]));
 
 describe("memory: a card that stays keeps its place", () => {
+  it("a same-state combat12 replan keeps the uninvolved works pile in place", () => {
+    const design = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/boards/design-pass.json", import.meta.url), "utf8"));
+    const frame = benchInputs(design).find((input) => input.name === "combat12")!.frames[0]!;
+    const first = planFrame(frame, null);
+    const repeated = planFrame(frame, first);
+    const seat = frame.model.viewer.perspective;
+    const position = posOf(first, seat).get("u:fworks@You");
+    expect(position).toBeDefined();
+    expect(posOf(repeated, seat).get("u:fworks@You")).toEqual(position);
+  });
+
   for (const seat of NAMES) {
     it(`${seat}: others leaving and arriving move nothing that stays`, () => {
       resetIds(1);

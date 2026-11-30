@@ -9,7 +9,7 @@ import { bounds } from "../../../src/layout/shape";
 import { modelOf } from "../../../src/model";
 import type { TableModel } from "../../../src/model";
 import type { CardId } from "../../../src/protocol";
-import { designModels } from "../../../src/scene/workbench/bench-inputs";
+import { benchInputs, designModels } from "../../../src/scene/workbench/bench-inputs";
 import { card, catalog, corpusSnapshot, creature, land, tableOf, viewerOf } from "../../model/fixtures";
 import type { Name } from "../../model/fixtures";
 import { SUPPORTED } from "../boards";
@@ -83,7 +83,7 @@ describe("the clash", () => {
     // the wing: Tekuthal (3) and Phyrexian Metamorph (0) unblocked
     expect(g.wings).toHaveLength(1);
     expect(g.wings[0]!.unblocked).toBe(3);
-    expect(g.wings[0]!.columns.filter((c) => c.slot).map((c) => c.attackers)).toEqual([[id(1169)], [id(1072)]]);
+    expect(g.wings[0]!.columns.filter((c) => c.slot).flatMap((c) => c.attackers).sort()).toEqual([id(1072), id(1169)]);
   });
 
   it("a tap on an unblocked attacker's brand (its empty slot) reaches that attacker", () => {
@@ -98,13 +98,26 @@ describe("the clash", () => {
 
   it("attackers keep the order they stood in; blockers come to them", () => {
     const m = turn15(ATRAXA6.map((a) => [a, "You"] as const));
-    // where they stood on their page in this combat (the table form: each its own unit, at home)
+    // The table form orders the same combat identities where they stood, including fighters sharing a home.
     const rest = planTable(tableInputOf(m, { viewport: VP, combatForm: "table", engine: {} }));
-    const stood = [...ATRAXA6].sort((a, b) => midX(rest, a) - midX(rest, b));
+    const stood = rest.gathering!.wings.flatMap((w) => w.columns.flatMap((c) => c.attackers));
     const plan = drawn(m);
     expect([...ATRAXA6].sort((a, b) => midX(plan, a) - midX(plan, b))).toEqual(stood);
     const blocked = drawn(turn15(ATRAXA6.map((a) => [a, "You"] as const), BLOCKS4));
     expect([...ATRAXA6].sort((a, b) => midX(blocked, a) - midX(blocked, b))).toEqual(stood);
+  });
+
+  it("setting combat12 aside preserves the attackers, blocker and unblocked damage", () => {
+    const frame = benchInputs(design).find((input) => input.name === "combat12")!.frames[0]!;
+    const m = { ...frame.model, combat: { ...frame.model.combat!, blockers: frame.model.combat!.blockers.slice(0, 1) } };
+    const raised = drawn(m);
+    const aside = planTable(tableInputOf(m, { viewport: VP, combatForm: "table", memory: raised.memory }));
+    const assignments = (p: TablePlan) => p.gathering!.wings.flatMap((w) => w.columns.map((c) => [c.attackers, c.blockers, c.blocked]));
+    expect(raised.gathering!.focus).toBe(true);
+    expect(aside.gathering!.focus).toBe(false);
+    expect(raised.gathering!.wings[0]!.unblocked).toBe(15);
+    expect(aside.gathering!.wings[0]!.unblocked).toBe(15);
+    expect(assignments(aside)).toEqual(assignments(raised));
   });
 
   it("one attacker: the same picture, one column in the middle at step 1.8", () => {

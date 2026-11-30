@@ -72,9 +72,9 @@ export function tableInputOf(model: TableModel, o: TableInputOptions): TableInpu
   // empty and its plate says so). The other places are the opponents still in the game: one out gives its room back
   // (its plate stays, a chip). With none left the game is over and the table is the near place alone.
   const seats = boards(model).filter((b, i) => i === 0 || !model.seat(b.seat)?.out);
-  // The clash lifts its cards directly from their homes. Arranging separate battlefield slots first would
-  // spend space on cards that are about to leave and make their neighbours change places.
-  const raised = o.memory?.size && combatFormOf(combat, model.viewer.perspective, (id) => model.cards.get(id)?.controller ?? undefined, blocked) === "clash";
+  // A combat with a clash reserves the same homes on both views. Gathering reads individual fighters out of those
+  // homes, so entering the clash spends no new battlefield slots and setting it aside leaves the same anchors.
+  const raised = combatFormOf(combat, model.viewer.perspective, (id) => model.cards.get(id)?.controller ?? undefined, blocked) === "clash";
   const arranged = raised ? new Set([...fighting].filter((id) => !fightersInClash.has(id))) : fighting;
   return {
     viewport: o.viewport,
