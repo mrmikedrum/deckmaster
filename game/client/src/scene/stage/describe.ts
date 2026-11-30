@@ -219,7 +219,10 @@ export function describe(input: DescribeInput): Description {
   for (const p of pieces.values()) {
     if (p.draw.t !== "unit" || !p.draw.title || p.draw.well) continue;
     const m = /^(.*?)\s*(\d+)$/.exec(p.draw.title);
-    if (m) asks.push({ id: p.id, seat: p.seat, mine: p.seat === me, name: m[1]!, count: +m[2]!, tap: p.draw.tapNote });
+    if (m) {
+      const name = m[1] || (new Set(p.members.map((id) => model.cards.get(id)?.face.name)).size > 1 ? "Mixed" : "");
+      asks.push({ id: p.id, seat: p.seat, mine: p.seat === me, name, count: +m[2]!, tap: p.draw.tapNote });
+    }
   }
   const labelled = placeLabels(plan, asks, input.measure);
   for (const a of asks) {
@@ -467,9 +470,21 @@ function copiesOf(model: TableModel, u: Unit, small = false): { copies: { face: 
   const cs = u.members.map((id) => model.cards.get(id)).filter((c): c is Card => !!c);
   const n = cs.length, k = Math.max(1, Math.min(n, u.kind === "well" ? PILE_COPIES.well : PILE_COPIES.pile));
   const tapped = cs.filter((c) => c.tapped), t = tapped.length, kt = tappedCopies(k, n, t);
+  // Put distinct faces first so the exposed edges belong to the cards the pile actually holds.
+  const distinct = (cards: Card[]): Card[] => {
+    if (!u.mixed) return cards;
+    const seen = new Set<string>();
+    const first: Card[] = [], rest: Card[] = [];
+    for (const c of cards) {
+      (seen.has(c.face.name) ? rest : first).push(c);
+      seen.add(c.face.name);
+    }
+    return [...first, ...rest];
+  };
+  const ready = distinct(cs.filter((c) => !c.tapped));
   const copies = [
-    ...Array.from({ length: k - kt }, () => ({ face: null, tapped: false })),
-    ...tapped.slice(0, kt).map((c) => ({ face: faceOfCard(model, c, null, small), tapped: true })),
+    ...ready.slice(0, k - kt).map((c, i) => ({ face: u.mixed && i > 0 ? faceOfCard(model, c, null, small) : null, tapped: false })),
+    ...distinct(tapped).slice(0, kt).map((c) => ({ face: faceOfCard(model, c, null, small), tapped: true })),
   ];
   return { copies, tapNote: t > 0 && n > k && u.kind !== "well" ? `↷${t}` : null };
 }

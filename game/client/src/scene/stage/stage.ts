@@ -431,6 +431,7 @@ export class Stage {
         continue;
       }
       const wasStack = st.piece.kind === "stack";
+      if (st.piece.fight && !piece.fight) st.returning = true;
       st.piece = piece;
       st.remnant = false;
       st.into = null;
@@ -452,6 +453,7 @@ export class Stage {
       const back = st.piece.draw.t === "sift" && this.actors.has(st.piece.draw.from) ? st.piece.draw.from : null;
       const into = back ?? (st.shown.length && st.piece.kind === "unit" ? this.foldTarget(st, latest) : null);
       if (into) {
+        if (st.piece.fight) st.returning = true;
         st.into = into;
         st.intoEnd = gate + paced(back ? DURATION.unsift : Math.max(DURATION.into, this.moveMs), pace);
         const dest = this.actors.get(into);
@@ -647,10 +649,11 @@ export class Stage {
       const hl = this.highlightAt(st.id, desc?.highlight.get(st.id) ?? null, t);
       const stepped = st.actor.step(t);
       if (p.kind === "hidden") continue;
+      if (st.returning && !st.actor.moving()) delete st.returning;
       // Stepped out of the light, a card on the table rises toward me (the stack's cards already stand up).
       const sample = hl && p.kind === "unit" ? this.lifted(stepped, hl.k) : stepped;
       // Above the scrim: what steps out of the light, and what the description raises (the clash's fighters, my choices).
-      const raised = !!hl || !!desc?.above.has(st.id);
+      const raised = !!hl || !!st.returning || !!desc?.above.has(st.id);
       if (raised) above.add(st.id);
       // A piece showing none of its cards (on their way to it, or still the chrome's) is not there to be tapped.
       const target = st.actor.target();

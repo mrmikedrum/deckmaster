@@ -23,6 +23,7 @@ import { LEAN, onFrame } from "./arrange/frame";
 import { PLATE_S } from "./geometry";
 import { S_TABLE } from "./arrange/scale";
 import { posed } from "./arrange/solver";
+import { attachmentRoots } from "./arrange/card";
 import { DUEL_ROW, combatFormOf, gathering } from "./arrange/gathering";
 import type { CombatForm, Gathering } from "./arrange/gathering";
 
@@ -225,6 +226,7 @@ export function planTable(input: TableInput): TablePlan {
   const fieldTop = openMiddle(tpl, projector, plans, u).b * u + 10 * u;
   const cards = new Map(input.seats.flatMap((x) => x.board.cards.map((c) => [c.id, c] as const)));
   const seatOf = (id: CardId) => input.seats.find((x) => x.board.cards.some((c) => c.id === id))?.seat;
+  const attachedTo = fight.size ? attachmentRoots([...input.engine.leaves.flatMap((leaf) => leaf.cards), ...(input.engine.mine?.cards ?? [])]) : undefined;
   let form = input.combatForm ?? combatFormOf(combat, input.seats[0]!.seat, seatOf, input.blocked);
   const gatherIn = (ps: readonly SeatPlan[], f: typeof form, duels: { foot: number; mid: number } | undefined) =>
     gathering({
@@ -241,6 +243,7 @@ export function planTable(input: TableInput): TablePlan {
       ...(input.blocked ? { blocked: input.blocked } : {}),
       ...(input.order ? { order: input.order } : {}),
       tapped: (id) => tapped.has(id),
+      ...(attachedTo ? { attachedTo } : {}),
       ...(duels ? { duels } : {}),
     });
   // The parting (§5.3): what rests on the middle at table size (duels, the stack) asks for a card standing there, clear

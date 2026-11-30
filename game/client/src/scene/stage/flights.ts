@@ -75,7 +75,8 @@ export function planFlights(set: ChangeSet, ctx: PlanContext): FlightPlan[] {
               : m.from === "battlefield"
                 ? "depart"
                 : "return";
-      drafts.push({ key: `c${card}`, card, departure: true, origin, dest, face: face(look), token: !!look?.token, motion });
+      const print = m.to === "stack" && now && !now.faceDown ? now.face.img : null;
+      drafts.push({ key: `c${card}`, card, departure: true, origin, dest, face: face(look), ...(print ? { print } : {}), token: !!look?.token, motion });
       continue;
     }
     // From the hand or out of sight: an arrival, if it lands somewhere the scene draws. A card a moment carries comes
@@ -96,7 +97,8 @@ export function planFlights(set: ChangeSet, ctx: PlanContext): FlightPlan[] {
         ? { from: "maker", piece: fromMaker }
         : plate(seat);
     const motion: FlightPlan["motion"] = m.to === "stack" ? "cast" : "join";
-    drafts.push({ key: `c${card}`, card, departure: false, origin, dest, face: face(now), token: !!now?.token, motion });
+    const print = (mine || motion === "cast") && now && !now.faceDown ? now.face.img : null;
+    drafts.push({ key: `c${card}`, card, departure: false, origin, dest, face: face(now), ...(print ? { print } : {}), token: !!now?.token, motion });
   }
   // An ability preview returns to its source if that permanent is still on the field.
   for (const p of popped) {
@@ -152,6 +154,7 @@ export function handOffFlights(held: readonly MomentView[], ctx: PlanContext): F
       origin: { from: "hand", moment: m.id, pose: m.pose },
       dest,
       face: faceOfCard(ctx.model, now),
+      ...(now.face.img && !now.faceDown ? { print: now.face.img } : {}),
       token: now.token,
       motion: now.zone === "stack" ? "cast" : "join",
       rank: 0,

@@ -216,6 +216,7 @@ export class StageRenderer {
         this.root.add(p.group);
       }
       p.update(g);
+      if (g.above) setAbove(p.group, view.scrim > 0);
     }
     for (const [id, p] of [...this.ghosts])
       if (!flying.has(id)) {

@@ -110,11 +110,10 @@ export function stackPose(proj: Projector, q: Quad, index: number, up = false): 
 
 /** A pose from a rectangle on screen (a hand card, a carried moment) at `height` over the table, facing the camera. */
 export function screenPose(proj: Projector, sp: ScreenPose, height: number): Pose {
-  const r = sp.rect,
-    x = (r.left + r.right) / 2,
-    y = (r.top + r.bottom) / 2;
+  const r = sp.rect, h = Math.max(1, r.bottom - r.top), th = (sp.rotation * Math.PI) / 180;
+  const x = (r.left + r.right) / 2 + Math.sin(th) * h / 2;
+  const y = r.bottom - Math.cos(th) * h / 2;
   const pos = proj.onTable(x, y, height);
-  const h = Math.max(1, r.bottom - r.top);
   return { pos, ...square(proj), s: h / (CH * pxPerUnit(proj, pos)) };
 }
 

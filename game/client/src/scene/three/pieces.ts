@@ -159,7 +159,10 @@ function faceLease(host: Host, spec: FaceSpec | null): Lease {
 export function artWanted(v: ActorView): readonly string[] {
   const urls: string[] = [];
   if (v.face?.art) urls.push(v.face.art);
-  if (v.draw.t === "unit") for (const d of v.draw.dressed) if (d.face.art) urls.push(d.face.art);
+  if (v.draw.t === "unit") {
+    for (const d of v.draw.dressed) if (d.face.art) urls.push(d.face.art);
+    for (const c of v.draw.copies) if (c.face?.art) urls.push(c.face.art);
+  }
   if (v.draw.t === "stack" && v.draw.img) urls.push(v.draw.img);
   return urls;
 }
@@ -825,6 +828,7 @@ class StackView implements PieceView {
     this.card.look(0, v.sample.fade, v.mark, v.sample.glow, false, v.hl?.flat ?? 0);
     // It ignites the first frame it is drawn (h.js `buildStack`: a burst as it is cast).
     if (this.born === null) {
+      if (!v.visible) return;
       this.born = clock.t;
       if (this.burst) {
         this.group.remove(this.burst.object);
@@ -836,6 +840,7 @@ class StackView implements PieceView {
     }
     // The printed card comes up over the painted face as it rises, and goes as it is set aside (no motion of its own).
     const want = this.up ? 1 : 0;
+    if (this.turned === null && v.visible) this.fade = want;
     if (this.turned === null || want !== this.wanted) {
       this.turned = clock.t;
       this.fadeFrom = this.fade;
@@ -1091,6 +1096,7 @@ export function createPiece(env: PieceEnv, v: ActorView): PieceView | null {
 export class GhostPiece {
   readonly group = new Group();
   private readonly card: CardPart;
+  private print: Decal | null = null;
   private flare: { mesh: Mesh; mat: MeshBasicMaterial; geo: PlaneGeometry; lease: Lease } | null = null;
   constructor(
     private readonly host: Host,
@@ -1105,7 +1111,19 @@ export class GhostPiece {
   update(v: GhostView): void {
     placeGroup(this.group, v.sample);
     this.card.face(v.face);
-    this.card.look(0, v.sample.fade, null, 0);
+    this.card.look(v.sample.tap, v.sample.fade, null, 0);
+    if (v.print && v.print.alpha > 0 && !this.print) {
+      const lease = this.host.painter.printed(v.print.url);
+      if (lease) {
+        this.print = new Decal(lease, CW, CH, { renderOrder: 7 });
+        this.print.mesh.position.z = TH / 2 + 0.002;
+        this.card.obj.body.add(this.print.mesh);
+      }
+    }
+    if (this.print) {
+      (this.print.mesh.material as MeshBasicMaterial).opacity = v.print?.alpha ?? 0;
+      this.print.mesh.visible = !!v.print && v.print.alpha > 0;
+    }
     if (v.flare === null) return;
     if (!this.flare) {
       // The soft ring of mana light expands as the card flies.
@@ -1127,6 +1145,7 @@ export class GhostPiece {
   }
   dispose(): void {
     this.card.dispose();
+    this.print?.dispose();
     if (this.flare) {
       this.flare.lease.release();
       this.flare.geo.dispose();

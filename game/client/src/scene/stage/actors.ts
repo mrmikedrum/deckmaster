@@ -16,6 +16,8 @@ export interface ActorState {
   /** Folding into this piece: gone when it gets there. */
   into: string | null;
   intoEnd: number;
+  /** Coming home from the clash: stays above its ground until the move ends. */
+  returning?: boolean;
   /** What it shows now (written by `Membership` only). */
   shown: CardId[];
   /** Its face and the face's key, kept while the card (or the kept face), its mark and the model are the same. */

@@ -58,7 +58,7 @@ export interface SheetPlace {
   readonly turn: "none" | "notch";
   /** Its face on screen. */
   readonly quad: Quad;
-  /** A stack's count and where its marker sits on screen (its face's foot, right), or null for a single card. */
+  /** A stack's count and its marker's anchor in the artwork, or null for a single card. */
   readonly count: { readonly n: number; readonly at: Point } | null;
 }
 
@@ -322,7 +322,7 @@ function laid(input: SheetInput, step: number, g: Geometry, mode: Mode, pages: r
         up: proj.up,
         turn: k ? "notch" : "none",
         quad,
-        count: u.cards.length > 1 ? { n: u.cards.length, at: pt(hw, -hh) } : null,
+        count: u.cards.length > 1 ? { n: u.cards.length, at: pt(hw, -0.36 * hh) } : null,
       });
     });
   }

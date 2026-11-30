@@ -224,17 +224,24 @@ function arrangeNow(input: ArrangeInput): ArrangeResult {
   // ---- the compiled edit list (§5.1 step 1) ----
   // (where each group sat last plan: what a demote into a standing tier seated there goes first)
   const seatedIn = new Map(groups.flatMap((g) => { const t = pm?.tiers[pm.held[g.members[0]!] ?? ""]; return t ? [[g.key, t] as const] : []; }));
-  const edits = compile(policy, groups, tidy ? new Set() : incumbentKeys, tidy ? new Map() : seatedIn);
   const held = new Set(pm?.folds ?? []);
+  const edits = compile(policy, groups, tidy ? new Set() : incumbentKeys, tidy ? new Map() : seatedIn);
+  // Use the policy's own folds to seat arrivals before rearranging cards already shown separately.
+  const newcomers = new Set(groups.filter((g) => g.members.every((id) => prevSeq[id] === undefined)).map((g) => g.key));
+  const stableEdits = !tidy && pm && newcomers.size > 0
+    ? edits.filter((e) => e.group === null || e.step.op !== "stack" || held.has(e.id) || !incumbentKeys.has(e.group))
+      .sort((a, b) => a.index - b.index || Number(held.has(b.id)) - Number(held.has(a.id)) ||
+        (a.step.op === "demote" && !a.step.ifRoom ? Number(newcomers.has(b.group!)) - Number(newcomers.has(a.group!)) : 0))
+    : edits;
 
   // ---- walk, draw, audit; a failing band folds one place tighter, at most RETRIES times ----
   let audits = 0, candidates = 0;
-  const attempt = (exempt: ReadonlySet<string>): Candidate => {
+  const tryEdits = (exempt: ReadonlySet<string>, ladder: readonly Edit[]): Candidate => {
     let tight = new Map<number, number>();
     let best: Candidate | null = null;
     for (let k = 0; k <= RETRIES + 1; k++) {
       const forceSummary = k === RETRIES + 1;
-      const walked = walk(policy, groups, gByKey, edits, bands, bandOf, planner, tierOf, held, tight, input.clock.settling, s, forceSummary, exempt);
+      const walked = walk(policy, groups, gByKey, ladder, bands, bandOf, planner, tierOf, held, tight, input.clock.settling, s, forceSummary, exempt, tidy ? undefined : seatedIn);
       candidates += walked.estimates;
       const cand = place(input, policy, ctx, bands, planner, tight, walked, pm, tidy, s, u, geometry);
       audits += 1;
@@ -248,6 +255,13 @@ function arrangeNow(input: ArrangeInput): ArrangeResult {
       for (const r of bad) tight.set(r, (tight.get(r) ?? 0) + 1);
     }
     return best!;
+  };
+  const attempt = (exempt: ReadonlySet<string>): Candidate => {
+    if (stableEdits !== edits) {
+      const stable = tryEdits(exempt, stableEdits);
+      if (!stable.violations.length && !stable.unplaced.other.length && !stable.unplaced.actors.length && !stable.units.some((un) => un.kind === "summary")) return stable;
+    }
+    return tryEdits(exempt, edits);
   };
   // The moment's cards step out of the piles they would fold into, as many as the space holds, in the acting rank: on my
   // side while I choose, what the decision offers (§2.6: a land to pay with is tapped where it lies, not found in a
@@ -536,6 +550,7 @@ function walk(
   s: number,
   forceSummary: boolean,
   exempt: ReadonlySet<string> = new Set(),
+  seatedIn?: ReadonlyMap<string, TierId>,
 ): Walked {
   const st: State = { tier: new Map(groups.map((g) => [g.key, g.base])), stacked: new Set(groups.filter((g) => g.squared).map((g) => g.key)), fan: new Map(), summary: new Set() };
   const records: EditRecord[] = [], ran: string[] = [];
@@ -637,7 +652,8 @@ function walk(
       const apart = band.posture === "stand" && groups.some((o) => o.key !== g.key && !st.summary.has(o.key) && band.tiers.some((t) => t.id === st.tier.get(o.key)) && !mayShare(g.cls, o.cls));
       const moved: State = { ...st, tier: new Map(st.tier).set(g.key, to) };
       if (!apart) estimates++;
-      if (apart || lay(bands, planner, draftUnits(policy, groups, moved, tierOf, s), tight, null).over.has(band.index)) {
+      const seated = seatedIn?.get(g.key);
+      if ((seated !== undefined && seated !== to) || apart || lay(bands, planner, draftUnits(policy, groups, moved, tierOf, s), tight, null).over.has(band.index)) {
         need = false;
         batch = null;
       }
