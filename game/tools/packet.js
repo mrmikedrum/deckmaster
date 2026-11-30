@@ -73,8 +73,21 @@ function windowFor(track, an, beat, nextBeat) {
   return { start, end, frames: [...pick].sort((a, b) => a - b).slice(0, 9) };
 }
 
+function beatWindows(track, an) {
+  const beats = track.beats.length ? track.beats : [{ frame: 0, label: "start" }];
+  return beats.map((beat, i) => ({
+    beat, ...windowFor(track, an, beat.frame, beats[i + 1]?.frame ?? track.frames.length),
+  }));
+}
+
+function reviewFrames(track) {
+  return beatWindows(track, analyse(track)).map(window => window.frames);
+}
+
+const REVIEW_LABEL = { width: 150, height: 24 };
+
 async function compose(page, spec) {
-  return page.evaluate(async spec => {
+  return page.evaluate(async ({ spec, label }) => {
     const load = src => new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = src; });
     const imgs = {}; for (const [k, v] of Object.entries(spec.images)) imgs[k] = await load(v);
     const cv = document.createElement("canvas"), x = cv.getContext("2d");
@@ -90,7 +103,7 @@ async function compose(page, spec) {
       spec.frames.forEach((f, i) => {
         const X = (i % cols) * (tw + 8), Y = Math.floor(i / cols) * (th + 8);
         x.drawImage(imgs[f.frame], cx, cy, cw, ch, X, Y, tw, th);
-        x.fillStyle = "rgba(0,0,0,.75)"; x.fillRect(X, Y, 150, 24); x.fillStyle = "#fff"; x.font = "bold 15px monospace";
+        x.fillStyle = "rgba(0,0,0,.75)"; x.fillRect(X, Y, label.width, label.height); x.fillStyle = "#fff"; x.font = "bold 15px monospace";
         x.fillText(`#${f.frame}  ${f.ms}ms${f.mark ? " " + f.mark : ""}`, X + 6, Y + 17);
       });
     } else {   // trails: the frame before the beat, dimmed, with every frame's mat outline over it, blue → red in time
@@ -106,7 +119,7 @@ async function compose(page, spec) {
       x.fillText(`frames #${spec.from}–#${spec.to}: blue = first, red = last`, 8, cv.height - 10);
     }
     return cv.toDataURL("image/jpeg", 0.9);
-  }, spec);
+  }, { spec, label: REVIEW_LABEL });
 }
 
 // ---- Layout audits: the hard limits in tools/look/intent.md, per stage and seat ------------------------------------
@@ -216,7 +229,7 @@ async function audits(page, track, dir, out) {
   return md;
 }
 
-module.exports = { audits, verdict, labelRows, floorFor, designUnit };
+module.exports = { audits, verdict, labelRows, floorFor, designUnit, reviewFrames, REVIEW_LABEL };
 if (require.main === module) (async () => {
   const arg = process.argv[2] || "reels/latest";
   const clipDirs = fs.existsSync(path.join(arg, "track.json")) ? [arg] : fs.readdirSync(arg).map(d => path.join(arg, d)).filter(d => fs.existsSync(path.join(d, "track.json")));
@@ -239,9 +252,8 @@ if (require.main === module) (async () => {
     const an = analyse(track);
     const img = f => "data:image/jpeg;base64," + fs.readFileSync(path.join(dir, "frames", String(f).padStart(3, "0") + ".jpg")).toString("base64");
     const [VW, VH] = track.viewport, md = [`# ${track.clip}`, "", track.about, "", `${track.fps} fps, ${track.frames.length} frames. Images in this folder:`, ""];
-    const beats = track.beats.length ? track.beats : [{ frame: 0, label: "start" }];
-    for (let bi = 0; bi < beats.length; bi++) {
-      const b = beats[bi], w = windowFor(track, an, b.frame, bi + 1 < beats.length ? beats[bi + 1].frame : track.frames.length), tag = `b${bi + 1}`;
+    for (const [bi, w] of beatWindows(track, an).entries()) {
+      const b = w.beat, tag = `b${bi + 1}`;
       const marks = f => (f === b.frame ? "◆beat" : "");
       const frames = w.frames.map(f => ({ frame: f, ms: track.frames[f].ms, mark: marks(f) })), images = {}; w.frames.forEach(f => (images[f] = img(f)));
       const save = (name, url) => fs.writeFileSync(path.join(out, name), Buffer.from(url.split(",")[1], "base64"));
