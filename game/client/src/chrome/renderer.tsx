@@ -22,7 +22,7 @@ import type { CardId } from "../protocol";
 import { installCss } from "../theme";
 import { bindPointer } from "../input";
 import { HAND_INSET, cardSize, fanLeft, labelFont } from "./fan";
-import { HandMotion, progress, running, sameScreen } from "./frame";
+import { HandMotion, progress, running, sameScreen, toScreen } from "./frame";
 import { Hand } from "./hand";
 import { HandPrints } from "./frame/prints";
 import { Inspector } from "./inspector";
@@ -37,6 +37,9 @@ import { Sheet } from "./sheet";
 import { installSurfaces } from "./style/surfaces";
 import type { ChromeIntent, ChromeLayer, ChromePorts, ChromeReport, ChromeView, LayerView, Order } from "./view";
 import "./chrome.css";
+
+/** How far a playable card stands proud of the fan, in design px. */
+const HAND_PLAY_RISE = 6;
 
 export interface ChromeRenderer {
   show(view: ChromeView, now: Ms): ChromeReport;
@@ -295,6 +298,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
         const { w, h, safe } = view.viewport;
         const u = designUnit(view.viewport);
         el.style.setProperty("--u", `${u}px`);
+        el.style.setProperty("--hand-play-rise", `${HAND_PLAY_RISE * u}px`);
         el.style.setProperty("--safe-top", `${safe.top}px`);
         el.style.setProperty("--safe-right", `${safe.right}px`);
         el.style.setProperty("--safe-bottom", `${safe.bottom}px`);
@@ -335,15 +339,26 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
         binding.tick(t);
         let handActive = false;
         let carried: Carried[] = [];
+        let handPoses: Carried[] = [];
         if (view.waiting === null) {
           const handRect = reserved(view.reserve, "hand") ?? { left: 0, top: h, right: 0, bottom: h };
           const size = cardSize(u);
           const ox = handRect.left + fanLeft(u), oy = handRect.bottom - HAND_INSET.bottom * u;
           const font = labelFont(u);
-          const frame = motion.step(view.hand, { u, ox, oy, vw: w, vh: h, measure: (word) => measure(word, font) }, view.commit, t);
+          const layout = { u, ox, oy, vw: w, vh: h, measure: (word: string) => measure(word, font) };
+          const frame = motion.step(view.hand, layout, view.commit, t);
           const reveal = prints.step(view.hand, t);
           handActive = frame.active || reveal.pending;
           carried = reanchored(view.hand.carried, frame.loose);
+          if (!view.hand.away) {
+            const playable = new Set(view.hand.cards.filter((c) => c.playable).map((c) => c.id));
+            handPoses = frame.cards
+              .filter((d) => !reveal.faces.has(d.id) || reveal.faces.get(d.id) !== undefined)
+              .map((d) => {
+                const rise = playable.has(d.id) && !d.dragging ? HAND_PLAY_RISE * u : 0;
+                return { card: d.id, pose: toScreen({ ...d, y: d.y - rise }, layout) };
+              });
+          }
           render(
             <Hand
               hand={view.hand}
@@ -453,7 +468,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
         );
         settleFocus(view.layers, topModal);
         const counting = bar !== null && c.mayAnswer && running(bar.countdown, t);
-        return { active: handActive || binding.active || counting, fault: null, ...(carried.length ? { carried } : {}) };
+        return { active: handActive || binding.active || counting, fault: null, handPoses, ...(carried.length ? { carried } : {}) };
       } catch (e) {
         cut = true;
         return { active: false, fault: errorText(e) };

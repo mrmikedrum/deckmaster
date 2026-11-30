@@ -1259,7 +1259,7 @@
      can play. */
   .hcard.playable:not(.dragging) {
     box-shadow: var(--card-playable);
-    translate: 0 calc(-6 * var(--u));
+    translate: 0 calc(-1 * var(--hand-play-rise));
   }
   /* New arrivals catch the lamplight as they join the fan. */
   .hcard.drawn::after {

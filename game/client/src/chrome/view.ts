@@ -388,6 +388,8 @@ export interface ChromeReport {
   /** Something moves or counts down: keep the frames coming. */
   readonly active: boolean;
   readonly fault: string | null;
+  /** Cards visible in the fan on this commit and their screen poses. */
+  readonly handPoses?: readonly Carried[];
   /**
    * Carried cards drawn somewhere other than the pose the view gave: a layout change (a resize, a rotation) re-anchored
    * them to the hand's new place. The app moves its moments there, so the scene's flight sets off from where the card is
