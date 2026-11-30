@@ -401,7 +401,7 @@ def main(argv=None) -> int:
     playing.add_argument("--start", action="store_true", help="open a table at once")
     playing.add_argument("--seed", type=int)
     playing.add_argument("--fill-cache", action="store_true",
-                         help="fetch the client's fixture card images from Scryfall into the cache, then exit")
+                         help="cache images for database decks and browser fixtures, then exit")
     playing.set_defaults(run=game_cmd)
 
     tables = commands.add_parser("table-report", help="report on a table game again (default: the last one)")

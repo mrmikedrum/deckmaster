@@ -9,7 +9,7 @@
 // mouse with no button down reports the group under it as `hover` when that changes (null when it leaves the canvas or
 // presses); a touch never hovers.
 // Teardown disposes everything; a later commit builds it again.
-import { canvasMeasure, chromeRenderer } from "../chrome";
+import { canvasMeasure, chromeRenderer, prefetchPrints } from "../chrome";
 import type { ChromeRenderer } from "../chrome";
 import { bindPointer } from "../input";
 import type { Gesture, PointerBinding } from "../input";
@@ -74,6 +74,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   let binding: PointerBinding | null = null;
   const handPoses = new Map<CardId, { seq: number; pose: ScreenPose }>();
   let handGen: number | undefined;
+  let printModel: AppState["model"] = null;
   /** What the last commit showed: canvas gestures are stamped with it and aimed at its stop. */
   let drawn: { commit: number; attack: boolean; stop: StopId | null; chooser: number | null } = { commit: 0, attack: false, stop: null, chooser: null };
   /** The last press, read by the recognizer's `pick` as the pointer goes down (each gesture keeps its own). */
@@ -204,6 +205,16 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
         return pose;
       }), now) : null;
       const c = chrome!.show(chromeView(state, sceneReport, measure), now);
+      if (state.model !== printModel) {
+        printModel = state.model;
+        const hand: string[] = [], publicPrints: string[] = [];
+        for (const card of printModel?.cards.values() ?? []) {
+          const url = card.face.img;
+          if (!card.faceDown && url?.startsWith("cache/card-large/"))
+            (card.zone === "hand" ? hand : publicPrints).push(url);
+        }
+        prefetchPrints(new Set([...hand, ...publicPrints]));
+      }
       const consumed = sceneReport?.consumedSeq ?? -Infinity;
       for (const [id, { seq }] of handPoses) {
         const zone = frame?.model.cards.get(id)?.zone;
@@ -222,6 +233,8 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
     },
     dispose() {
       handPoses.clear();
+      printModel = null;
+      prefetchPrints(new Set());
       binding?.dispose();
       ports.canvas.removeEventListener("pointerdown", ports.wake);
       ports.canvas.removeEventListener("pointerdown", capture);

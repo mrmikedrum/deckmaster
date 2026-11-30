@@ -30,5 +30,5 @@ export type {
   StackRow,
 } from "./view";
 export { CARD_ASPECT, HELD, cardSize, fan, labelFont } from "./fan";
-export { preloadHandImage } from "./frame/prints";
+export { preloadHandImage, prefetchPrints } from "./frame/prints";
 export { Waiting } from "./waiting";

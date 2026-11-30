@@ -406,11 +406,12 @@ see it. The server polls the engine's `view` of that seat (`Session.view`: every
 combat, mana, Forge's game log) and serves it to the client by long polling (`/api/view?v=N`); answers go back as
 option numbers guarded by the decision's key (`/api/answer`; see the protocol below).
 Mana stays the player's own: `--mana creatures` asks which sources pay when a creature could; mana abilities can
-float real mana before a cast. Card text and Scryfall images are fetched on demand (`/api/cards`) into
-`.deckmaster/cache/cards/` and served same-origin, which the client's canvases need. Printed cards use Scryfall's
-672 × 936 large JPEG in `card-large/`. Cached card lookups return immediately while three shared workers upgrade their prints.
-Failed downloads wait a minute before retrying, and the catalog retains pending first-print downloads across restarts.
-`deckmaster game --fill-cache` upgrades fixture images and uses exact printing IDs for the two Elemental tokens.
+float real mana before a cast. The bridge warms Scryfall art, normal and 672 × 936 large prints into
+`.deckmaster/cache/cards/` in the background once Forge shows the opening position, starting with the opening hand and visible
+cards. `deckmaster game --fill-cache` warms database decks and browser fixtures ahead of time. `/api/cards` serves
+the catalog and fetches misses. Same-origin image URLs keyed by Scryfall printing, face and revision are immutable.
+A cached large print is selected immediately. Three shared workers retry missing prints, and pending first-print
+downloads remain in the catalog across restarts.
 
 The [TypeScript client](game-client-architecture.md) combines a three.js table with Preact controls.
 See [LOOK.md](../game/LOOK.md) for the design goals and visual checks.

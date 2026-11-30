@@ -1,5 +1,6 @@
 """The game bridge (deckmaster/game.py) without Forge: answers and their status, the build stamp, the client log, and
 serving and building the client at /. The engine is stubbed at `engine.request`."""
+import collections
 import http.client
 import json
 import os
@@ -87,7 +88,8 @@ class CardImageTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.cache = pathlib.Path(tmp.name)
         self.now = 100
-        patches = mock.patch.multiple(game, CACHE=self.cache, CARDS={}, CARDS_FILE=self.cache / "cards.json", PRINT_RETRY_AT={})
+        patches = mock.patch.multiple(game, CACHE=self.cache, CARDS={}, CARDS_FILE=self.cache / "cards.json",
+                                      CARD_DATA=collections.OrderedDict(), PRINT_RETRY_AT={})
         patches.start()
         self.addCleanup(patches.stop)
         clock = mock.patch.object(game, "time", mock.Mock(wraps=time, monotonic=lambda: self.now))
@@ -138,13 +140,58 @@ class CardImageTest(unittest.TestCase):
             self.assertEqual(lookup.call_count, 2)
             download.assert_called_once_with(found["Forest"]["image_uris"]["large"], raw=True)
 
+    def test_cached_large_print_supersedes_legacy_url_on_first_response(self):
+        game.CARDS["Forest"] = {"faces": [{"name": "Forest", "img": "cache/card/forest.jpg"}]}
+        game.write_cache_file(self.cache / "card-large/forest.jpg", b"large")
+        with mock.patch.object(game, "queue_prints") as queue:
+            face = game.cards(["Forest"])["Forest"]["faces"][0]
+        self.assertEqual(face["img"], "cache/card-large/forest.jpg")
+        queue.assert_called_once_with([])
+
+    def test_warming_fills_three_sizes_and_persists_printing_urls(self):
+        uris = {size: "https://example.test/" + size for size in ("art_crop", "normal", "large")}
+        with mock.patch.object(game, "scryfall", return_value={"Forest": {"image_uris": uris}}) as lookup, \
+                mock.patch.object(game, "get", side_effect=lambda url, **_: url.encode()) as download:
+            game.cards(["Forest"])
+            self.assertEqual(game.warm_cards([["Forest"]]), [])
+            game.CARDS.clear()
+            game.CARD_DATA.clear()
+            game.load_cards()
+            self.assertEqual(game.warm_cards([["Forest"]]), [])
+            lookup.assert_called_once_with(["Forest"])
+            self.assertEqual(download.call_count, 3)
+        key = game.image_key(uris)
+        face = game.cards(["Forest"])["Forest"]["faces"][0]
+        self.assertEqual((face["art"], face["img"]), (f"cache/art/{key}", f"cache/card-large/{key}"))
+        self.assertEqual((self.cache / "card" / key).read_bytes(), uris["normal"].encode())
+        with Server(self.cache / "dist", None) as server:
+            for path, size in [(face["img"], "large"), (f"cache/card/{key}", "normal"), (face["art"], "art_crop")]:
+                status, headers, data = server.get("/" + path)
+                self.assertEqual((status, headers["Cache-Control"], data),
+                                 (200, "public, max-age=31536000, immutable", uris[size].encode()))
+
+    def test_new_visible_cards_get_ahead_of_opponent_decks(self):
+        t = table()
+        seats = [{"commanders": ["Mine"], "main": [(1, "Library"), (1, "Other Library")]},
+                 {"commanders": ["Theirs"], "main": [(1, "Opponent")]}]
+        players = [{"name": "You", "hand": [{"name": "Hand"}], "command": [{"name": "Mine"}]},
+                   {"name": "Foe", "hand": [{"name": "Secret"}], "command": [{"name": "Theirs"}],
+                    "battlefield": [{"name": "Board"}, {"name": "Hidden", "faceDown": True}]}]
+        t.snapshot["view"] = {"me": "You", "players": players}
+        with mock.patch.object(game, "WARM_BATCH", 4):
+            batches = game.table_batches(t, t.generation, seats)
+            self.assertEqual(next(batches), ["Hand", "Mine", "Theirs", "Board"])
+            players[0]["hand"].append({"name": "Drawn"})
+            self.assertEqual(list(batches), [["Drawn", "Library", "Other Library", "Opponent"]])
+
     def test_failed_first_print_recovers_from_the_catalog_after_restart(self):
         art_url, print_url = "https://example.test/art.jpg", "https://example.test/print.jpg"
         found = {"Forest": {"type_line": "Basic Land", "image_uris": {"art_crop": art_url, "large": print_url}}}
         with mock.patch.object(game, "scryfall", return_value=found) as lookup, \
                 mock.patch.object(game, "get", side_effect=[b"art", TimeoutError(), b"large"]) as download:
             first = game.cards(["Forest"])["Forest"]["faces"][0]
-            self.assertEqual((first["type"], first["art"], first["img"]), ("Basic Land", "cache/art/forest.jpg", None))
+            key = game.image_key(found["Forest"]["image_uris"])
+            self.assertEqual((first["type"], first["art"], first["img"]), ("Basic Land", f"cache/art/{key}", None))
             self.assertEqual(game.cards(["Forest"])["Forest"]["faces"][0], first)
             self.assertEqual(download.call_count, 2)
 
@@ -155,7 +202,7 @@ class CardImageTest(unittest.TestCase):
             game.PRINT_QUEUE.join()
             face = game.cards(["Forest"])["Forest"]["faces"][0]
             self.assertEqual((face["type"], face["art"], face["img"]),
-                             ("Basic Land", "cache/art/forest.jpg", "cache/card-large/forest.jpg"))
+                             ("Basic Land", f"cache/art/{key}", f"cache/card-large/{key}"))
             self.assertNotIn("printPending", face)
             lookup.assert_called_once_with(["Forest"])
             self.assertEqual(download.call_args, mock.call(print_url, raw=True))
@@ -185,7 +232,8 @@ class CardImageTest(unittest.TestCase):
                 release.set()
             cards = request.result(timeout=2)
         for name in names:
-            self.assertEqual(cards[name]["faces"][0]["img"], f"cache/card-large/{name.lower()}.jpg")
+            key = game.image_key(found[name]["image_uris"])
+            self.assertEqual(cards[name]["faces"][0]["img"], f"cache/card-large/{key}")
 
     def test_pending_downloads_share_a_fixed_worker_count(self):
         names = [f"Card {i}" for i in range(100)]
@@ -285,9 +333,9 @@ class CardImageTest(unittest.TestCase):
         with mock.patch.object(game, "fixture_faces", return_value=faces), \
                 mock.patch.object(game, "scryfall") as by_name, \
                 mock.patch.object(game, "get", side_effect=lambda url, **_: replies[url]) as by_id:
-            self.assertEqual(game.fill_cache(), 0)
+            self.assertEqual(game.fill_fixture_cache(), 0)
             self.assertEqual(by_id.call_count, 6)
-            self.assertEqual(game.fill_cache(), 0)
+            self.assertEqual(game.fill_fixture_cache(), 0)
             self.assertEqual(by_id.call_count, 6)
             by_name.assert_not_called()
         for token in tokens:
