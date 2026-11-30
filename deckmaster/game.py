@@ -27,6 +27,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -333,7 +334,8 @@ SCRYFALL_NEXT = 0
 SCRYFALL_RETRY_AT = 0
 SCRYFALL_API = "https://api.scryfall.com/"
 IMMUTABLE_IMAGE = re.compile(r"(?:art|card|card-large)/[0-9a-f]{64}\.jpg")
-IMAGE_LOCKS = [threading.Lock() for _ in range(64)]
+IMAGE_LOCKS_LOCK = threading.Lock()
+IMAGE_LOCKS = weakref.WeakValueDictionary()
 WARM_BATCH = 8
 PRINT_WORKERS = 3
 PRINT_QUEUE = queue.Queue()
@@ -408,7 +410,9 @@ def scryfall(names):
 def fetch_image(url, path, replace=False):
     if path.exists() and not replace:
         return
-    with IMAGE_LOCKS[hash(path) % len(IMAGE_LOCKS)]:
+    with IMAGE_LOCKS_LOCK:
+        lock = IMAGE_LOCKS.setdefault(path, threading.Lock())
+    with lock:
         if replace or not path.exists():
             write_cache_file(path, get(url, raw=True))
 
