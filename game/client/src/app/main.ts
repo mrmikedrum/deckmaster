@@ -19,7 +19,7 @@ import type { AnswerOutcome } from "../protocol";
 import { clientBuild, fontsReady, frameScheduler, now, Queue, reducedMotionSource, viewportSource } from "../platform";
 import { clientLogSender, longPollTransport, scriptedTransport } from "../transport";
 import type { NewGameRequest, ScriptedTransport, Transport } from "../transport";
-import { combatDesignOf } from "./combat-prototype";
+import { combatArrowsOf, combatDesignOf } from "./combat-prototype";
 import { installDebug } from "./debug";
 import { createLoop } from "./loop";
 import type { Loop, MotionReading } from "./loop";
@@ -114,8 +114,7 @@ async function main(): Promise<void> {
   // The camera zoom is a trial for now: `?zoom` offers it (a long press on the table).
   const query = new URLSearchParams(globalThis.location?.search ?? "");
   const combatDesign = query.has("combat") ? combatDesignOf(query.get("combat")) : DEFAULT_COMBAT_DESIGN;
-  const arrows = query.get("arrows");
-  const combatArrows = arrows === "today" || arrows === "standards" ? arrows : "flow";
+  const combatArrows = combatArrowsOf(query.get("arrows"));
   loop = createLoop(initialState({ combatArrows, clientBuild, lastGame: lastGame(), reducedMotion: reduced.read(), zoomTrial: query.has("zoom"), ...(combatDesign ? { combatDesign } : {}) }), {
     transport,
     // A scripted page reports to no bridge.

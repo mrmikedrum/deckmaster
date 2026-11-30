@@ -198,7 +198,7 @@ const lastDrawing = new WeakMap<HTMLElement, string>();
 
 /** Measure the printed faces and plates after the chrome has committed both. */
 export function paintCombatDirection(layer: HTMLElement, view?: CombatPrototypeView): void {
-  if (!view || view.design !== "ranks" || view.arrows === "today") return;
+  if (!view || view.design !== "ranks" || (view.arrows !== "flow" && view.arrows !== "standards")) return;
   const root = layer.querySelector<HTMLElement>(".combat-prototype.with-directions");
   const host = root?.querySelector<HTMLElement>(".combat-direction-host");
   if (!root || !host) return;

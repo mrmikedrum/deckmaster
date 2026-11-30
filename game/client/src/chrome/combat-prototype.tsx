@@ -1,9 +1,10 @@
 // Throwaway combat directions, on the real table. The pointer-transparent faces are picked by the canvas gesture path.
 import type { JSX } from "preact";
 import { useState } from "preact/hooks";
+import { FlowJoint, PlaneOrigin, PlaneTarget, PlaneBanner, planeOf } from "./combat-plane";
 import { Icon } from "./plates";
 import type { Send } from "./send";
-import type { CombatFighter, CombatFront, CombatPairing, CombatPrototypeView } from "./view";
+import type { CombatCrest, CombatFighter, CombatFront, CombatPairing, CombatPlane, CombatPrototypeView } from "./view";
 import "./combat-prototype.css";
 
 interface Lane {
@@ -91,12 +92,16 @@ function Column({
   symbols = false,
   count = 1,
   compact = false,
+  plane,
+  front,
 }: {
   pair: CombatPairing;
   resolved: boolean;
   symbols?: boolean;
   count?: number;
   compact?: boolean;
+  plane?: CombatPlane | undefined;
+  front?: CombatFront;
 }): JSX.Element {
   return (
     <div
@@ -107,14 +112,20 @@ function Column({
     >
       <Face card={pair.attacker} symbols={symbols} />
       <div class="combat-joint">
-        <Signal pair={pair} resolved={resolved} symbols={symbols} />
-        {count > 1 ? (
+        {plane && front ? (
+          <FlowJoint pair={pair} front={front} plane={plane} resolved={resolved} count={count} />
+        ) : (
+          <Signal pair={pair} resolved={resolved} symbols={symbols} />
+        )}
+        {!plane && count > 1 ? (
           <span class="combat-signal combat-copy-count" aria-label={`${count} identical attackers`}>
             ×{count}
           </span>
         ) : null}
-        {pair.attacker.keywords.length ? (
-          <span class="combat-keyword">{pair.attacker.keywords.join(" · ")}</span>
+        {pair.attacker.keywords.some((k) => !plane || k !== "Trample" || !pair.blocked) ? (
+          <span class="combat-keyword">
+            {pair.attacker.keywords.filter((k) => !plane || k !== "Trample" || !pair.blocked).join(" · ")}
+          </span>
         ) : null}
       </div>
       <div class="combat-blockers">
@@ -183,11 +194,15 @@ function Ranks({
   resolved,
   symbols,
   outgoing,
+  plane,
+  source,
 }: {
   lanes: readonly Lane[];
   resolved: boolean;
   symbols: boolean;
   outgoing: boolean;
+  plane?: CombatPlane | undefined;
+  source: CombatCrest;
 }): JSX.Element {
   const groups = new Map<CombatFront, CombatPairing[]>();
   for (const { front, pair } of lanes) groups.set(front, [...(groups.get(front) ?? []), pair]);
@@ -198,15 +213,23 @@ function Ranks({
   const units = all.reduce((n, c) => n + (c.compact ? 0 : Math.max(1, c.pair.blockers.length)), 0);
   return (
     <div
-      class={`combat-rank-line${dense ? " dense" : ""}${outgoing ? " outgoing" : ""}`}
+      class={`combat-rank-line${dense ? " dense" : ""}${outgoing && !plane ? " outgoing" : ""}`}
       style={{
         "--units": Math.max(1, units),
         "--compact-count": all.filter((c) => c.compact).length,
         "--column-count": all.length,
       }}
+      data-front-count={wings.length}
     >
       {wings.map(({ front, columns }) => (
-        <div class="combat-rank-wing" key={front.key} aria-label={front.target}>
+        <div
+          class="combat-rank-wing"
+          key={front.key}
+          aria-label={front.target}
+          style={plane ? { "--wing": `var(--seat-${front.crest.place})` } : undefined}
+        >
+          {plane === "banners" ? <PlaneBanner source={source} front={front} resolved={resolved} /> : null}
+          {plane === "facing" ? <PlaneTarget front={front} resolved={resolved} /> : null}
           {!symbols && groups.size > 1 ? <span class="combat-divider">{front.target}</span> : null}
           <div class="combat-rank-cards">
             {columns.map(({ pair, compact, count }) => (
@@ -216,10 +239,17 @@ function Ranks({
                 resolved={resolved}
                 symbols={symbols}
                 compact={compact}
+                plane={plane}
+                front={front}
                 count={count}
               />
             ))}
           </div>
+          {plane === "crests" ? (
+            <div class="plane-finish">
+              <PlaneTarget front={front} resolved={resolved} />
+            </div>
+          ) : null}
         </div>
       ))}
     </div>
@@ -306,6 +336,7 @@ function Duel({ lanes, resolved }: { lanes: readonly Lane[]; resolved: boolean }
 }
 
 export function CombatPrototype({ view, send }: { view: CombatPrototypeView; send: Send }): JSX.Element {
+  const plane = view.design === "ranks" ? planeOf(view.arrows) : undefined;
   const symbols = view.design === "ranks" && view.arrows !== "today";
   const lanes = view.fronts.flatMap((front) => front.pairings.map((pair) => ({ front, pair })));
   const pageSize = view.design === "duel" ? 11 : 6;
@@ -316,12 +347,16 @@ export function CombatPrototype({ view, send }: { view: CombatPrototypeView; sen
 
   return (
     <section
-      class={`combat-prototype ${view.design}${view.choosingBlocks ? " choosing-blocks" : ""}${symbols ? " with-directions" : ""}`}
+      class={`combat-prototype ${view.design}${view.choosingBlocks ? " choosing-blocks" : ""}${symbols && !plane ? " with-directions" : ""}${plane ? ` combat-plane ${plane}` : ""}`}
       aria-label="Combat"
     >
-      {symbols ? <div class="combat-direction-host" /> : null}
+      {symbols && !plane ? <div class="combat-direction-host" /> : null}
       <header class="combat-heading">
-        {symbols ? (
+        {plane ? (
+          plane === "banners" ? null : (
+            <PlaneOrigin crest={view.crest} />
+          )
+        ) : symbols ? (
           <div class="combat-walker-targets">
             {view.fronts.flatMap((f) =>
               f.targetCard
@@ -350,7 +385,14 @@ export function CombatPrototype({ view, send }: { view: CombatPrototypeView; sen
         </button>
       </header>
       {view.design === "ranks" ? (
-        <Ranks lanes={shown} resolved={view.resolved} symbols={symbols} outgoing={symbols && view.outgoing} />
+        <Ranks
+          lanes={shown}
+          resolved={view.resolved}
+          symbols={symbols}
+          outgoing={symbols && view.outgoing}
+          plane={plane}
+          source={view.crest}
+        />
       ) : null}
       {view.design === "muster" ? <Muster lanes={shown} resolved={view.resolved} /> : null}
       {view.design === "duel" ? <Duel lanes={shown} resolved={view.resolved} /> : null}

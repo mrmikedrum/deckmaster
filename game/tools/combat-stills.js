@@ -429,7 +429,7 @@ module.exports = { MOMENTS, design };
 if (require.main === module) (async () => {
   const args = process.argv.slice(2), audit = args.includes("--audit");
   const arrows = args.find((arg) => arg.startsWith("--arrows="))?.slice(9) ?? "today";
-  if (!["today", "flow", "standards"].includes(arrows)) throw new Error(`Unknown arrow treatment ${arrows}`);
+  if (!["today", "flow", "crests", "facing", "banners"].includes(arrows)) throw new Error(`Unknown arrow treatment ${arrows}`);
   const designArg = args.find((arg) => arg.startsWith("--design="))?.slice(9) ?? "today";
   const [outDir = "combat-stills", onlyArg] = args.filter((arg) => !arg.startsWith("--"));
   if (!DIRECTIONS.includes(designArg)) throw new Error(`Unknown combat design ${designArg}`);
@@ -441,7 +441,7 @@ if (require.main === module) (async () => {
   const cases = demo ? [...REVIEW_CASES, "choosing-blocks", "my-attack-choosing"] : Object.keys(MOMENTS).filter((name) => !only || only.has(name));
   for (const name of cases) fixtures.set(fixtureUrl(name), { type: "application/json", body: JSON.stringify(scenarioOf(MOMENTS[name])) });
   if (demo) {
-    const rows = cases.map((name) => `<li>${name} · ${["today", "flow", "standards"].map((style) => `<a href="/?script=${fixtureUrl(name)}&amp;combat=ranks&amp;arrows=${style}">${style}</a>`).join(" · ")}</li>`).join("");
+    const rows = cases.map((name) => `<li>${name} · ${["today", "flow", "crests", "facing", "banners"].map((style) => `<a href="/?script=${fixtureUrl(name)}&amp;combat=ranks&amp;arrows=${style}">${style}</a>`).join(" · ")}</li>`).join("");
     fixtures.set("/combat-demo", { type: "text/html", body: `<!doctype html><html lang="en"><meta charset="utf-8"><title>Combat design fixtures</title><h1>Combat design fixtures</h1><ul>${rows}</ul></html>` });
   }
   const { base: url, server } = await serve(0, { fixtures });

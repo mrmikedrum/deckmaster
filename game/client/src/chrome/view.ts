@@ -100,7 +100,15 @@ export interface PlateTally {
   readonly place: SeatPlace;
 }
 
-export type CombatArrows = "today" | "flow" | "standards";
+export type CombatPlane = "crests" | "facing" | "banners";
+export type CombatArrows = "today" | "flow" | "standards" | CombatPlane;
+
+export interface CombatCrest {
+  readonly place: SeatPlace;
+  readonly name: string;
+  readonly portrait: string | null;
+  readonly life: number | null;
+}
 
 export type CombatDesign = "ranks" | "duel" | "muster";
 
@@ -125,6 +133,7 @@ export interface CombatPairing {
 
 export interface CombatFront {
   readonly targetSeat: string | null;
+  readonly crest: CombatCrest;
   readonly seatOrder: number;
   readonly key: string;
   readonly target: string;
@@ -138,6 +147,7 @@ export interface CombatFront {
 export interface CombatPrototypeView {
   readonly arrows: CombatArrows;
   readonly sourceSeat: string | null;
+  readonly crest: CombatCrest;
   readonly outgoing: boolean;
   readonly design: CombatDesign;
   readonly choosingBlocks: boolean;

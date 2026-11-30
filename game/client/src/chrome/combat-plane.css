@@ -1,0 +1,337 @@
+@layer chrome {
+  .combat-plane {
+    gap: 5px;
+    --plane-bronze: #2b2019;
+    --plane-gold: #f9e7bd;
+  }
+
+  .combat-plane .combat-heading {
+    width: 100%;
+    position: relative;
+    min-height: 62px;
+  }
+  .combat-plane .combat-close {
+    position: absolute;
+    right: 0;
+    top: 0;
+  }
+  .combat-plane.banners .combat-heading {
+    min-height: 0;
+    height: 0;
+    z-index: 1;
+  }
+  .combat-plane.banners .combat-rank-line {
+    margin-top: 4px;
+  }
+  .combat-plane.facing .combat-heading {
+    min-height: 56px;
+  }
+
+  .combat-plane:not(.choosing-blocks) .combat-rank-line:not(.dense) {
+    --face-width: min(calc(140 * var(--u)), calc((100vw - 185px) / var(--units)));
+    margin-top: 0;
+  }
+
+  .combat-plane:is(.crests, .facing):not(.choosing-blocks) .combat-rank-line:not(.dense) {
+    --face-width: min(calc(127 * var(--u)), calc((100vw - 185px) / var(--units)));
+  }
+
+  .combat-plane:is(.crests, .facing):not(.choosing-blocks) .combat-rank-line.dense {
+    --face-width: clamp(
+      72px,
+      calc((100vw - 80px - var(--compact-count) * var(--compact-width) - var(--column-count) * 11px) / var(--units)),
+      121px
+    );
+  }
+
+  .combat-plane .combat-rank-line {
+    align-items: stretch;
+  }
+  .combat-plane .combat-rank-wing {
+    --lane-ink: color-mix(in srgb, var(--wing) 62%, #fff1cf);
+  }
+  .combat-plane .combat-rank-cards {
+    align-items: flex-start;
+  }
+  .combat-plane .combat-joint {
+    min-height: 45px;
+    width: 100%;
+  }
+  .combat-plane .combat-rank-line.dense .combat-joint {
+    min-height: 40px;
+  }
+
+  .plane-origin {
+    --lane-ink: color-mix(in srgb, var(--wing) 63%, #fff1cf);
+    display: grid;
+    justify-items: center;
+    gap: 3px;
+  }
+
+  .plane-arrow {
+    display: block;
+    flex: none;
+    width: 19px;
+    height: 22px;
+    filter: drop-shadow(0 1px 1px #1b130c);
+  }
+
+  .plane-arrow::before {
+    content: "";
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: var(--lane-ink);
+    clip-path: polygon(31% 0, 69% 0, 69% 52%, 100% 52%, 50% 100%, 0 52%, 31% 52%);
+  }
+
+  .plane-portrait {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    overflow: hidden;
+    flex: none;
+    border-radius: 50%;
+    border: 2px solid color-mix(in srgb, var(--portrait-ink) 66%, #fceec5);
+    background: var(--portrait-ink);
+    box-shadow: 0 2px 6px #140b07;
+    color: #fff1cf;
+  }
+
+  .plane-portrait img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .plane-origin .plane-portrait {
+    width: 40px;
+    height: 40px;
+  }
+
+  .plane-target {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 112px;
+    width: max-content;
+    border: 1px solid var(--lane-ink);
+    border-radius: 7px;
+    background: var(--plane-bronze);
+    box-shadow: 0 2px 9px #1d120b;
+    padding: 3px 7px 3px 4px;
+  }
+
+  .plane-walker {
+    width: 44px;
+    height: 44px;
+    border-radius: 4px;
+    overflow: hidden;
+    border: 1px solid var(--lane-ink);
+  }
+
+  .plane-walker img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 27%;
+  }
+  .plane-life {
+    font:
+      600 15px/1 "Barlow Condensed",
+      sans-serif;
+    opacity: 0.88;
+  }
+  .plane-total {
+    display: grid;
+    grid-template-columns: 16px minmax(2ch, auto) 16px;
+    justify-items: center;
+    align-items: center;
+    border-left: 1px solid var(--lane-ink);
+    padding-left: 5px;
+    font:
+      700 20px/1 "Barlow Condensed",
+      sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .plane-total > span {
+    font-size: 14px;
+    color: var(--lane-ink);
+  }
+  .plane-total b {
+    color: var(--plane-gold);
+    text-align: center;
+  }
+  .plane-total .l-icon {
+    --icon-ground: var(--plane-bronze);
+  }
+
+  .crests .combat-rank-wing {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .plane-finish {
+    display: grid;
+    justify-items: center;
+    width: 100%;
+    padding-top: 6px;
+    border-top: 1px solid color-mix(in srgb, var(--lane-ink), transparent 35%);
+  }
+
+  .crests .combat-rank-cards {
+    flex: 1;
+  }
+  .crests .plane-target {
+    position: relative;
+    margin-top: 4px;
+  }
+  .crests .plane-target::before {
+    content: "";
+    position: absolute;
+    bottom: 100%;
+    width: 23px;
+    height: 10px;
+    background: var(--lane-ink);
+    clip-path: polygon(0 0, 100% 0, 50% 100%);
+  }
+
+  .crests [data-front-count="1"] .plane-target {
+    align-self: center;
+  }
+  .crests .plane-joint {
+    display: grid;
+    grid-auto-flow: column;
+  }
+
+  .facing .plane-origin .plane-arrow {
+    height: 14px;
+    width: 23px;
+  }
+  .facing .plane-target {
+    border-bottom-width: 3px;
+    border-radius: 5px 5px 12px 12px;
+  }
+
+  .plane-banner {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 56px;
+    border-top: 3px solid var(--lane-ink);
+    background: linear-gradient(90deg, transparent, #261910a6 24% 76%, transparent);
+  }
+
+  .plane-banner > .plane-arrow {
+    transform: rotate(-90deg);
+  }
+  .banners .plane-target {
+    box-shadow: none;
+    border: none;
+    background: transparent;
+  }
+  .banners .combat-rank-wing {
+    gap: 5px;
+  }
+  .banners .plane-joint {
+    justify-content: center;
+  }
+
+  .plane-joint {
+    position: relative;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 3px;
+    min-width: 45px;
+    color: var(--plane-gold);
+  }
+
+  .plane-lane-mark,
+  .plane-trample {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 2px 4px;
+    min-height: 19px;
+    color: var(--plane-gold);
+    background: var(--plane-bronze);
+    border: 1px solid var(--lane-ink);
+    border-radius: 4px;
+    font:
+      700 14px/1 "Barlow Condensed",
+      sans-serif;
+  }
+
+  .plane-lane-mark b {
+    min-width: 1ch;
+    text-align: center;
+  }
+  .plane-lane-mark .l-icon {
+    --icon-ground: var(--plane-bronze);
+  }
+  .plane-lane-crest {
+    color: var(--lane-ink);
+  }
+  .plane-copies {
+    padding-left: 3px;
+    border-left: 1px solid var(--lane-ink);
+  }
+
+  .facing .plane-joint {
+    min-height: 34px;
+    padding: 0 8px 7px;
+    background: color-mix(in srgb, var(--lane-ink) 72%, #302215);
+    clip-path: polygon(0 0, 100% 0, 100% 62%, 50% 100%, 0 62%);
+  }
+
+  .facing .plane-joint > .plane-arrow {
+    display: none;
+  }
+  .facing .plane-joint .plane-lane-mark {
+    border-color: transparent;
+  }
+  .plane-trample {
+    color: #292018;
+    background: #f7d391;
+  }
+  .plane-trample.possible {
+    color: #f7d391;
+    background: #302216;
+    border: 1px dashed #f7d391;
+  }
+  .plane-trample::before {
+    content: "↳";
+    font-size: 14px;
+  }
+
+  .combat-plane .compact .plane-joint {
+    min-width: 0;
+    gap: 1px;
+  }
+  .combat-plane .compact .plane-arrow {
+    width: 13px;
+  }
+  .combat-plane .compact .plane-lane-mark {
+    padding-inline: 2px;
+    gap: 2px;
+  }
+  .combat-plane .compact .plane-lane-mark .l-icon {
+    width: 12px;
+  }
+  .combat-plane.facing .compact .plane-joint {
+    padding-inline: 2px;
+  }
+
+  .choosing-blocks.combat-plane .combat-rank-line:not(.dense) {
+    --face-width: min(calc(78 * var(--u)), calc((100vw - 185px) / var(--units)));
+  }
+}

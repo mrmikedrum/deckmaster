@@ -1,7 +1,15 @@
 // Prototype only. Read Forge's combat/damage facts and the existing play draft for ?combat=ranks|duel|muster.
-import type { CombatArrows, CombatDesign, CombatFighter, CombatFront, CombatPairing, CombatPrototypeView } from "../chrome/view";
+import type {
+  CombatArrows,
+  CombatCrest,
+  CombatDesign,
+  CombatFighter,
+  CombatFront,
+  CombatPairing,
+  CombatPrototypeView,
+} from "../chrome/view";
 import type { CombatPairs } from "../layout";
-import type { TableModel } from "../model";
+import type { SeatId, TableModel } from "../model";
 import type { CardId } from "../protocol";
 import { shortName } from "../theme";
 import { combatDamage } from "./clash";
@@ -12,6 +20,20 @@ export function combatDesignOf(key: string | null): CombatDesign | null {
 
 type Attack = CombatPairs["attacks"][number];
 const keyOf = (t: Attack["defender"]): string => ("seat" in t ? `s${t.seat}` : `c${t.card}`);
+export function combatArrowsOf(value: string | null): CombatArrows {
+  switch (value) {
+    case "today":
+    case "flow":
+    case "standards":
+    case "facing":
+    case "banners":
+      return value;
+    default:
+      return "crests";
+  }
+}
+
+const PLACES = ["near", "left", "across", "right"] as const;
 const KEYWORDS = ["Trample", "First strike", "Double strike"];
 
 export function combatPrototypeOf(
@@ -53,6 +75,17 @@ export function combatPrototypeOf(
     };
   };
 
+  const crestOf = (seat?: SeatId | null): CombatCrest => {
+    const player = seat ? model.seat(seat) : null;
+    const face = seat ? model.commanders.get(seat)?.[0]?.face : null;
+    return {
+      place: PLACES[model.seats.findIndex((p) => p.id === seat)] ?? "near",
+      name: player?.name ?? "Defender",
+      portrait: face?.art ?? face?.img ?? null,
+      life: player?.life ?? null,
+    };
+  };
+
   const fronts = new Map<string, CombatFront & { pairings: CombatPairing[] }>();
   for (const a of attacks.values()) {
     const card = model.cards.get(a.attacker),
@@ -65,6 +98,7 @@ export function combatPrototypeOf(
     const front = fronts.get(key) ?? {
       key,
       targetSeat: defending ?? null,
+      crest: crestOf(defending),
       seatOrder: model.seats.findIndex((s) => s.id === defending),
       target: targetCard
         ? shortName(targetCard.name)
@@ -110,6 +144,7 @@ export function combatPrototypeOf(
     design,
     arrows,
     sourceSeat: source ?? null,
+    crest: crestOf(source),
     outgoing: source === model.viewer.perspective,
     choosingBlocks,
     source: source ? (model.seat(source)?.name ?? String(source)) : "Combat",
