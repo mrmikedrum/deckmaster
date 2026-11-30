@@ -546,7 +546,7 @@ export class StageRenderer {
       e.view.group.traverse((o) => {
         const tag = o.userData[LABEL] as LabelTag | undefined, m = o as Mesh;
         if (!tag || !m.isMesh || !m.visible) return;
-        if (tag.want) signs.push({ id, m, tag });
+        if (tag.want && !tag.compact) signs.push({ id, m, tag });
         else fixed.push({ id, box: planeBox(m) });
       });
     }
@@ -613,7 +613,24 @@ export class StageRenderer {
       if (done) continue;
       if (alts?.chip) {
         show(null);
-        alts.chip.visible = true;
+        const chip = alts.chip;
+        chip.visible = true;
+        if (chip.userData[LABEL]) {
+          const base = (chip.userData["baseX"] as number | undefined) ?? chip.position.x;
+          chip.userData["baseX"] = base;
+          // Keep the chip on its face, with room between any neighboring strips.
+          const offset = [0, 1, -1].find((dx) => {
+            chip.position.x = base + dx * step;
+            chip.updateMatrixWorld(true);
+            const box = planeBox(chip);
+            return !fixed.some((f) => f.id !== s.id && meets(f.box, box));
+          });
+          if (offset === undefined) {
+            chip.position.x = base;
+            chip.updateMatrixWorld(true);
+          }
+          fixed.push({ id: s.id, box: planeBox(chip) });
+        }
         continue;
       }
       // (A sign with no lesser form left: drawn whole where it stands, for the audit to see.)

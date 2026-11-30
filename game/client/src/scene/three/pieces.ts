@@ -112,6 +112,8 @@ export interface LabelTag {
   readonly want?: number;
   readonly foot?: number;
   readonly overlap?: number;
+  /** A compact caption fixed to its own pile, sized on screen like a tab. */
+  readonly compact?: true;
 }
 /**
  * A sign's lesser forms (a well's, a zone's), on its mesh: hidden until the renderer falls back on one where the sign
@@ -421,28 +423,42 @@ class UnitView implements PieceView {
       this.sign?.dispose();
       this.sign = signKey ? this.titleTab(d, label!, turned) : null;
     }
-    const chipKey = JSON.stringify([d.chips, chip ? v.shown : 0, mixed]);
+    const compact = chip && mixed ? { text: `Mix ${v.shown}`, colour: null, sub: d.tapNote } : null;
+    const chipKey = JSON.stringify([d.chips, chip ? v.shown : 0, compact]);
+    let compactChanged = false;
     if (rebuilt || chipKey !== this.chipKey) {
       this.chipKey = chipKey;
+      compactChanged = !!compact || this.chips.some(({ mesh }) => mesh.userData[LABEL]);
       for (const c of this.chips) {
         c.mesh.removeFromParent();
         c.dispose();
       }
       // A well's count is on its sign.
-      const specs = [...d.chips, ...(chip ? [{ text: `×${v.shown}`, ink: colour.ink, sub: mixed ? "MIX" : null }] : [])];
+      const specs = [...d.chips, ...(chip && !compact ? [{ text: `×${v.shown}`, ink: colour.ink, sub: null }] : [])];
       this.chips = specs.map((spec, i) => {
         const decal = new Decal(this.host.painter.chip(spec), SIZE.chip, SIZE.chip, { renderOrder: 6 });
         decal.mesh.position.set(SIZE.chipAt.x - i * SIZE.chipStep, SIZE.chipAt.y, SIZE.chipAt.z);
         this.cards[0]!.obj.body.add(decal.mesh);
         return decal;
       });
+      if (compact) {
+        const lease = this.host.painter.sign(compact);
+        const decal = new Decal(lease, lease.width * SIGN_U, lease.height * SIGN_U, { renderOrder: 6 });
+        const fonts = compact.sub ? [SIGN_FONT.text, SIGN_FONT.sub] : [SIGN_FONT.text];
+        const want = LABEL_PX.floor * SIGN_FONT.text / Math.min(...fonts);
+        decal.mesh.userData[LABEL] = { fonts, h: lease.height, want, compact: true } satisfies LabelTag;
+        decal.mesh.position.set(0, compact.sub ? -0.25 : -0.1, compact.sub ? 0.18 : 0.16);
+        if (compact.sub) decal.mesh.scale.x = 0.82;
+        this.cards[0]!.obj.group.add(decal.mesh);
+        this.chips.push(decal);
+      }
     }
     const fallback = chip ? this.chips[d.chips.length]?.mesh : undefined;
     if (fallback) {
       fallback.visible = !this.sign?.mesh.visible;
       if (this.sign) this.sign.mesh.userData[SIGN_ALTS] = { line: null, chip: fallback } satisfies SignAlts;
     }
-    return geometryChanged || signChanged;
+    return geometryChanged || signChanged || compactChanged;
   }
 
   /**
@@ -633,6 +649,11 @@ class UnitView implements PieceView {
       c.look(d.well ? 0 : own ? 1 : s.tap, s.fade, signal, s.glow, spent || own || (!d.well && !!v.face?.tapped), flat);
     }
     for (const c of this.dress) c.look(0, s.fade, null, 0, false, flat);
+    const compact = this.chips[d.chips.length];
+    if (compact?.mesh.userData[LABEL]) {
+      compact.mesh.rotation.x = -this.env.pitch - s.rx - this.cards[0]!.obj.group.rotation.x;
+      compact.tone(1 - 0.8 * s.fade);
+    }
     this.sign?.tone(1 - 0.8 * s.fade);
     this.ground.follow(s.rx);
     for (const sign of this.wellSign ? [this.wellSign, ...this.wellAlts] : []) {

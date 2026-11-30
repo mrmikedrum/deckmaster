@@ -529,6 +529,12 @@ export interface PolicyMemory {
   readonly seen: { readonly turn: number; readonly phase: Phase } | null;
   /** Cards placed on the snapshot's facts alone at the last plan (their data to come): when they land, the plan knows. */
   readonly guessed?: readonly CardId[];
+  /** Slots for provisional singletons, usable only when the layout inputs still match. */
+  readonly provisionalPlaces?: {
+    readonly state: string;
+    readonly slots: Readonly<Record<UnitKey, SlotRef>>;
+    readonly tiers: Readonly<Record<UnitKey, TierId>>;
+  };
 }
 
 /** Plain JSON, versioned. Places and keys, never classifications. */

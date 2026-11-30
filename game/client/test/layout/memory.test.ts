@@ -23,15 +23,14 @@ const run = (cards: Record<string, TestCard[]>, memory: TablePlan["memory"] | nu
 const posOf = (p: TablePlan, seat: SeatId) => new Map(p.seats.get(seat)!.units.map((u) => [u.id, u.placement.pos]));
 
 describe("memory: a card that stays keeps its place", () => {
-  it("a same-state combat12 replan keeps the uninvolved works pile in place", () => {
+  it("a same-state combat12 replan keeps every uninvolved unit in place", () => {
     const design = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/boards/design-pass.json", import.meta.url), "utf8"));
     const frame = benchInputs(design).find((input) => input.name === "combat12")!.frames[0]!;
     const first = planFrame(frame, null);
     const repeated = planFrame(frame, first);
-    const seat = frame.model.viewer.perspective;
-    const position = posOf(first, seat).get("u:fworks@You");
-    expect(position).toBeDefined();
-    expect(posOf(repeated, seat).get("u:fworks@You")).toEqual(position);
+    const positions = (plan: TablePlan) => new Map([...plan.seats.values()].flatMap((seat) =>
+      seat.units.filter((unit) => !unit.fighting).map((unit) => [unit.id, unit.placement.pos] as const)));
+    expect(positions(repeated)).toEqual(positions(first));
   });
 
   for (const seat of NAMES) {
