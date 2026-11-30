@@ -6,11 +6,11 @@ const { chromium } = require("playwright");
 const { locate } = require("./behaviour/locate.js");
 const { AUDIT } = require("./scene-audit.js");
 
-const out = path.resolve(process.argv[2] || "../.deckmaster/review/copies-indicator");
+const out = path.resolve(process.argv[2] || "../.deckmaster/review/copies-indicator/v2");
 const dist = path.resolve(__dirname, "../client/dist");
 const cache = path.resolve(__dirname, "../../.deckmaster/cache/cards");
-const designs = ["today", "stock", "socket", "pull", "clasp"];
-const names = { today: "Today", stock: "Stepped stock", socket: "Dice socket", pull: "Vellum pull", clasp: "Binder clasp" };
+const designs = ["today", "stock"];
+const names = { today: "Before · main", stock: "After · layered stock + clasp" };
 const viewport = { width: 1210, height: 834 };
 const origin = "http://deckmaster.test/";
 const clip = require("./clips.js").find((clip) => clip.name === "game");
@@ -95,7 +95,7 @@ async function record(context, board, fixture, design) {
       await img.decode();
       return piles.map(({ quad }) => {
         const xs = quad.map(([x]) => x * 2), ys = quad.map(([, y]) => y * 2);
-        const l = Math.max(0, Math.floor(Math.min(...xs)) - 42), t = Math.max(0, Math.floor(Math.min(...ys)) - 24);
+        const l = Math.max(0, Math.floor(Math.min(...xs)) - 42), t = Math.max(0, Math.floor(Math.min(...ys)) - 100);
         const r = Math.min(img.width, Math.ceil(Math.max(...xs)) + 42), b = Math.min(img.height, Math.ceil(Math.max(...ys)) + 66);
         const canvas = document.createElement("canvas");
         canvas.width = r - l;
@@ -107,7 +107,14 @@ async function record(context, board, fixture, design) {
     piles.forEach((g, i) => fs.writeFileSync(path.join(out, "crops", `${fixture}-${design}-${key(g)}.png`), Buffer.from(crops[i], "base64")));
 
     const metrics = await page.evaluate(AUDIT, 4);
-    const gpu = await page.evaluate(() => window.__deckmaster.scene.stats());
+    const gpu = await page.evaluate(async () => {
+      // Compare settled frames without charging one design for a coincidental shadow refresh.
+      for (let i = 0; i < 2; i++) {
+        window.__deckmaster.redraw();
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      }
+      return window.__deckmaster.scene.stats();
+    });
     for (const pile of piles) await locate(page, { card: pile.top });
     if (fixture === "tokens") {
       for (const sample of [standing, lying]) {
@@ -129,7 +136,7 @@ async function record(context, board, fixture, design) {
 
 async function writeSheets(browser, fixture, records) {
   const title = fixture === "turn-15" ? "Turn 15 · recorded board fixture" : "Token-heavy · 33 tokens, 7 tapped";
-  const widths = "repeat(5, minmax(0, 1fr))";
+  const widths = "repeat(2, minmax(0, 1fr))";
   const columns = `<div class="grid header">${designs.map((d) => `<b>${names[d]}</b>`).join("")}</div>`;
   const boards = `<div class="grid">${designs.map((d) => {
     const file = `stills/${fixture}-${d}.png`;
@@ -144,11 +151,11 @@ async function writeSheets(browser, fixture, records) {
 body{background:#201915;color:#f2e4ce;font:16px system-ui;margin:28px;min-width:950px}
 h1{margin:0 0 6px}h2{font-size:1em;margin:0 0 9px}p{color:#dfc7a6}.grid{display:grid;grid-template-columns:${widths};gap:12px}
 .header{position:sticky;top:0;padding:12px 0;background:#201915;z-index:1}
-a{color:#f4d698}img{display:block;max-width:100%;border-radius:4px}.crops img{margin:auto}section{padding:15px 0;border-top:1px solid #654a37}
-</style><h1>${title}</h1><p>1210 × 834 CSS px at 2× · click any image for the original pixels · <a href="${fixture === "turn-15" ? "tokens" : "turn-15"}.html">Other board</a></p>${columns}${boards}${rows}</html>`;
+a{color:#f4d698}img{display:block;border-radius:4px}.grid:not(.crops) img{max-width:100%}.crops img{margin:auto}section{padding:15px 0;border-top:1px solid #654a37}
+</style><h1>${title}</h1><p>1210 × 834 CSS px at 2× · crops at native pixels · click a board for the original · <a href="${fixture === "turn-15" ? "tokens" : "turn-15"}.html">Other board</a></p>${columns}${boards}${rows}</html>`;
   fs.writeFileSync(path.join(out, fixture + ".html"), html);
 
-  const sheet = await browser.newPage({ viewport: { width: 1720, height: 1000 } });
+  const sheet = await browser.newPage({ viewport: { width: 1060, height: 1000 } });
   try {
     await sheet.route(origin + "**", (route) => {
       const file = path.join(out, new URL(route.request().url()).pathname);
@@ -167,7 +174,7 @@ async function main() {
   const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--disable-gpu-rasterization"] });
   try {
     const context = await browser.newContext({ viewport, deviceScaleFactor: 2, hasTouch: true, reducedMotion: "reduce" });
-    const results = {};
+    const results = {}, coverage = [];
     for (const [fixture, board] of [["tokens", tokens], ["turn-15", turn15]]) {
       const records = results[fixture] = {};
       for (const design of designs) records[design] = await record(context, board, fixture, design);
@@ -178,14 +185,15 @@ async function main() {
           const base = today.metrics.pieces[id];
           assert.equal(p.tapSquare, base.tapSquare, `${fixture}/${design}/${id} tap target`);
           for (const [strip, limit] of Object.entries({ face: 33, name: 20, foot: 20 })) {
-            assert(!(p.cover?.[strip] > limit && base.cover?.[strip] <= limit),
-              `${fixture}/${design}/${p.names[0]} adds ${p.cover?.[strip]}% ${strip} cover`);
+            if (p.cover?.[strip] > limit && base.cover?.[strip] <= limit)
+              coverage.push(`${fixture}/${design}/${p.names[0]} adds ${p.cover[strip]}% ${strip} cover`);
           }
         }
       }
       await writeSheets(browser, fixture, records);
     }
     fs.writeFileSync(path.join(out, "measurements.json"), JSON.stringify(results, null, 2) + "\n");
+    assert.equal(coverage.length, 0, coverage.join("\n"));
   } finally {
     await browser.close();
   }

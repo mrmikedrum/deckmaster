@@ -357,6 +357,10 @@ class UnitView implements PieceView {
     const copies = Math.min(Math.max(1, d.copies.length), well ? Math.max(1, Math.min(well.shown, v.shown)) : Math.max(1, Math.min(SIZE.copies, v.shown)));
     // Each copy stands for members of the pile and wears their state (while members are still arriving, the first).
     const plan = d.copies.length ? d.copies.slice(0, copies) : [{ face: null, tapped: false }];
+    if (stock && v.shown >= 5 && plan.length === 3) {
+      // The fourth sample follows the majority posture of the three already supplied by the stage.
+      plan.splice(1, 0, plan[1]!);
+    }
     const copyKey = plan.map((c) => (c.tapped ? "t" : "r")).join("") + `|${copies}|${d.posture}|${d.mixed}`;
     const drawn = this.drawnOf(plan, d, stock);
     const rebuilt = this.cards.length !== drawn.length || this.copyKey !== copyKey;
@@ -388,8 +392,8 @@ class UnitView implements PieceView {
             c.obj.group.position.set(cx, cy - (CW / 2) * (1 - Math.cos(TAP_LEAN)), z - (CW / 2) * Math.sin(TAP_LEAN));
           } else c.obj.group.position.set(cx, cy, z);
         } else if (stock) {
-          // Same-size sleeves, square to one another with a little of each edge showing.
-          c.obj.group.position.z = upright ? -0.026 * i : 0.014 * ((ready || drawn.length) - 1 - i);
+          // Lying copies have the thickness of real stock. Upright copies sit farther back on the page.
+          c.obj.group.position.z = upright ? 0 : slab.depth * ((ready || drawn.length) - 1 - i);
         } else {
           // Unlike cards are a staircase: each one slab under the one over it, turned a little past it, its edge showing.
           const st = SIZE.copyStep;
@@ -412,9 +416,9 @@ class UnitView implements PieceView {
     // Identical cards use the count strip at their foot. The prototype replaces the dice only on copy piles.
     const counted = !well && !d.mixed && v.shown > 1;
     const marker = d.unit === "pile" ? copyDesign : null;
-    const useDice = marker !== "pull" && marker !== "clasp";
-    if (counted && marker && marker !== "stock" && !this.copyMarker) {
-      this.copyMarker = new CopyMarker(marker);
+    const useDice = marker === null || marker === "socket";
+    if (counted && marker && !this.copyMarker) {
+      this.copyMarker = new CopyMarker(marker === "stock" ? "clasp" : marker);
       this.ground.group.add(this.copyMarker.group);
     }
     this.copyMarker?.set(counted ? v.shown : 0);
@@ -524,7 +528,7 @@ class UnitView implements PieceView {
    */
   private presence(v: ActorView, d: Extract<Draw, { t: "unit" }>, stock: boolean): void {
     const upright = uprightOf(d.posture);
-    const rest = Math.max(0, v.shown - this.cards.length);
+    const rest = stock ? 0 : Math.max(0, v.shown - this.cards.length);
     const h = d.well || d.mixed ? blockHeight(rest, slab.depth) : blockHeight(rest);
     const ready = this.cards.filter((c) => c.obj.group.userData["tapped"] !== true).length;
     const base = TH / 2 - slab.depth;
@@ -534,8 +538,7 @@ class UnitView implements PieceView {
     }
     this.block?.set(rest, h);
     // Standing, the block stands behind the hindmost card; lying, under the lowest, and everything rides up on it.
-    const backStep = stock ? 0.026 : slab.depth;
-    if (this.block) this.block.mesh.position.z = upright ? base - backStep * Math.max(0, ready - 1) : base + h;
+    if (this.block) this.block.mesh.position.z = upright ? base - slab.depth * Math.max(0, ready - 1) : base + h;
     const lift = upright ? 0 : h;
     if (lift !== this.lift) {
       for (const c of this.cards) c.obj.group.position.z += lift - this.lift;
@@ -663,10 +666,11 @@ class UnitView implements PieceView {
     for (const [i, c] of this.cards.entries()) {
       const own = c.obj.group.userData["tapped"] === true;
       if (stock && !own) {
-        // A turned pile shows its layers along the near edge, clear of the next card's name.
-        const x = 0.065 * i, y = upright ? 0 : -0.043 * i * (1 - s.tap);
-        c.obj.group.position.x = x * Math.cos(angle) + y * Math.sin(angle);
-        c.obj.group.position.y = y * Math.cos(angle) - x * Math.sin(angle);
+        // Step away from the camera along the page, where the far edges show without crowding the next slot.
+        const depth = i * (upright ? 0.10 : 0.15);
+        c.obj.group.position.x = 0.028 * i * (1 - s.tap);
+        c.obj.group.position.y = -Math.sin(s.rx) * depth;
+        if (upright) c.obj.group.position.z = -Math.cos(s.rx) * depth;
       }
       // Shaded by what the card is (tapped), never by how far it has turned: a tap may turn it only a notch.
       c.look(d.well ? 0 : own ? 1 : s.tap, s.fade, signal, s.glow, spent || own || (!d.well && !!v.face?.tapped), flat);
