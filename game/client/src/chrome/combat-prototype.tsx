@@ -40,7 +40,7 @@ function Signal({ pair, resolved }: { pair: CombatPairing; resolved: boolean }):
       <span class="combat-signal">
         {pair.dealt > 0 ? (
           <>
-            <b>{pair.dealt}</b> through
+            <b>{pair.dealt}</b> {pair.blocked ? "through" : "dealt"}
           </>
         ) : null}
       </span>
@@ -141,6 +141,7 @@ function Duel({ lanes, resolved }: { lanes: readonly Lane[]; resolved: boolean }
     lanes.find((l) => l.pair.attacker.id === selected) ??
     lanes.find((l) => l.pair.blockers.some((b) => b.fallen) || (l.pair.blocked && l.pair.dealt > 0)) ??
     lanes.find((l) => l.pair.blockers.length > 1 || l.pair.attacker.keywords.length > 0) ??
+    lanes.find((l) => l.front.targetCard && l.pair.blockers.length) ??
     lanes[0]!;
   const groups = new Map<CombatFront, CombatPairing[]>();
   for (const lane of lanes) groups.set(lane.front, [...(groups.get(lane.front) ?? []), lane.pair]);
