@@ -166,7 +166,12 @@ export function chromeView(s: AppState, scene: SceneReport | null = null, measur
   const sheet = sheetFocusOf(tableTop(f));
   const watch = narrative.watching(n, model, settlingOf(s));
   const combatPrototype = model && s.combatDesign && tableTop(f)?.layer === "clash"
-    ? combatPrototypeOf(model, s.plan?.combat ?? null, board.marks.cards, s.combatDesign, controls.mayAnswer && s.session.decision?.kind === "block", s.combatArrows)
+    ? combatPrototypeOf(model, s.plan?.combat ?? null, board.marks.cards, s.combatDesign, controls.mayAnswer && s.session.decision?.kind === "block", s.combatArrows, controls.mayAnswer ? s.session.decision : null, board.marks.seats)
+    : null;
+  // With the fable direction, any focus dims the opponents with no part in it: for the stack, whoever controls or is
+  // aimed at by what is on it stays lit.
+  const stackSeats = model && s.combatDesign === "fable" && tableTop(f)?.layer === "stack"
+    ? new Set(model.stack.flatMap((it) => [it.controller, ...it.targets.map((t) => ("seat" in t ? t.seat : (model.cards.get(t.card)?.controller ?? null)))]).filter((x) => x !== null).map(String))
     : null;
   return {
     commit: s.commit,
@@ -195,7 +200,7 @@ export function chromeView(s: AppState, scene: SceneReport | null = null, measur
     recap: model ? narrative.recapView(n) : null,
     watch,
     restore: model ? restoreOf(s, model, watch !== null) : null,
-    plates: model ? withTallies(platesOf(model, s.plan, board.marks.seats, s.viewport, measure, castable(model, s.session.decision)), model, combatPrototype ? null : s.plan) : [],
+    plates: model ? withTallies(platesOf(model, s.plan, board.marks.seats, s.viewport, measure, castable(model, s.session.decision)), model, combatPrototype ? null : s.plan).map((p) => (stackSeats && !p.mine && !p.out && !stackSeats.has(p.seat) ? { ...p, quiet: true } : p)) : [],
     clash: model && !s.combatDesign ? clashViewOf(model, s.plan) : null,
     ...(combatPrototype ? { combatPrototype } : {}),
     seatFocus: model && seatOpen ? seatFocusOf(model, seatOpen) : null,

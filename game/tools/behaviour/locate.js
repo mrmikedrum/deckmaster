@@ -19,6 +19,10 @@ async function locate(page, what) {
 // what the page has on top at the point (the canvas, not the hand or a panel).
 function point(w) {
   const dm = window.__deckmaster, W = innerWidth, H = innerHeight;
+  if (w.card != null) {                                    // a card the printed combat focus holds up is reached on its face there
+    const face = document.querySelector(`:is(.combat-fable, .combat-prototype):not([inert] *) [data-combat-card="${w.card}"]`);
+    if (face) { const r = face.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + Math.min(r.height / 2, 40) }; }
+  }
   if (w.place != null) {
     const g = dm.hits().find(x => x.members.includes(w.place)), face = g && dm.scene.faces()[g.id];
     if (!g || !face) return null;

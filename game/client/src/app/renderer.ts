@@ -90,7 +90,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
 
   const pick = (x: number, y: number): HitGroup | null => {
     if (!scene) return null;
-    for (const el of ports.ui.querySelectorAll<HTMLElement>(".combat-prototype:not([inert] *) [data-combat-card]")) {
+    for (const el of ports.ui.querySelectorAll<HTMLElement>(":is(.combat-prototype, .combat-fable):not([inert] *) [data-combat-card]")) {
       const { left, top, right, bottom } = el.getBoundingClientRect();
       if (x >= left && x <= right && y >= top && y <= bottom) {
         const id = Number(el.dataset["combatCard"]) as CardId;

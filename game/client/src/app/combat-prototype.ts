@@ -10,12 +10,12 @@ import type {
 } from "../chrome/view";
 import type { CombatPairs } from "../layout";
 import type { SeatId, TableModel } from "../model";
-import type { CardId } from "../protocol";
+import type { CardId, Decision } from "../protocol";
 import { shortName } from "../theme";
 import { combatDamage } from "./clash";
 
 export function combatDesignOf(key: string | null): CombatDesign | null {
-  return key === "ranks" || key === "duel" || key === "muster" ? key : null;
+  return key === "ranks" || key === "duel" || key === "muster" || key === "fable" ? key : null;
 }
 
 type Attack = CombatPairs["attacks"][number];
@@ -43,6 +43,8 @@ export function combatPrototypeOf(
   design: CombatDesign,
   choosingBlocks: boolean,
   arrows: CombatArrows,
+  decision: Decision | null = null,
+  seatMarks: ReadonlyMap<SeatId, string> = new Map(),
 ): CombatPrototypeView | null {
   const damage = model.combat?.damage ?? [];
   const attacks = new Map((combat?.attacks ?? []).map((a) => [a.attacker, a]));
@@ -68,6 +70,7 @@ export function combatPrototypeOf(
           : c.loyalty !== null
             ? String(c.loyalty)
             : null,
+      power: c.power,
       keywords: KEYWORDS.filter((k) => c.keywords.some((has) => has.toLowerCase() === k.toLowerCase())),
       mark: marks.get(id) ?? null,
       fallen: c.zone === "graveyard",
@@ -138,9 +141,22 @@ export function combatPrototypeOf(
     fronts.set(key, { ...front, unblocked: front.unblocked + (blocked ? 0 : Math.max(0, card.power ?? 0)) });
   }
   const first = attacks.values().next().value;
-  if (!first || !fronts.size) return null;
-  const source = model.cards.get(first.attacker)?.controller ?? model.active;
+  // What the decision still offers of mine: creatures that could attack or block and have not been picked.
+  const choosing = decision?.kind === "attack" || decision?.kind === "block" ? decision.kind : null;
+  // The fable focus is where attackers are declared, so it is up before the first is picked.
+  const declaring = design === "fable" && choosing === "attack";
+  if ((!first || !fronts.size) && !declaring) return null;
+  const source = first ? (model.cards.get(first.attacker)?.controller ?? model.active) : model.viewer.perspective;
+  const fighting = new Set<CardId>([...attacks.keys(), ...(combat?.blocks ?? []).map((b) => b.blocker)]);
+  const offered: CardId[] =
+    decision?.kind === "attack" || decision?.kind === "block" ? [...new Set(decision.refs.map((r) => r.card))] : [];
+  const bench = offered.filter((id) => !fighting.has(id)).flatMap((id) => fighter(id) ?? []);
   return {
+    key: `${model.gen}|${model.turn}|${model.combat?.ordinal ?? 0}`,
+    sourceOrder: model.seats.findIndex((p) => p.id === source),
+    choosing,
+    aim: declaring ? String([...seatMarks].find(([, m]) => m === "selected")?.[0] ?? "") || null : null,
+    bench,
     design,
     arrows,
     sourceSeat: source ?? null,

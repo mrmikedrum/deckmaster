@@ -62,7 +62,7 @@ async function beat(p, b) {
 }
 
 // {drag: {hand: id, dy}}: a hand card dragged straight up; {tap: {card|plate|stack|pile|open: ...}}: a finger tap there;
-// {key: "Escape"} presses a key. {button: name} clicks a named button. An array drains a frame between gestures.
+// {face: {card|plate}, onto?: {card|plate}} taps or drags in the printed combat focus. {key: "Escape"} presses a key. {button: name} clicks a named button. An array drains a frame between gestures.
 async function gesture(p, g) {
   if (Array.isArray(g)) {
     for (const [i, one] of g.entries()) { if (i) await p.evaluate(() => window.__clock.step(0)); await gesture(p, one); }
@@ -79,6 +79,20 @@ async function gesture(p, g) {
     await m.move(from.x, from.y); await m.down();
     for (let i = 1; i <= 8; i++) await m.move(from.x, from.y - g.drag.dy * i / 8);
     await m.up();
+  } else if (g.face) {
+    // The printed combat focus: a tap on a face or a nameplate tab, or a face dragged onto another face or a plate.
+    const spot = async w => {
+      const r = await p.locator(w.plate ? `.l-plate[data-plate="${w.plate}"]` : `[data-combat-card="${w.card}"]`).first().boundingBox();
+      return { x: r.x + r.width * (w.plate ? 0.3 : 0.5), y: r.y + Math.min(r.height / 2, 44) };
+    };
+    const from = await spot(g.face), m = p.mouse;
+    if (!g.onto) await p.touchscreen.tap(from.x, from.y);
+    else {
+      const to = await spot(g.onto);
+      await m.move(from.x, from.y); await m.down();
+      for (let i = 1; i <= 8; i++) await m.move(from.x + (to.x - from.x) * i / 8, from.y + (to.y - from.y) * i / 8);
+      await m.up();
+    }
   } else if (g.tap) {
     const at = await locate(p, g.tap);
     await p.touchscreen.tap(at.x, at.y);

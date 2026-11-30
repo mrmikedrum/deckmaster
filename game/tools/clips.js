@@ -50,7 +50,36 @@ const rankDeclaration = (name, start, declared, blocked) => ({
 const largeMoments = ["my-three-defenders", "my-twelve", "sixteen-tokens"].map((key) => MOMENTS[key]);
 const largeStart = MOMENTS["before-combat"].env;
 
+// The fable combat focus (?combat=fable): declaring by tap and drag on its printed faces and nameplate tabs.
+const face = (card, onto) => ({ gesture: { face: { card }, ...(onto ? { onto } : {}) } });
+const tab = (plate) => ({ gesture: { face: { plate } } });
+const moment = (key) => MOMENTS[key].env ?? MOMENTS[key].envs.at(-1);
+const fable = (name, ms, about, start, beats) => {
+  const first = { ...moment(start), v: 20 };
+  let v = 20;
+  const made = beats.map(([at, label, b]) => ({ at, label, ...(typeof b === "string" ? { push: { ...moment(b), v: ++v } } : b) }));
+  return { name, manual: true, ms, about, first, catalog: catalogFor([first, ...made.flatMap((b) => (b.push ? [b.push] : []))], design.catalog), beats: made };
+};
+const FABLE = [
+  fable("fable-attacked", 4600, "Atraxa attacks me with six, then my four blocks are declared: the arrows stop at the shields.", "before-combat", [
+    [400, "Attackers declared", "attacked-by-six"], [2400, "Blockers declared", "blocks-declared"]]),
+  fable("fable-declare-attackers", 5600, "My attack decision: three creatures tapped at Marath, Atraxa's tab tapped to turn them on her, then All attack.", "declare-attackers", [
+    [600, "Meloku", face(1089)], [1150, "Master of Waves", face(1057)], [1700, "Faerie Mastermind", face(1027)],
+    [2700, "Atraxa's tab", tab("Atraxa")], [3900, "All attack", { gesture: { button: "All attack" } }]]),
+  fable("fable-declare-split", 5200, "My attack decision: three creatures tapped at Marath, then two dragged onto Dack's nameplate.", "declare-attackers", [
+    [600, "Meloku", face(1089)], [1150, "Master of Waves", face(1057)], [1700, "Faerie Mastermind", face(1027)],
+    [2700, "Whirler Rogue onto Dack", face(1090, { plate: "Dack" })], [3800, "Mulldrifter onto Dack", face(1141, { plate: "Dack" })]]),
+  fable("fable-declare-blocks", 6400, "My block decision: Master of Waves then Mulldrifter tapped onto Atraxa (a double block), Meloku dragged onto Steel Overseer.", "declare-blocks", [
+    [600, "Master of Waves", face(1057)], [1200, "on Atraxa", face(1019)], [2200, "Mulldrifter", face(1141)], [2800, "on Atraxa", face(1019)],
+    [4100, "Meloku dragged onto Steel Overseer", face(1089, { card: 1041 })]]),
+  fable("fable-tabs", 6400, "I attack three opponents with four each: each nameplate is a tab with its fight's total; a tap switches.", "before-combat", [
+    [400, "Attackers declared", "my-three-defenders"], [2000, "Atraxa's tab", tab("Atraxa")], [3500, "Dack's tab", tab("Dack")], [5000, "Marath's tab", tab("Marath")]]),
+  fable("fable-opponents", 4600, "Marath attacks Dack: a fight between opponents reads sideways, from the attacker's side toward the defender's.", "before-combat", [
+    [400, "Attackers declared", "opponents-attack"], [2400, "Blockers declared", "opponents-duels"]]),
+];
+
 module.exports = [
+  ...FABLE,
   { name: "ranks-large", manual: true, ms: 7500, about: "Three wide combats at the iPad viewport.",
     first: largeStart,
     catalog: catalogFor([largeStart, ...largeMoments.map((m) => m.env)], design.catalog),

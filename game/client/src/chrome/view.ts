@@ -87,6 +87,8 @@ export interface PlateView {
   /** In a combat: the unblocked power coming at this seat ("−3"), in its tone; and whether this seat attacks. */
   readonly tally?: PlateTally | null;
   readonly attacking?: boolean;
+  /** A focus is up that this opponent has no part in: its plate steps back. */
+  readonly quiet?: boolean;
   /** Its commanders waiting in the command zone: a portrait each, against the plate, every seat alike. A tap reads it
    *  (mine: a tap or a drag onto the table casts it); `cast`: mine, one I may cast now (the ember on its portrait). */
   readonly commanders?: readonly (PickedCard & { readonly cast?: boolean })[];
@@ -110,7 +112,7 @@ export interface CombatCrest {
   readonly life: number | null;
 }
 
-export type CombatDesign = "ranks" | "duel" | "muster";
+export type CombatDesign = "ranks" | "duel" | "muster" | "fable";
 
 export interface CombatFighter {
   readonly token: boolean;
@@ -118,6 +120,8 @@ export interface CombatFighter {
   readonly name: string;
   readonly image: string | null;
   readonly stats: string | null;
+  /** Current power, for arrow figures; null for a planeswalker. */
+  readonly power: number | null;
   readonly keywords: readonly string[];
   readonly mark: string | null;
   readonly fallen: boolean;
@@ -155,6 +159,14 @@ export interface CombatPrototypeView {
   readonly step: string | null;
   readonly resolved: boolean;
   readonly fronts: readonly CombatFront[];
+  /** The fable focus: this combat's key (its tab is forgotten with it), where the attacker sits among the seats, the
+   *  decision of mine it is up for, and my creatures that decision still offers. */
+  readonly key: string;
+  readonly sourceOrder: number;
+  readonly choosing: "attack" | "block" | null;
+  /** While I declare attackers: the player new attackers go at. */
+  readonly aim: string | null;
+  readonly bench: readonly CombatFighter[];
 }
 
 /** The clash's chrome, at the gathering's screen positions (CSS px): the plaque over each wing, the brand in each

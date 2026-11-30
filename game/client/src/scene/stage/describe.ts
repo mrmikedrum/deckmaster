@@ -62,6 +62,8 @@ export function describe(input: DescribeInput): Description {
   // What a pending sweep would harm is in danger as plainly as a target is (h.js `swept`): the blood band and the sigil.
   const sweepers = model.stack.filter((it) => sweepHarms(entryText(it, model), it.controller) !== null);
   const markOf = (id: CardId): Mark | undefined => {
+    // Under the printed combat focus the decision's marks are on its faces, not also on the table beneath it.
+    if (printedCombat) return undefined;
     const m = cues.marks.cards.get(id);
     if (m || !sweepers.length) return m;
     const c = model.cards.get(id);

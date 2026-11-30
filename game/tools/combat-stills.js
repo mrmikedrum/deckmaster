@@ -373,6 +373,29 @@ const MOMENTS = {
       }), { v: 21 }),
     ],
   },
+  "trample-declared": {
+    what: "Trample · Atraxa blocked by Master of Waves, before damage: what may go through is only possible",
+    env: fight({
+      active: "Atraxa", attackers: [[1019, "You"], [1169, "You"]], blockers: [[1057, 1019]], priority: "Atraxa",
+      edit: (e, seat, card) => { card(1019).keywords = ["Trample"]; },
+    }),
+  },
+  "my-two-defenders": {
+    what: "You attack Marath with three and Dack with two; each blocks one: both fights side by side under their plates",
+    env: fight({ active: "You", attackers: [[1089, "Marath"], [1057, "Marath"], [1027, "Marath"], [1090, "Dack"], [1141, "Dack"]], blockers: [[1064, 1089], [1129, 1090]] }),
+  },
+  "declare-attackers": { what: "My attack decision, nothing picked yet: my creatures wait in the back row, the arrow shows where they will go", env: fight({ active: "You", attackers: [], phase: "COMBAT_DECLARE_ATTACKERS", tap: false, decision: attackDecision() }) },
+  "declare-attack-split": {
+    what: "My attack decision: three picked at Marath, then Dack's plate tapped and two more sent there by a drag",
+    env: fight({ active: "You", attackers: [], phase: "COMBAT_DECLARE_ATTACKERS", tap: false, decision: attackDecision() }),
+    taps: [1089, 1057, 1027], drags: [[1090, "Dack"], [1141, "Dack"]],
+  },
+  "declare-blocks": { what: "My block decision, nothing picked yet: Atraxa's six over my back row", env: fight({ active: "Atraxa", attackers: atraxa6, decision: blockDecision(atraxa6) }) },
+  "declare-double-block": {
+    what: "My block decision: Master of Waves and Mulldrifter both on Atraxa, Meloku on Steel Overseer",
+    env: fight({ active: "Atraxa", attackers: atraxa6, decision: blockDecision(atraxa6) }),
+    taps: [1057, 1019, 1141, 1019, 1089, 1041],
+  },
   "double-strike": {
     what: "Double strike · after the first damage step, Steel Overseer has dealt 6 and Meloku has died",
     envs: [
@@ -400,8 +423,8 @@ const MOMENTS = {
 };
 
 
-const REVIEW_CASES = ["one-attacker", "blocks-declared", "double-block", "trample", "double-strike", "split-player-walker", "eleven-and-seven", "damage-dealt", "opponents-duels", "my-three-defenders", "my-twelve", "sixteen-tokens"];
-const DIRECTIONS = ["today", "ranks", "duel", "muster"];
+const REVIEW_CASES = ["one-attacker", "blocks-declared", "double-block", "trample-declared", "trample", "double-strike", "split-player-walker", "planeswalker", "eleven-and-seven", "damage-dealt", "opponents-duels", "my-two-defenders", "my-three-defenders", "my-twelve", "sixteen-tokens", "declare-attackers", "my-attack-choosing", "declare-attack-split", "declare-blocks", "choosing-blocks", "declare-double-block"];
+const DIRECTIONS = ["today", "ranks", "duel", "muster", "fable"];
 const fixtureUrl = (name) => `/combat-fixture/${name}.json`;
 const scenarioOf = (m) => ({ catalog: design.catalog, envelopes: m.steps ? [m.steps[0].env] : (m.envs ?? [m.env]) });
 
@@ -412,7 +435,8 @@ async function settle(page) {
 
 /** Tap the middle of the hit group holding this card. */
 async function tapCard(page, card) {
-  const printed = await page.locator(`[data-combat-card="${card}"]`).first().boundingBox();
+  const face = page.locator(`[data-combat-card="${card}"]`).first();
+  const printed = (await face.count()) ? await face.boundingBox() : null;
   if (printed) {
     await page.mouse.click(printed.x + printed.width / 2, printed.y + printed.height / 2);
     return settle(page);
@@ -438,10 +462,10 @@ if (require.main === module) (async () => {
   const viewport = { width: 1210, height: 834 };
   const only = onlyArg ? new Set(onlyArg.split(",")) : null;
   const fixtures = new Map();
-  const cases = demo ? [...REVIEW_CASES, "choosing-blocks", "my-attack-choosing"] : Object.keys(MOMENTS).filter((name) => !only || only.has(name));
+  const cases = demo ? REVIEW_CASES : Object.keys(MOMENTS).filter((name) => !only || only.has(name));
   for (const name of cases) fixtures.set(fixtureUrl(name), { type: "application/json", body: JSON.stringify(scenarioOf(MOMENTS[name])) });
   if (demo) {
-    const rows = cases.map((name) => `<li>${name} · ${["today", "flow", "crests", "facing", "banners"].map((style) => `<a href="/?script=${fixtureUrl(name)}&amp;combat=ranks&amp;arrows=${style}">${style}</a>`).join(" · ")}</li>`).join("");
+    const rows = cases.map((name) => `<li><a href="/?script=${fixtureUrl(name)}&amp;combat=fable">${name}</a> · ${MOMENTS[name].what}</li>`).join("");
     fixtures.set("/combat-demo", { type: "text/html", body: `<!doctype html><html lang="en"><meta charset="utf-8"><title>Combat design fixtures</title><h1>Combat design fixtures</h1><ul>${rows}</ul></html>` });
   }
   const { base: url, server } = await serve(0, { fixtures });
@@ -494,6 +518,17 @@ if (require.main === module) (async () => {
         continue;
       }
       for (const c of m.taps ?? []) await tapCard(page, c);
+      // A printed face dragged onto a seat's nameplate.
+      for (const [c, seat] of m.drags ?? []) {
+        await page.waitForTimeout(450);   // the faces glide to their places
+        const from = await page.locator(`[data-combat-card="${c}"]`).first().boundingBox();
+        const to = await page.locator(`[data-plate="${seat}"]`).boundingBox();
+        await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+        await page.mouse.down();
+        for (let i = 1; i <= 8; i++) await page.mouse.move(from.x + from.width / 2 + ((to.x + to.width / 2 - from.x - from.width / 2) * i) / 8, from.y + from.height / 2 + ((to.y + to.height / 2 - from.y - from.height / 2) * i) / 8);
+        await page.mouse.up();
+        await settle(page);
+      }
       if (m.mixed) {
         // A pile of that seat's holding unlike cards (a fan), tapped in its middle.
         const env = (m.envs ?? [m.env]).at(-1), names = new Map(env.view.players.flatMap((p) => p.battlefield).map((c) => [c.id, c.name]));
@@ -524,6 +559,7 @@ if (require.main === module) (async () => {
         await settle(page);
       }
       await settle(page);
+      if (designArg === "fable") await page.waitForTimeout(700);   // the focus's own entrances have played
       // Spread and hand are inspected visually. The sampled audit measures the table and its stack target.
       await capture(name, m.what, !m.board && !m.hand);
       console.log(`${name}: ${m.what}`);

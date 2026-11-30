@@ -31,6 +31,8 @@ import { Plates, SeatFocus } from "./plates";
 import { Clash } from "./clash";
 import { paintCombatDirection } from "./combat-direction";
 import { CombatPrototype } from "./combat-prototype";
+import { CombatFable, fableStateOf, plateSpots } from "./combat-fable";
+import type { PlateSpots } from "./combat-fable";
 import { Prompt, WaitingPrompt } from "./prompt";
 import { isOrder } from "./send";
 import type { Send } from "./send";
@@ -253,6 +255,11 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
   };
   let toast = "";
   let cut = false;
+  /** The fable combat focus's tab, and the combat it was chosen in. */
+  let fableTab: string | null = null;
+  let fableKey: string | null = null;
+  /** The plates as last drawn: the focus sits its fights under them. */
+  let fablePlates: PlateSpots = {};
   /** The layers last drawn: one coming up takes focus, one going gives it back. */
   let shown: readonly LayerView[] = [];
   let shownTop: ChromeLayer | null = null;
@@ -367,6 +374,17 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
         const hold = c.mayAnswer ? (c.prompt?.buttons.find((b) => b.role === "hold") ?? null) : null;
         // Auto-pass's countdown, for the layers that cover the prompt (the hand's list, the inspector).
         const fill = hold && c.prompt?.countdown ? progress(c.prompt.countdown, t) : null;
+        // The fable combat focus: its tab is the chrome's own (the one a plate's tap asked for), forgotten with the
+        // combat; while I declare attackers it is the defender the draft aims at.
+        const fable = view.waiting === null && view.combatPrototype?.design === "fable" ? view.combatPrototype : null;
+        if ((fable?.key ?? null) !== fableKey) {
+          fableKey = fable?.key ?? null;
+          fableTab = null;
+        }
+        if (fable) fablePlates = plateSpots(layer);
+        const fableState = fable
+          ? fableStateOf(fable, view.plates.filter((p) => !p.out).map((p) => p.seat), { vw: w, vh: h, u }, fable.choosing === "attack" ? fable.aim : fableTab)
+          : null;
         const drawLayer = (l: ChromeLayer) => {
           const style = layerStyle(l);
           switch (l) {
@@ -427,7 +445,11 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
                   <Chips chips={view.chips} send={send} />
                 </div>
               ) : null}
-              {view.combatPrototype ? <CombatPrototype view={view.combatPrototype} send={send} /> : null}
+              {fable && fableState ? (
+                <CombatFable view={fable} state={fableState} room={{ vw: w, vh: h, u }} plates={fablePlates} send={send} />
+              ) : view.combatPrototype ? (
+                <CombatPrototype view={view.combatPrototype} send={send} />
+              ) : null}
               {view.sift !== null ? <SheetMarks view={view.sift} /> : null}
               {view.sift !== null ? <SiftBar view={view.sift} send={send} /> : null}
             </div>
@@ -438,7 +460,17 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
             ))}
             {view.waiting === null && view.clash ? <Clash view={view.clash} /> : null}
             {view.waiting === null ? (
-              <Plates plates={view.plates} open={view.seatFocus?.seat ?? null} inert={topModal !== null && topModal !== "seat"} send={send} />
+              <Plates
+                plates={view.plates}
+                open={view.seatFocus?.seat ?? null}
+                inert={topModal !== null && topModal !== "seat"}
+                send={send}
+                fight={fableState?.tabs ?? null}
+                onTab={(seat) => {
+                  fableTab = seat;
+                  ports.wake();
+                }}
+              />
             ) : null}
             <div class={view.toast !== null ? "l-toast on" : "l-toast"} role="status" aria-live="polite">
               {toast}
@@ -447,6 +479,8 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
           layer,
         );
         paintCombatDirection(layer, view.combatPrototype);
+        // (plates that moved since they were measured: draw the focus again where they stand now)
+        if (fable && JSON.stringify(plateSpots(layer)) !== JSON.stringify(fablePlates)) ports.wake();
         settleFocus(view.layers, topModal);
         const counting = bar !== null && c.mayAnswer && running(bar.countdown, t);
         return { active: handActive || binding.active || counting, fault: null, ...(carried.length ? { carried } : {}) };
