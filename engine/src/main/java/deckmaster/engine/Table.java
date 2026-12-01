@@ -27,7 +27,10 @@ final class Table {
     private volatile Game game;
     private volatile boolean stopped;
 
-    Table(int port, List<Session> agents, List<Deck> decks, int people) {
+    private final Channel.CaptureGate captureGate;
+
+    Table(int port, List<Session> agents, List<Deck> decks, int people, Channel.CaptureGate captureGate) {
+        this.captureGate = captureGate;
         this.port = port;
         FServerManager server = FServerManager.getInstance();
         server.startServer(port);
@@ -83,8 +86,10 @@ final class Table {
             start.run();
             HostedMatch match = lobby.getHostedMatch();
             game = match == null ? null : match.getGame();
-            if (stopped && game != null && !game.isGameOver()) {
-                game.setGameOver(forge.game.GameEndReason.Draw);
+            synchronized (captureGate) {
+                if (stopped && game != null && !game.isGameOver()) {
+                    game.setGameOver(forge.game.GameEndReason.Draw);
+                }
             }
             state = "playing";
             while (game != null && !game.isGameOver() && seats.values().stream().noneMatch(Session::gameThreadDied)) {
@@ -118,10 +123,13 @@ final class Table {
 
     /** Ends the game where it stands (a draw) and closes the table to people. */
     void stop() {
-        stopped = true;
-        Game playing = game;
-        if (playing != null && !playing.isGameOver()) {
-            playing.setGameOver(forge.game.GameEndReason.Draw);
+        synchronized (captureGate) {
+            stopped = true;
+            captureGate.closed = true;
+            Game playing = game;
+            if (playing != null && !playing.isGameOver()) {
+                playing.setGameOver(forge.game.GameEndReason.Draw);
+            }
         }
         FServerManager.getInstance().stopServer();
         state = "stopped";

@@ -729,6 +729,19 @@ class GameReplacementTest(unittest.TestCase):
             self.assertEqual(t.answer({"key": game.key(MULLIGAN), "id": 1, "gen": 2, "answer": [1]}), {"ok": True, "attempt": 2})
         self.assertEqual(eng.calls, [{"cmd": "answer", "session": "s2", "id": 1, "answer": [1]}])
 
+    def test_preview_rechecks_game_identity_after_the_engine_replies(self):
+        t = table(PLAY)
+
+        def replaced(req):
+            self.assertEqual(req["session"], "s1")
+            t.begin()
+            show(t, PLAY, gen=2, session="s2")
+            return {"ok": True, "outcome": {"old": True}}
+
+        with mock.patch.object(engine, "request", replaced):
+            result = t.what_if({"id": PLAY["id"], "gen": 1, "revision": 1, "answer": []})
+        self.assertEqual(result, {"ok": False, "error": "that decision has passed"})
+
     def test_the_old_client_sends_no_gen_and_still_answers(self):
         t, eng = self.replaced(), Engine()
         with mock.patch.object(engine, "request", eng.request):

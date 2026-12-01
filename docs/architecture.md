@@ -360,24 +360,21 @@ with the error. `bench/fidelity.py --forks copy` and `bench/table_fidelity.py` m
 
 ### Combat what-if
 
-A parked decision can attach a draft validator and preview. Attacks, blocks, and the attack editor at beginning
-of combat use it. Forge's pair and whole-declaration checks evaluate a scratch combat. An offered addition
-has a verified path to a complete declaration. The search is bounded, so a difficult board can withhold
-unverified pairs. Removing a pair is always an edit. Attack planning uses Forge's candidate refs and gates
-Declare on whole-set validation.
+Attacks, blocks, and the beginning-of-combat editor expose a preview on their parked decision.
+The channel captures a disposable Forge copy under the same gate as table teardown. Validation and
+simulation run outside that gate with cooperative deadlines in the copier and Forge's validators.
+The channel checks the decision again before returning, and the bridge rechecks the browser's game generation.
 
-An accepted draft can run on a disposable `GameCopier` copy of the parked position, with a separate random
-sample and no session recorder. The copy enters Forge's declaration pipeline (at the current defender for
-blocks), then runs both damage steps, resolving triggers and state-based actions. The forecast assumes no
-new spells or voluntary activations. Forge chooses damage assignment, trigger options and required payments.
-An attack forecast assumes no blockers. A block forecast keeps earlier declarations and lets Forge choose
-for later defenders when they are required to block. Costs are reported as Forge quotes and checked on the
-copy when present. The live phase still owns payment and any choices it exposes.
+Forge checks pairs and whole declarations. When the completion search reaches its budget, eligible
+pairs that still need a proof are offered as unverified. Declare checks the whole draft and preserves
+it on refusal. Both attack editors use the checked additions. All attack uses the largest set Forge
+verified for the chosen defender, or asks the player to choose individually if the search could not prove it.
 
-The response contains combat damage by actual target, net life and poison change, and combatants' death
-and final zone. It carries card ids in place of names, redacts hidden destination zones, and withholds
-forecasts that encounter a hidden-zone move or reveal. Copy or simulation failure leaves the forecast blank.
-A browser uses one projection for its nameplates and battle focus. Neither estimates damage from power.
+The copy replaces private cards with opaque placeholders and uses its own random sample. It runs the
+Forge declaration and damage steps without priority. The forecast stops before resolving queued
+abilities, so trigger choices and their availability cannot disclose private cards. Where the forecast
+can finish, the reply contains combat damage, net life and poison change, and the combatants' death
+and final zone. The table and battle focus share the result.
 
 ## Tables: agents playing with people
 
@@ -502,11 +499,13 @@ engine to them. The rules:
   a late view from the last game never replaces the next one's snapshot.
 - **What-if** (`POST /api/what-if`): `{gen, id, revision, answer: [1-based option numbers]}` for a decision
   with `whatIf: true` (a merged play stop uses its `ahead.refs` indices). The bridge guards the generation and
-  decision id before forwarding `what_if` to the parked engine session. The reply echoes `id` and `revision`
-  and includes `committable`, an optional player-facing `reason`, `available` additions, `costs`, and `limited`
-  when completion search reached its budget. An optional `outcome` has `ifUnblocked`, `players` (damage and
-  signed life/poison deltas), `creatures` (id, died, final zone), individual `damage` and `assumptions`.
-  The browser debounces edits by 60 ms and drops stale replies. The engine caches up to 32 drafts per stop.
+  decision id before and after forwarding `what_if` to the parked engine session. The reply echoes `id` and `revision`
+  and includes `committable`, an optional player-facing `reason`, verified `available` additions,
+  eligible `unverified` additions, `costs`, and `limited` when search or projection reached its budget.
+  During attack planning, `allAttack` maps an option to the largest draft verified for its defender.
+  An optional `outcome` has `ifUnblocked`, `players` (damage and signed life/poison deltas),
+  `creatures` (id, died, final zone), individual `damage` and `assumptions`.
+  The browser debounces edits by 60 ms and drops stale replies. The engine caches up to 32 completed drafts per stop.
 - **Answer status**: every snapshot carries `answer`, null or `{key, id, attempt, state, error?}` for the last answer
   forwarded: `working` while the engine plays on to the next decision, then `applied`, or `refused` with the engine's
   reason. A second answer in the same game while an answer is still working is refused ("an answer is already being

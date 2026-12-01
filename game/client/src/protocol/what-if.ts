@@ -23,6 +23,8 @@ const preview = v.object({
   committable: v.boolean(),
   reason: v.optional(v.string()),
   available: v.array(v.number()),
+  unverified: v.optional(v.array(v.number()), []),
+  allAttack: v.optional(v.record(v.string(), v.array(v.number())), {}),
   costs: v.array(v.string()),
   limited: v.boolean(),
   outcome: v.optional(outcome),

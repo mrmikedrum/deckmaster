@@ -194,8 +194,9 @@ final class Session {
     /** A person plays this seat through a client: priority stops on what the others put on the stack (see ManualController). */
     volatile boolean watching;
 
-    static Session atTable(String id, Setup setup, Path runsDir, String name) throws IOException {
+    static Session atTable(String id, Setup setup, Path runsDir, String name, Channel.CaptureGate gate) throws IOException {
         Session session = new Session(id, setup, runsDir, null, null);
+        session.channel.captureGate = gate;
         session.seatName = name;
         session.atTable = true;
         return session;
@@ -697,12 +698,15 @@ final class Session {
             over = reason;
         }
         checkpoint = null; // a copy of the whole game: let it go with the game
-        synchronized (channel) {
-            if (game != null) {
-                game.setGameOver(GameEndReason.Draw);
-            }
-            if (channel.pending() != null) {
-                channel.resume(new Channel.Interrupt(false));
+        synchronized (channel.captureGate) {
+            synchronized (channel) {
+                channel.captureGate.closed = true;
+                if (game != null) {
+                    game.setGameOver(GameEndReason.Draw);
+                }
+                if (channel.pending() != null) {
+                    channel.resume(new Channel.Interrupt(false));
+                }
             }
         }
     }

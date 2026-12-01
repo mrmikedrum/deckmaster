@@ -226,7 +226,11 @@ public final class Server {
                 request.getAsJsonArray("answer").forEach(e -> picks.add(e.getAsInt()));
                 long id = request.get("id").getAsLong();
                 Map<String, Object> reply = ok();
-                reply.putAll(session.channel.whatIf(id, picks));
+                long searchMillis = request.has("searchMs") ? request.get("searchMs").getAsLong() : 90;
+                if (searchMillis < 0 || searchMillis > 90) {
+                    throw new IllegalArgumentException("searchMs must be between 0 and 90");
+                }
+                reply.putAll(session.channel.whatIf(id, picks, searchMillis * 1_000_000));
                 reply.put("id", id);
                 reply.put("revision", request.get("revision").getAsLong());
                 return reply;
@@ -408,18 +412,19 @@ public final class Server {
         List<Session> agents = new ArrayList<>();
         List<Deck> decks = new ArrayList<>();
         Map<String, Object> ids = new LinkedHashMap<>();
+        Channel.CaptureGate gate = new Channel.CaptureGate();
         for (JsonElement entry : seatRequests) {
             JsonObject seatRequest = entry.getAsJsonObject();
             Session.Setup setup = setup(seatRequest, players - 1, true);
             String name = seatRequest.get("name").getAsString();
-            Session seat = Session.atTable(nextId(), setup, home.resolve("runs"), name);
+            Session seat = Session.atTable(nextId(), setup, home.resolve("runs"), name, gate);
             seat.watching = seatRequest.has("watch") && seatRequest.get("watch").getAsBoolean();
             sessions.put(seat.id, seat);
             agents.add(seat);
             decks.add(setup.deck());
             ids.put(name, seat.id);
         }
-        table = new Table(port, agents, decks, people);
+        table = new Table(port, agents, decks, people, gate);
         tableSeats = agents;
         Map<String, Object> reply = new LinkedHashMap<>();
         reply.put("port", port);

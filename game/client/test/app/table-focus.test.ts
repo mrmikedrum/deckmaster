@@ -1123,7 +1123,7 @@ describe("the clash, a table layer", () => {
     };
     const reply = (available: number[], reason?: string) => ({ committable: !reason, available, costs: [], limited: false, reason });
     const r = started(env, {
-      "": reply([1]), "1": reply([2], "Brute needs another blocker."),
+      "": reply([1]), "1": { ...reply([], "Brute needs another blocker."), unverified: [2], limited: true },
       "1,2": reply([]), "2": reply([1]),
     });
     const view = () => play.present(r.state.play);
@@ -1140,7 +1140,8 @@ describe("the clash, a table layer", () => {
     expect(declaration()?.enabled).toBe(false);
     expect(play.step(r.state.play, { t: "whatIf", at: r.now, revision: play.previewRevision(r.state.play) - 1, result: null }).state).toBe(r.state.play);
     r.frame((r.now += 10));
-    expect(view().controls.prompt?.note).toBe("Brute needs another blocker.");
+    expect(view().controls.prompt?.note).toContain("Brute needs another blocker.");
+    expect(view().controls.prompt?.note).toContain("Unverified pairs");
     expect(declaration()?.enabled).toBe(false);
     drag(30, 41);
     r.frame((r.now += 10));
@@ -1156,6 +1157,34 @@ describe("the clash, a table layer", () => {
     expect(view().board.combat?.blocks).toEqual([{ blocker: 30, attacker: 41 }]);
   });
 
+  it.each([false, true])("uses Forge additions and the maximum bulk attack (merged=%s)", (merged) => {
+    const env = declaring(1) as Json & { view: Json & { players: Json[] } };
+    const own = env.view.players[0]!;
+    own.battlefield = [...(own.battlefield as Json[]), creature(31, "Knight", "You")];
+    const refs = [{ card: 30, to: "Atraxa" }, { card: 31, to: "Atraxa" }];
+    env.decision = merged
+      ? { id: 10, kind: "play", turn: "Combat", whatIf: true, options: ["pass"], refs: [{}], min: 1, max: 1, repeat: false, ahead: { kind: "attack", refs } }
+      : { ...env.decision as Json, whatIf: true, refs };
+    const preview = { committable: true, available: [1, 2], costs: [], limited: false, allAttack: { 1: [1], 2: [1] } };
+    const r = started(env, { "": preview, "1": { ...preview, available: [], allAttack: {} } });
+    r.frame((r.now += 10));
+    const act = (action: play.Act) => {
+      r.send(action);
+      r.frame((r.now += 10));
+    };
+    const view = () => play.present(r.state.play);
+    act({ a: "press", button: "everyone" });
+    act({ a: "tap", on: { seat: seatId("Atraxa") } });
+    r.frame((r.now += 10));
+    expect(view().board.combat?.attacks.map((a) => a.attacker)).toEqual([30]);
+    expect(view().board.declare?.free.size).toBe(0);
+    expect(view().controls.prompt?.buttons.some((b) => b.id === "everyone")).toBe(false);
+    act({ a: "drag", from: { card: 31 as CardId }, onto: { seat: seatId("Atraxa") } });
+    act({ a: "tap", on: { card: 31 as CardId } });
+    act({ a: "tap", on: { seat: seatId("Atraxa") } });
+    expect(view().board.combat?.attacks.map((a) => a.attacker)).toEqual([30]);
+  });
+
   it("shows the same forecast on a table nameplate and in battle focus", () => {
     const env = declaring(1);
     (env.decision as Json).whatIf = true;
@@ -1168,6 +1197,7 @@ describe("the clash, a table layer", () => {
         creatures: [{ card: 30, died: false, zone: "Battlefield" }], assumptions: [],
       },
     } });
+    r.frame((r.now += 10));
     r.send({ a: "drag", from: { card: 30 as CardId }, onto: { seat: seatId("Dack") } });
     r.frame((r.now += 10));
     expect(r.commits.at(-1)!.view.plates.find((p) => p.seat === "Dack")?.tally).toBeFalsy();

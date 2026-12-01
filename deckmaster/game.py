@@ -241,8 +241,14 @@ class Table:
         if not isinstance(picks, list) or any(type(p) is not int for p in picks) or type(revision) is not int:
             return {"ok": False, "error": "invalid draft"}
         try:
-            return engine.request({"cmd": "what_if", "session": session, "id": body["id"],
-                                   "revision": revision, "answer": picks})
+            result = engine.request({"cmd": "what_if", "session": session, "id": body["id"],
+                                     "revision": revision, "answer": picks})
+            with self.lock:
+                pending = self.snapshot.get("decision")
+                if (self.session != session or self.snapshot.get("gen") != body.get("gen")
+                        or not pending or pending.get("id") != body["id"]):
+                    return {"ok": False, "error": "that decision has passed"}
+            return result
         except Exception as error:
             return {"ok": False, "error": str(error)}
 

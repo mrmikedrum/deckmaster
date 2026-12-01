@@ -54,7 +54,7 @@ function response(c: Ctx<PlayDecision>, opts: readonly number[]): Btn {
 }
 
 /** The attack this stop previews, as declare.ts takes it; null at an ordinary stop. */
-const ahead = (c: Ctx<PlayDecision>): Declare | null => (c.d.ahead ? { refs: c.d.ahead.refs, f: c.f, draft: c.draft } : null);
+const ahead = (c: Ctx<PlayDecision>): Declare | null => (c.d.ahead ? { refs: c.d.ahead.refs, f: c.f, draft: c.draft, guarded: c.d.whatIf === true, preview: c.s.preview } : null);
 const drafting = (c: Ctx<PlayDecision>): boolean => !!c.d.ahead && (c.draft.sel.length > 0 || c.draft.held.length > 0);
 const thenOf = (c: Ctx<PlayDecision>, o: number | null): { card: CardId | null; label: string } | null =>
   o === null ? null : { card: c.d.refs[o - 1]?.card ?? null, label: c.d.options[o - 1] ?? "" };

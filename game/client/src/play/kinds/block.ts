@@ -6,7 +6,7 @@ import { base, btn } from "./kind";
 import type { Btn, Ctx, Kind } from "./kind";
 
 export function blockOptions(c: Ctx<BlockDecision>): readonly number[] {
-  return c.d.whatIf ? c.s.preview?.available ?? [] : c.d.refs.map((_, i) => i + 1);
+  return c.d.whatIf ? c.s.preview ? [...c.s.preview.available, ...c.s.preview.unverified] : [] : c.d.refs.map((_, i) => i + 1);
 }
 
 const editableOf = (c: Ctx<BlockDecision>): ReadonlySet<number> => new Set([...blockOptions(c), ...c.draft.sel]);

@@ -409,6 +409,9 @@ const MARATH_TOKENS = base().view.players.find((p) => p.name === "Marath").battl
 const previewReply = (available, more = {}) => ({ committable: true, available, costs: [], limited: false, ...more });
 const whatIfAttack = attackDecision();
 whatIfAttack.whatIf = true;
+whatIfAttack.refs = whatIfAttack.refs.filter((r) => [1089, 1057, 1027].includes(r.card));
+whatIfAttack.options = whatIfAttack.refs.map(() => "attack");
+whatIfAttack.max = whatIfAttack.refs.length;
 const attackPicks = Object.fromEntries([[1089], [1089, 1057], [1089, 1057, 1027]].map((cards) => {
   const picks = cards.map((card) => whatIfAttack.refs.findIndex((r) => r.card === card && r.to === "Marath") + 1);
   return [picks.join(","), previewReply([], { outcome: {
@@ -427,7 +430,9 @@ const MOMENTS = {
   "forecast-if-unblocked": {
     what: "Attack draft, with the damage if unblocked",
     env: fight({ active: "You", attackers: [], phase: "COMBAT_DECLARE_ATTACKERS", tap: false, decision: whatIfAttack }),
-    previews: { "": previewReply(whatIfAttack.refs.map((_, i) => i + 1)), ...attackPicks },
+    previews: { "": previewReply(whatIfAttack.refs.map((_, i) => i + 1), {
+      allAttack: Object.fromEntries(Object.keys(attackPicks).at(-1).split(",").map((key, _, picks) => [key, picks.map(Number)])),
+    }), ...attackPicks },
     taps: [1089, 1057, 1027],
     acts: [{ plate: "Marath" }],
   },

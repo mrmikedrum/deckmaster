@@ -9,7 +9,7 @@ import type { Declare } from "./declare";
 import { base, btn } from "./kind";
 import type { Ctx, Kind } from "./kind";
 
-const of = (c: Ctx<AttackDecision>): Declare => ({ refs: c.d.refs, f: c.f, draft: c.draft });
+const of = (c: Ctx<AttackDecision>): Declare => ({ refs: c.d.refs, f: c.f, draft: c.draft, guarded: c.d.whatIf === true, preview: c.s.preview });
 
 export const attack: Kind<AttackDecision> = {
   ...base<AttackDecision>(),

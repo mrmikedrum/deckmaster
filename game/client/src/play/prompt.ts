@@ -77,7 +77,7 @@ export function promptOf(s: S): PromptOf | null {
     note: [
       words.note,
       s.previewFailed ? "Combat validation is unavailable" : s.preview?.reason,
-      s.preview?.limited ? "Some choices could not be verified" : null,
+      s.preview?.unverified.length ? "Unverified pairs are available. Forge checks the full declaration." : null,
       ...(s.preview?.costs ?? []),
     ].filter(Boolean).join(" · ") || null,
     context: context(c.d, f) || null, // the chrome shows the stack summary in its place while the stack layer is up

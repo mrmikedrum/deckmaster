@@ -1,4 +1,5 @@
 """Combat draft validation and forecasts through a real Forge table."""
+import json
 import socket
 import time
 import unittest
@@ -39,7 +40,8 @@ class CombatTable:
                     reply = self.run(who, "view")
                 except engine.EngineError as error:
                     # Polls can meet a seat before Forge starts or while its live view is changing.
-                    if "PhaseHandler.getTurn()" not in str(error) and str(error) != "java.util.ConcurrentModificationException":
+                    if "PhaseHandler.getTurn()" not in str(error) and str(error) not in (
+                            "java.util.ConcurrentModificationException", "java.lang.NullPointerException"):
                         raise
                     continue
                 decision = reply.get("decision")
@@ -65,9 +67,9 @@ class CombatTable:
     def default(d):
         return [1] if d["kind"] == "play" else list(range(1, d["min"] + 1))
 
-    def draft(self, who, decision, picks):
+    def draft(self, who, decision, picks, **kwargs):
         self.revision += 1
-        result = self.run(who, "what_if", id=decision["id"], revision=self.revision, answer=picks)
+        result = self.run(who, "what_if", id=decision["id"], revision=self.revision, answer=picks, **kwargs)
         assert result["revision"] == self.revision and result["id"] == decision["id"]
         return result
 
@@ -176,6 +178,112 @@ class CombatWhatIfTest(unittest.TestCase):
             self.assertIn("must block", empty["reason"])
             self.assertEqual(empty["available"], [1, 2])
             self.assertTrue(table.draft(who, d, [1, 2])["committable"])
+
+    def test_private_hand_cannot_change_forecast_availability_or_values(self):
+        results = []
+        for card in ("Forest", "Siege-Gang Commander"):
+            with table_engine(), scenario() as table:
+                who = table.setup({"You": ["Goblin Lackey"], "Opponent": ["Silvercoat Lion"]})
+                table.run(who, "override", args=["create", card, "hand", "You"])
+                who, decision, _ = table.blocks(["Goblin Lackey"])
+                result = table.draft(who, decision, [])
+                self.assertTrue(result["committable"])
+                self.assertTrue(result["forecastUnavailable"])
+                results.append({key: value for key, value in result.items()
+                                if key not in ("id", "revision")})
+        self.assertEqual(*results)
+
+    def test_search_limits_keep_all_required_blockers_reachable(self):
+        with table_engine(), scenario() as table:
+            who = table.setup({"You": ["Taunting Elf"], "Opponent": ["Plains"] * 10})
+            table.run(who, "override", args=["life", "129", "Opponent"])
+            table.run(who, "override", args=["create", "Storm Herd", "hand", "Opponent"])
+            who, decision, _ = table.advance(lambda who, d, _: who == "Opponent" and d["kind"] == "play"
+                                             and "Storm Herd" in d["options"])
+            table.answer(who, decision, [decision["options"].index("Storm Herd") + 1])
+            who, decision, _ = table.blocks(["Taunting Elf"])
+            all_pairs = list(range(1, 130))
+            self.assertEqual(len(decision["options"]), len(all_pairs))
+            timeout = table.draft(who, decision, [], searchMs=0)
+            self.assertEqual(timeout["limitReason"], "time")
+            self.assertFalse(timeout["committable"])
+            self.assertEqual(timeout["unverified"], all_pairs)
+            near_end = all_pairs[:-1]
+            depth = table.draft(who, decision, near_end)
+            self.assertEqual(depth["limitReason"], "depth")
+            self.assertEqual(depth["unverified"], all_pairs[-1:])
+            retry = table.draft(who, decision, near_end, searchMs=0)
+            self.assertEqual(retry["limitReason"], "time", "limited results must not be cached")
+            self.assertTrue(table.draft(who, decision, all_pairs)["committable"])
+            table.answer(who, decision, all_pairs)
+            table.advance(lambda _, d, view: d["kind"] == "play" and view["phase"] == "MAIN2")
+
+    def test_attack_cap_limits_available_and_bulk_attack(self):
+        with table_engine(), scenario() as table:
+            table.setup({"You": ["Fencing Ace", "Elite Vanguard"], "Opponent": ["Silent Arbiter"]})
+            who, decision, _, picks = table.attack(["Fencing Ace", "Elite Vanguard"])
+            empty = table.draft(who, decision, [])
+            self.assertEqual(empty["available"], picks)
+            self.assertEqual(empty["allAttack"], {str(pick): [picks[0]] for pick in picks})
+            one = table.draft(who, decision, [picks[0]])
+            self.assertTrue(one["committable"])
+            self.assertEqual(one["available"], [])
+            self.assertEqual(one["unverified"], [])
+
+    def test_previews_preserve_the_record_shuffle_and_replay(self):
+        def line(preview):
+            start = engine.request(dict(cmd="start", commanders=["Marath, Will of the Wild"],
+                                        main=[[50, "Forest"], [49, "Island"]], opponents=1, seed=121, turns=4))
+            session = start["session"]
+
+            def run(cmd, **kwargs):
+                return engine.request(dict(cmd=cmd, session=session, **kwargs))
+
+            run("answer", answer=[1])
+            for name in ("Fencing Ace", "Fabled Passage"):
+                run("override", args=["create", name])
+            attacked = shuffled = False
+            record = Path(start["records"])
+            for _ in range(30):
+                reply = run("decision")
+                d = reply.get("decision")
+                if not d:
+                    break
+                if not attacked and d["kind"] == "attack":
+                    if preview:
+                        baseline = record.read_bytes()
+                        for revision, picks in enumerate(([], [1], [1]), 1):
+                            self.assertIn("outcome", run("what_if", id=d["id"], revision=revision, answer=picks))
+                        self.assertEqual(record.read_bytes(), baseline)
+                    run("answer", answer=[1])
+                    attacked = True
+                elif attacked and not shuffled and d["kind"] == "play":
+                    pick = next(i for i, label in enumerate(d["options"], 1)
+                                if label.startswith("Fabled Passage") and "Search" in label)
+                    run("answer", answer=[pick])
+                    shuffled = True
+                elif shuffled and d["kind"] == "play" and d["turn"].startswith("T3"):
+                    fork = run("fork", via="replay")
+                    try:
+                        self.assertEqual(fork["decision"]["options"], d["options"])
+                        self.assertNotIn("ids", fork)
+                        self.assertGreater(fork["replayed"], 0)
+                    finally:
+                        engine.request(dict(cmd="end", session=fork["session"]))
+                    break
+                else:
+                    run("answer", answer=CombatTable.default(d))
+            else:
+                self.fail("the game did not replay after its shuffle")
+            self.assertTrue(attacked and shuffled)
+            closed = run("end")
+            rows = [json.loads(row) for row in Path(closed["records"]).read_text().splitlines()]
+            self.assertTrue(any(row.get("t") == "fork" for row in rows))
+            # Fork ids are assigned by the server across games.
+            return [row if row.get("t") != "fork" else {k: v for k, v in row.items() if k != "session"} for row in rows]
+
+        with table_engine(table=False):
+            self.assertEqual(line(False), line(True))
 
     def test_double_strike_lifelink_and_poison_are_separate_from_life(self):
         with table_engine(), scenario() as table:

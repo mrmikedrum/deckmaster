@@ -50,17 +50,19 @@ final class CombatForecast {
         game.getCardsIn(ZoneType.Battlefield).forEach(card -> publicCards.add(card.getId()));
     }
 
-    static Result play(Game live, Player defender, List<CombatDraft.Edge> draft, boolean ahead) {
+    static Result play(Game live, Player defender, List<CombatDraft.Edge> draft, boolean ahead, boolean outcome) {
         Object limit = AITimeoutTracker.arm(System.nanoTime() + 2_000_000_000L, false);
         try {
             // A preview must neither consume the live sequence nor disclose a future live random choice.
             return SeededRandom.isolated(() -> {
-                GameCopier copier = new GameCopier(live).withStack(true);
+                GameCopier copier = new GameCopier(live).publicOnly();
                 Game game = copier.makeCopy();
                 Player seat = defender == null ? null : copier.find(defender);
                 var edges = draft.stream().map(p -> new CombatDraft.Edge(copier.find(p.card()), copier.find(p.to()))).toList();
-                return new CombatForecast(game, seat, edges).run(ahead);
+                return new CombatForecast(game, seat, edges).run(ahead, outcome);
             });
+        } catch (AITimeoutTracker.Expired expired) {
+            throw expired;
         } catch (RuntimeException error) {
             System.err.println("Combat forecast unavailable: " + error.getClass().getSimpleName());
             return new Result(false, null);
@@ -69,7 +71,18 @@ final class CombatForecast {
         }
     }
 
-    private Result run(boolean ahead) {
+    static Result onCopy(Game game, Player defender, List<CombatDraft.Edge> draft, boolean ahead, boolean outcome) {
+        try {
+            return new CombatForecast(game, defender, draft).run(ahead, outcome);
+        } catch (AITimeoutTracker.Expired expired) {
+            throw expired;
+        } catch (RuntimeException error) {
+            System.err.println("Combat forecast unavailable: " + error.getClass().getSimpleName());
+            return new Result(false, null);
+        }
+    }
+
+    private Result run(boolean ahead, boolean outcome) {
         List<Player> players = List.copyOf(game.getPlayers());
         Map<Player, Integer> life = new LinkedHashMap<>();
         Map<Player, Integer> poison = new LinkedHashMap<>();
@@ -125,10 +138,13 @@ final class CombatForecast {
                 ph.devDeclareAttackers();
                 game.getStack().unfreezeStack();
             }
+            if (!outcome) {
+                return new Result(declared, null);
+            }
             resolve();
             ph.devAdvanceToPhase(PhaseType.COMBAT_DAMAGE, this::resolve);
             resolve();
-        } catch (Unavailable | AITimeoutTracker.Expired stop) {
+        } catch (Unavailable stop) {
             return new Result(declared, null);
         }
         if (hidden || !declared) {
@@ -154,7 +170,8 @@ final class CombatForecast {
                 "creatures", creatures,
                 "damage", publicHits,
                 "assumptions", List.of("No new spells or voluntary activations.",
-                        "Forge chooses trigger options, pays declaration costs and assigns damage.",
+                        "The forecast ends if an ability goes on the stack.",
+                        "Forge pays declaration costs and assigns damage.",
                         defender == null ? "Assumes no blockers." : "Later defenders block only if required, with Forge choosing.",
                         "Random choices use a separate sample.")));
     }
@@ -194,17 +211,16 @@ final class CombatForecast {
     }
 
     private void resolve() {
-        for (int count = 0; !game.isGameOver(); count++) {
-            AITimeoutTracker.check();
-            if (hidden || count >= 64) {
-                throw new Unavailable();
-            }
+        AITimeoutTracker.check();
+        // Even whether an optional ability can be chosen can expose a hand. Stop at the stack boundary.
+        if (hidden || !game.getStack().isEmpty() || game.getStack().hasSimultaneousStackEntries()) {
+            throw new Unavailable();
+        }
+        if (!game.isGameOver()) {
             game.getAction().checkStateEffects(false, new HashSet<>());
-            game.getStack().addAllTriggeredAbilitiesToStack();
-            if (game.getStack().isEmpty() || game.isGameOver()) {
-                return;
-            }
-            game.getStack().resolveStack();
+        }
+        if (hidden || !game.getStack().isEmpty() || game.getStack().hasSimultaneousStackEntries()) {
+            throw new Unavailable();
         }
     }
 
