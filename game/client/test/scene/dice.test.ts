@@ -72,7 +72,7 @@ describe("copy-pile dice", () => {
       }
       expect(numeric).toBe(expectedTopFaces[index]);
       const actualCells = Array.from({ length: mesh.count }, (_, i) => Math.round(dieNumberOffset!.getX(i) * cols) - cols * Math.round(dieNumberOffset!.getY(i) * rows));
-      expect(actualCells).toEqual([2, 6, 7, 20, 24, 104].flatMap(diceFor).filter((d) => d.kind === (["d6", "d20", "d10"] as const)[index]).map(numberCell));
+      expect(actualCells).toEqual([2, 6, 7, 20, 24, 104].flatMap((n) => diceFor(n)).filter((d) => d.kind === (["d6", "d20", "d10"] as const)[index]).map(numberCell));
     }
     deck.dispose();
     texture.dispose();

@@ -39,15 +39,6 @@ export function mergeCombat(engine: CombatPairs | null, draft: CombatPairs | nul
 export const fighters = (c: CombatPairs | null): Set<CardId> =>
   new Set(c ? [...c.attacks.map((a) => a.attacker), ...c.blocks.map((b) => b.blocker)] : []);
 
-/** Unit ids in the fight: the attackers' and blockers' own units (the engine gives each fighter a unit of its own). */
-export function fightUnits(plans: readonly SeatPlan[], want: ReadonlySet<CardId>): Map<CardId, { unit: Unit; seat: SeatId }> {
-  const out = new Map<CardId, { unit: Unit; seat: SeatId }>();
-  for (const p of plans)
-    for (const u of p.units)
-      if (u.role === "creature") for (const id of u.members) if (want.has(id) && !out.has(id)) out.set(id, { unit: u, seat: p.seat });
-  return out;
-}
-
 // ---- lanes ------------------------------------------------------------------------------------------------------------
 
 /** Where a lane's end is: on a unit (an offset from where it rests, so it follows the unit), or a point on the table. */

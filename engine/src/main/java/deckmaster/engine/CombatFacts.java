@@ -4,6 +4,8 @@ import forge.game.Game;
 import forge.game.GameEntity;
 import forge.game.card.Card;
 import forge.game.combat.Combat;
+import forge.game.event.GameEvent;
+import forge.game.event.GameEventBlockersDeclared;
 import forge.game.phase.PhaseHandler;
 import forge.game.player.Player;
 import forge.game.zone.ZoneType;
@@ -11,6 +13,7 @@ import org.apache.commons.lang3.tuple.Pair;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -18,7 +21,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * The combat on the table, as facts kept for its life: Forge's combat ordinal in the turn, and the combat damage dealt
+ * The combat on the table, as facts kept for its life: Forge's combat ordinal, blockers declared, and combat damage dealt
  * in it, each hit with its source, its target, the defender its source was attacking when it landed, and its amount
  * after prevention, summed over the combat's damage steps (first strike and regular).
  *
@@ -45,8 +48,8 @@ final class CombatFacts {
     }
 
     /** What the request thread reads: the combat's ordinal (0 outside combat) and its hits so far. */
-    record Published(int ordinal, List<Hit> hits) {
-        static final Published NONE = new Published(0, List.of());
+    record Published(int ordinal, boolean blocksDeclared, List<Hit> hits) {
+        static final Published NONE = new Published(0, false, List.of());
 
         /** The hits summed by source, target and defender: {source, target, defender, amount}, in the order first dealt. */
         List<Map<String, Object>> damage() {
@@ -67,12 +70,13 @@ final class CombatFacts {
     }
 
     /** What a session snapshot keeps: the combat's key and its hits. */
-    record Saved(String key, int ordinal, List<Hit> hits) {
+    record Saved(String key, int ordinal, Set<Integer> declaredBlocks, Published published) {
     }
 
     // Game-thread state: the combat's key, the instances not its own or already taken, and its hits.
     private String key = "";
     private int ordinal;
+    private final Set<Integer> declaredBlocks = new HashSet<>();
     private final Set<Pair<Integer, Boolean>> known = Collections.newSetFromMap(new IdentityHashMap<>());
     private final List<Hit> hits = new ArrayList<>();
     private volatile Published published = Published.NONE;
@@ -84,13 +88,14 @@ final class CombatFacts {
 
     /** Brings the facts up to date (the game thread, on each event): a new combat starts afresh, its hits are taken as
      *  they land, and the end of combat releases them. */
-    synchronized void observe(Game game) {
+    synchronized void observe(Game game, GameEvent event) {
         Combat combat = game == null ? null : game.getCombat();
         if (combat == null) {
             if (!key.isEmpty()) {
                 key = "";
                 ordinal = 0;
                 known.clear();
+                declaredBlocks.clear();
                 hits.clear();
                 published = Published.NONE;
             }
@@ -103,9 +108,16 @@ final class CombatFacts {
             ordinal = phase.getNumCombat();
             hits.clear();
             known.clear();
+            declaredBlocks.clear();
             known.addAll(instances(game, combat));
-            published = new Published(ordinal, List.of());
-            return;
+            published = new Published(ordinal, false, List.of());
+        }
+        boolean blocksDeclared = published.blocksDeclared();
+        if (!blocksDeclared && event instanceof GameEventBlockersDeclared declared) {
+            // Forge emits this for each attacked player after their choices and costs, including zero blockers.
+            declaredBlocks.add(declared.defendingPlayer().getId());
+            blocksDeclared = game.getPlayers().stream().filter(combat::isPlayerAttacked)
+                    .allMatch(p -> declaredBlocks.contains(p.getId()));
         }
         boolean more = false;
         for (Pair<Integer, Boolean> dmg : instances(game, combat)) {
@@ -122,14 +134,14 @@ final class CombatFacts {
             hits.add(new Hit(source.getId(), Entity.of(lki.getRight()), defender, dmg.getLeft()));
             more = true;
         }
-        if (more) {
-            published = new Published(ordinal, List.copyOf(hits));
+        if (more || blocksDeclared != published.blocksDeclared()) {
+            published = new Published(ordinal, blocksDeclared, List.copyOf(hits));
         }
     }
 
     /** The facts as a session snapshot keeps them (the game is parked: called between events). */
     synchronized Saved save() {
-        return new Saved(key, ordinal, List.copyOf(hits));
+        return new Saved(key, ordinal, Set.copyOf(declaredBlocks), published);
     }
 
     /** Back to a snapshot's facts in the game just restored: every instance there now is known (its hits are already in
@@ -138,13 +150,15 @@ final class CombatFacts {
         key = saved.key();
         ordinal = saved.ordinal();
         hits.clear();
-        hits.addAll(saved.hits());
+        hits.addAll(saved.published().hits());
+        declaredBlocks.clear();
+        declaredBlocks.addAll(saved.declaredBlocks());
         known.clear();
         Combat combat = game.getCombat();
         if (combat != null) {
             known.addAll(instances(game, combat));
         }
-        published = key.isEmpty() ? Published.NONE : new Published(ordinal, List.copyOf(hits));
+        published = saved.published();
     }
 
     /** Every damage instance this turn Forge holds where a combat's could be: on players, on what is on the battlefield,

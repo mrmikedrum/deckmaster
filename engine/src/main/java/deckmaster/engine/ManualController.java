@@ -421,12 +421,82 @@ public class ManualController extends PlayerControllerAi {
         }
         PhaseHandler ph = game.getPhaseHandler();
         if (ph.isPlayerTurn(getPlayer())) {
-            return ph.getPhase().isMain();
+            return ph.getPhase().isMain() || combatStop(ph);
         }
         // At a table, where the others act: when this player is attacked, and at the end of the turn just before
         // its own, the moments to use what it held up (removal for an attacker, a flash creature, a draw spell).
         return attacked() || session.atTable() && ph.is(PhaseType.END_OF_TURN)
                 && game.getNextPlayerAfter(ph.getPlayerTurn()).equals(getPlayer());
+    }
+
+    /**
+     * A person's own combat, through a client: beginning of combat (the client can merge that stop
+     * with an available attack: see {@link #attackAhead}), and once they have attacked, after attackers and after blockers are
+     * declared. Each is a decision only when there is something to do there (see chooseSpellAbilityToPlay).
+     */
+    private boolean combatStop(PhaseHandler ph) {
+        if (!session.watching) {
+            return false;
+        }
+        if (ph.is(PhaseType.COMBAT_BEGIN)) {
+            return true;
+        }
+        Combat combat = getGame().getCombat();
+        return (ph.is(PhaseType.COMBAT_DECLARE_ATTACKERS) || ph.is(PhaseType.COMBAT_DECLARE_BLOCKERS))
+                && combat != null && !combat.getAttackers().isEmpty();
+    }
+
+    /** One legal attack: a creature and a defender it may attack. */
+    private record AttackPair(Card creature, GameEntity defender) {
+    }
+
+    /** Every legal attack against the combat's defenders, creature by creature: what the attack decision lists. */
+    private List<AttackPair> attackPairs(Combat combat) {
+        List<AttackPair> pairs = new ArrayList<>();
+        for (Card creature : getPlayer().getCreaturesInPlay()) {
+            for (GameEntity defender : combat.getDefenders()) {
+                if (CombatUtil.canAttack(creature, defender)) {
+                    pairs.add(new AttackPair(creature, defender));
+                }
+            }
+        }
+        return pairs;
+    }
+
+    /** An attack pair as a client reads it: the creature, and the player or permanent it would attack. */
+    private Map<String, Object> attackRef(AttackPair pair) {
+        Map<String, Object> ref = ref(pair.creature());
+        if (pair.defender() instanceof Card permanent) {
+            ref.put("to", permanent.getId());
+            Player defending = permanent.isBattle() ? permanent.getProtectingPlayer() : permanent.getController();
+            if (defending != null) {
+                ref.put("defending", defending.getName());
+            }
+        } else {
+            ref.put("to", pair.defender().getName());
+        }
+        return ref;
+    }
+
+    /**
+     * At a person's beginning of combat with an empty stack: the attack decision that follows a pass, previewed, so
+     * the client can take the attack at this stop and answer that decision when it is asked. Null anywhere else.
+     */
+    private Map<String, Object> attackAhead() {
+        Game game = getGame();
+        if (!session.watching || !session.myTurn() || !game.getStack().isEmpty()
+                || !game.getPhaseHandler().is(PhaseType.COMBAT_BEGIN)) {
+            return null;
+        }
+        List<Map<String, Object>> refs = new ArrayList<>();
+        attackPairs(new Combat(getPlayer())).forEach(pair -> refs.add(attackRef(pair)));
+        if (refs.isEmpty()) {
+            return null;
+        }
+        Map<String, Object> ahead = new LinkedHashMap<>();
+        ahead.put("kind", "attack");
+        ahead.put("refs", refs);
+        return ahead;
     }
 
     /** At a table, another player's declare-attackers step with creatures attacking this player. */
@@ -477,7 +547,9 @@ public class ManualController extends PlayerControllerAi {
             // Optional mana controls are not a reason to stop an otherwise empty priority
             // window. Keep them available in our main phase and during watched opponent actions.
             boolean manaOnly = playable.stream().allMatch(SpellAbility::isManaAbility);
-            boolean emptyPriority = manaOnly && (!session.myTurn() || !getGame().getStack().isEmpty());
+            // In a person's own combat steps too: those stops are for something to do, never for mana alone.
+            boolean emptyPriority = manaOnly && (!session.myTurn() || !getGame().getStack().isEmpty()
+                    || combatStop(getGame().getPhaseHandler()));
             if ((playable.isEmpty() || emptyPriority) && !reasking && !watched) {
                 // a later decision with nothing played before it (an attack, blocks once attackers are declared) is
                 // looked ahead on from a copy made here
@@ -498,7 +570,8 @@ public class ManualController extends PlayerControllerAi {
                 if (sa.isManaAbility()) { ref.put("mana", true); }
                 refs.add(ref);
             });
-            Decision decision = new Decision("play", session.turnLabel(), "", options, details, 1, 1, false, session.myTurn(), refs);
+            Decision decision = new Decision("play", session.turnLabel(), "", options, details, 1, 1, false, session.myTurn(), refs)
+                    .withAhead(attackAhead());
             session.checkpoint(reasking);
             List<SpellAbility> aiPick = new ArrayList<>();
             List<Integer> answer;
@@ -1220,25 +1293,17 @@ public class ManualController extends PlayerControllerAi {
         List<Card> creatures = new ArrayList<>();
         List<GameEntity> defenders = new ArrayList<>();
         List<String> options = new ArrayList<>();
-        for (Card creature : attacker.getCreaturesInPlay()) {
-            for (GameEntity defender : combat.getDefenders()) {
-                if (CombatUtil.canAttack(creature, defender)) {
-                    creatures.add(creature);
-                    defenders.add(defender);
-                    options.add(cardLabel(creature) + " -> " + Labels.entity(defender, getPlayer()));
-                }
-            }
+        List<Map<String, Object>> refs = new ArrayList<>();
+        for (AttackPair pair : attackPairs(combat)) {
+            creatures.add(pair.creature());
+            defenders.add(pair.defender());
+            options.add(cardLabel(pair.creature()) + " -> " + Labels.entity(pair.defender(), getPlayer()));
+            refs.add(attackRef(pair));
         }
         if (options.isEmpty()) {
             return;
         }
         boolean[] declared = {false};
-        List<Map<String, Object>> refs = new ArrayList<>();
-        for (int i = 0; i < creatures.size(); i++) {
-            Map<String, Object> ref = ref(creatures.get(i));
-            ref.put("to", defenders.get(i) instanceof Card walker ? walker.getId() : defenders.get(i).getName());
-            refs.add(ref);
-        }
         List<Integer> picks = ask("attack", "attackers, at most one defender each", options, null, 0, options.size(), false, () -> {
             super.declareAttackers(attacker, combat);
             declared[0] = true;

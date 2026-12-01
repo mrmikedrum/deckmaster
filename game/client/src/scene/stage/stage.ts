@@ -6,7 +6,7 @@
 // Pure: no three.js, no clock; the three.js view draws what `show` returns.
 import type { TableModel } from "../../model";
 import type { CardId } from "../../protocol";
-import type { Rect, TablePlan, V3 } from "../../layout";
+import type { TablePlan, V3 } from "../../layout";
 import type { SeatId } from "../../model";
 import type { Ms } from "../../play";
 import { faceKey, materials, motion } from "../../theme";
@@ -30,7 +30,7 @@ import type { Measure } from "./labels";
 import type { Pace } from "./motion";
 import { retitle } from "./piles";
 import type { DrawnPiece } from "./pick";
-import { aimPath } from "./aims";
+import { aimPath, reachPath } from "./aims";
 import { atPlate, quadScreenPose, siftRoll } from "./poses";
 import { tableFocusKey } from "./types";
 import type {
@@ -39,7 +39,7 @@ import type {
   BoltView,
   Description,
   FlightPlan,
-  FocusGround,
+  Guide,
   HighlightLook,
   HighlightTone,
   LaneView,
@@ -56,7 +56,6 @@ import type {
   StrikeView,
 } from "./types";
 
-const NONE: ReadonlySet<string> = new Set();
 /** How long a card takes to step out of the light, or back. */
 const HIGHLIGHT_MS = materials.highlight.ms;
 /** How long a bolt strikes (h.js: out after 500 ms). */
@@ -157,11 +156,11 @@ export class Stage {
   private readonly stackUps = new Map<string, boolean>();
   /** The stack's scrim easing toward the description's: where it set off from, when, and to what. */
   private scrimFade = { from: 0, to: 0, at: 0 as Ms };
-  /** The clash's calm ground easing in and out with its scrim (0..1), and the last rect it covered. */
-  private groundFade = { from: 0, to: 0, at: 0 as Ms };
-  private groundRect: Rect | null = null;
-  private groundView: FocusGround | null = null;
   /** Each piece stepping out of the light or back (its meaning kept while it steps back), and the look last asked for. */
+  /** A creature being dragged to what it attacks (the frame's `guide`), and each dragged piece's arc colours. */
+  private guide: Guide | null = null;
+  private frameModel: TableModel | null = null;
+  private readonly guideColours = new Map<string, readonly string[]>();
   private readonly hlFade = new Map<string, { from: number; to: number; at: Ms; tone: HighlightTone }>();
   private hlLook: HighlightLook = { dim: 0, lift: 0, flat: 0, halo: 0 };
 
@@ -200,6 +199,8 @@ export class Stage {
       this.backlog.push(set, t);
       this.lastSeq = set.seq;
     }
+    this.guide = frame.guide ?? null;
+    this.frameModel = frame.model;
     const latest = this.describe(frame);
     // Cards the chrome holds whose sets wait: taken by a cut (or a collapse) rather than played, they are handed off.
     const holding = this.holding(frame);
@@ -246,6 +247,25 @@ export class Stage {
       ambient: !reduced && (view.lanes.length > 0 || view.aims.length > 0 || this.ambientPieces()),
     };
     return { report, view };
+  }
+
+  /**
+   * An attack's arc, straight from its creature to what it attacks (a spell's arc is routed round the table from the
+   * stack's place, which from a creature in my row reads as coming from another card). Onto a player it lands on the
+   * table just under that seat's nameplate, as the plan places it on screen (the plate itself is the chrome's, at the
+   * screen's edge); onto a permanent, on the middle of its piece.
+   */
+  private beamPath(from: Sample, to: string, onto: "card" | "plate" | "spell"): V3[] | null {
+    if (!this.plan || onto === "spell") return null;
+    if (onto === "card") {
+      const at = this.actors.get(to)?.actor.now;
+      return at ? reachPath(this.plan.projector, from, { x: at.pos.x, y: at.pos.y + at.lift + 0.25 * at.s, z: at.pos.z }) : null;
+    }
+    const g = this.plan.hits.groups.find((x) => x.kind === "plate" && `plate:${x.seat}` === to);
+    if (!g) return null;
+    const xs = g.quad.map((p) => p.x), ys = g.quad.map((p) => p.y);
+    const x = (Math.min(...xs) + Math.max(...xs)) / 2, y = Math.max(...ys) + 6;
+    return reachPath(this.plan.projector, from, this.plan.projector.onTable(x, y, 0));
   }
 
   /** The table's description for a frame: the last one again when nothing it is made from changed (most frames). */
@@ -720,12 +740,37 @@ export class Stage {
     const strikes = this.strikes.filter((x) => this.actors.has(x.plate));
     // Each aim between where its two pieces are now, once its spell has landed on the stack (held dark while it flies in).
     const aims: AimView[] = [];
+    const guided = new Set<string>();
+    this.guideColours.clear();
+    for (const card of this.guide?.cards ?? []) {
+      const at = this.desc?.home.get(card);
+      if (!at || this.desc?.pieces.get(at)?.kind !== "unit") continue;
+      guided.add(at);
+      const c = this.frameModel?.cards.get(card);
+      if (c && !this.guideColours.has(at)) this.guideColours.set(at, c.face.colors.length ? c.face.colors : c.face.produces);
+    }
     for (const a of this.desc?.aims ?? []) {
       const f = this.actors.get(a.from),
         to = this.actors.get(a.to);
-      if (!f || !to || !this.plan || f.actor.moving() || (f.piece.needsMembers && !f.shown.length)) continue;
+      if (!f || !to || !this.plan || (f.actor.moving() && !a.live) || (f.piece.needsMembers && !f.shown.length)) continue;
+      // (a creature dragged off its target shows only the arc that follows the finger)
+      if (a.live && guided.has(a.from)) continue;
       const up = f.piece.draw.t === "stack" && f.piece.draw.up;
-      aims.push({ id: a.id, points: aimPath(this.plan.projector, f.actor.now, to.actor.now, a.onto, up), colours: a.colours, faint: a.faint, flare: a.onto === "card" });
+      const points = a.raised ? reachPath(this.plan.projector, f.actor.now, null) : (a.live ? this.beamPath(f.actor.now, a.to, a.onto) : null) ?? aimPath(this.plan.projector, f.actor.now, to.actor.now, a.onto, up);
+      aims.push({ id: a.id, points, colours: a.colours, faint: a.faint, flare: !a.raised && (a.onto === "card" || !!a.live), ...(a.live ? { bold: true } : {}) });
+    }
+    // A creature being dragged to what it attacks: its arc reaches for the finger, or lands on what a drop would attack.
+    const g = this.guide;
+    if (g && this.plan && this.desc) {
+      const over = g.over === null ? undefined : "seat" in g.over ? `plate:${g.over.seat}` : this.desc.home.get(g.over.card);
+      const to = over === undefined ? undefined : this.actors.get(over);
+      for (const piece of guided) {
+        const f = this.actors.get(piece);
+        if (!f) continue;
+        const onto = g.over && "seat" in g.over ? "plate" : "card";
+        const points = to && over ? (this.beamPath(f.actor.now, over, onto) ?? aimPath(this.plan.projector, f.actor.now, to.actor.now, onto, false)) : reachPath(this.plan.projector, f.actor.now, this.plan.projector.onTable(g.at.x, g.at.y, 0));
+        aims.push({ id: `beam:${piece}>drag`, points, colours: this.guideColours.get(piece) ?? [], faint: !to, flare: true, bold: true });
+      }
     }
     return {
       actors,
@@ -736,8 +781,6 @@ export class Stage {
       aims,
       tableTone: this.desc?.tableTone ?? 1,
       scrim: this.scrimTo(this.desc?.scrim ?? 0, t),
-      ground: this.groundAt(t),
-      aloft: this.desc?.aloft ?? NONE,
       above,
       drawn,
       now: t,
@@ -749,30 +792,6 @@ export class Stage {
    * cuts). */
   private scrimAt(t: Ms): number {
     const f = this.scrimFade;
-    const ms = f.to > f.from ? SCRIM.inMs : SCRIM.outMs;
-    if (this.reduced || f.from === f.to || t - f.at >= ms) return f.to;
-    const k = Math.max(0, (t - f.at) / ms);
-    return f.from + (f.to - f.from) * (1 - (1 - k) * (1 - k));
-  }
-
-  /** The clash's ground at `t`: in and out with its scrim, at the theme's tone. */
-  private groundAt(t: Ms): FocusGround | null {
-    const r = this.desc?.ground ?? null;
-    if (r) this.groundRect = r;
-    const target = r ? 1 : 0;
-    if (target !== this.groundFade.to) this.groundFade = { from: this.groundK(t), to: target, at: t };
-    const k = this.groundK(t), g = this.groundRect, G = materials.shade.ground;
-    if (k <= 0 || !g) return null;
-    const u = this.plan ? Math.min(this.plan.viewport.w / 1180, this.plan.viewport.h / 820) : 1;
-    // The same ground object while its bounds and opacity hold: nothing is made per frame at rest.
-    const v = this.groundView, alpha = G.alpha * k, feather = G.feather * u;
-    if (v && v.l === g.left && v.t === g.top && v.r === g.right && v.b === g.bottom && v.alpha === alpha && v.feather === feather) return v;
-    return (this.groundView = { l: g.left, t: g.top, r: g.right, b: g.bottom, feather, colour: G.colour, alpha });
-  }
-
-  /** How far the ground has come in at `t` (0..1), eased as the scrim is. */
-  private groundK(t: Ms): number {
-    const f = this.groundFade;
     const ms = f.to > f.from ? SCRIM.inMs : SCRIM.outMs;
     if (this.reduced || f.from === f.to || t - f.at >= ms) return f.to;
     const k = Math.max(0, (t - f.at) / ms);

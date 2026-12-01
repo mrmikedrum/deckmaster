@@ -113,6 +113,7 @@ export const StackItemSchema = v.object({
 export const CombatSchema = v.object({
   /** Forge's ordinal of this combat in its turn (1 for the first); null from an engine that does not say. */
   ordinal: v.nullish(count, null),
+  blocksDeclared: v.nullish(v.boolean(), null),
   /** defender: a player's name, a planeswalker's or battle's card id, or null. blocked: Forge's verdict (it stays true
    *  when the blockers leave, and turns false when an effect unblocks); null from an engine that does not say. */
   attackers: v.array(
@@ -206,7 +207,7 @@ export const ChoiceRefSchema = v.object({
 /** pay: the mana ability's source; `repeats` when its cost does not tap it, so the same option may be picked again (one
  *  activation each: Workhorse's counters). */
 export const PayRefSchema = v.object({ ...ChoiceRefSchema.entries, repeats: flag });
-export const AttackRefSchema = v.object({ card: cardId, to: cardOrPlayer });
+export const AttackRefSchema = v.object({ card: cardId, to: cardOrPlayer, defending: v.optional(playerName) });
 export const BlockRefSchema = v.object({ card: cardId, blocks: cardId });
 
 const common = {
@@ -276,8 +277,15 @@ export const ModeSchema = finish(v.object({ kind: v.literal("mode"), ...common }
 export const ConfirmSchema = finish(v.object({ kind: v.literal("confirm"), ...common }));
 /** Put every option in order: the answer lists all of them. */
 export const OrderSchema = finish(v.object({ kind: v.literal("order"), ...common }));
-/** Option 1 is "pass". */
-export const PlaySchema = finish(v.object({ kind: v.literal("play"), ...common, refs: v.array(PlayRefSchema) }));
+/**
+ * A decision the engine will ask next if this stop is passed with nothing done, previewed so its answer can be stated
+ * now (play `intent.ts`): its kind and its refs as that decision will list them. Only the engine says what is legal.
+ */
+export const AheadSchema = v.object({ kind: v.literal("attack"), refs: v.array(AttackRefSchema) });
+/** Option 1 is "pass". `ahead`: the stop is merged with the decision that follows it. */
+export const PlaySchema = finish(
+  v.object({ kind: v.literal("play"), ...common, refs: v.array(PlayRefSchema), ahead: v.nullish(AheadSchema, null) }),
+);
 export const PaySchema = finish(v.object({ kind: v.literal("pay"), ...common, refs: v.array(PayRefSchema) }));
 export const TargetsSchema = finish(
   v.object({ kind: v.literal("targets"), ...common, refs: v.array(ChoiceRefSchema) }),

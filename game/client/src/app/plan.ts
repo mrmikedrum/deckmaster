@@ -10,7 +10,7 @@ import type { TableModel } from "../model";
 import type { BoardCues } from "../play";
 import type { CardId, Decision } from "../protocol";
 import type { AppState } from "./state";
-import { blockedOf } from "./clash";
+import { blockedOf } from "./combat";
 import { stackKeyOf, tableTop } from "./focus";
 
 /** The chrome's mode for layout's reservations: the mulligan puts the hand away, a sheet too (a pile, a seat's spread). */
@@ -35,7 +35,7 @@ function pairsKey(cues: BoardCues): string {
 
 function keyOf(model: TableModel, s: AppState, mode: ChromeMode, pairs: string, settling: boolean, d: DecisionFacts): string {
   const { w, h, safe } = s.viewport;
-  return `${model.gen}|${model.rev}|${w}x${h}|${safe.top},${safe.right},${safe.bottom},${safe.left}|${mode}|${pairs}|${asideOf(s) ? "aside" : ""}|${stackHeldOf(s, model) ? "held" : ""}|${blockedOf(model).join(",")}|${d.kind ?? ""}:${d.options.join(",")}:${d.draft.join(",")}|${settling ? "settling" : ""}`;
+  return `${model.gen}|${model.rev}|${w}x${h}|${safe.top},${safe.right},${safe.bottom},${safe.left}|${mode}|${pairs}|${stackHeldOf(s, model) ? "held" : ""}|${blockedOf(model).join(",")}|${d.kind ?? ""}:${d.options.join(",")}:${d.draft.join(",")}|${settling ? "settling" : ""}`;
 }
 
 /**
@@ -46,26 +46,20 @@ function keyOf(model: TableModel, s: AppState, mode: ChromeMode, pairs: string, 
 export function decisionFactsOf(d: Decision | null, cues: BoardCues): DecisionFacts {
   if (!d) return NO_DECISION;
   const options = new Set<CardId>();
-  for (const r of ("refs" in d ? (d.refs as readonly unknown[]) : []) ?? []) {
-    const ref = r as { readonly card?: CardId | null; readonly blocks?: CardId };
+  // (a stop merged with the attack offers the attack's own pairs too: its attackers and what they may attack)
+  const ahead = d.kind === "play" && d.ahead ? d.ahead.refs : [];
+  for (const r of [...(("refs" in d ? (d.refs as readonly unknown[]) : []) ?? []), ...ahead]) {
+    const ref = r as { readonly card?: CardId | null; readonly blocks?: CardId; readonly to?: string | number };
     if (ref.card != null) options.add(ref.card);
     // (a block names both ends: the attacker is as much a choice as the blocker, so twins of it stand apart)
     if (ref.blocks != null) options.add(ref.blocks);
+    // (and an attack's target that is a permanent is a choice as its attacker is: it steps out of a fold to be aimed at)
+    if (typeof ref.to === "number") options.add(ref.to as CardId);
   }
-  const draft = d.kind === "attack" ? (cues.combat?.attacks.map((a) => a.attacker) ?? []) : [];
-  return { kind: d.kind, options: [...options].sort((a, b) => a - b), draft };
+  const declaring = !!cues.declare && !cues.declare.waiting;
+  const draft = declaring ? (cues.combat?.attacks.map((a) => a.attacker) ?? []) : [];
+  return { kind: declaring ? "attack" : d.kind, options: [...options].sort((a, b) => a - b), draft };
 }
-
-/** The order the clash first stood its attackers in, kept for the combat (so no column jumps as the table replans). */
-function ordered(s: AppState): AppState {
-  const g = s.plan?.gathering;
-  const c = s.focus.combat;
-  if (!c || c.order.length || !g?.focus) return s;
-  return { ...s, focus: { ...s.focus, combat: { ...c, order: [...g.wings.flatMap((w) => w.columns.flatMap((col) => col.attackers)), ...g.more] } } };
-}
-
-/** The clash set aside: the combat takes the table form until it ends. */
-const asideOf = (s: AppState): boolean => s.focus.aside.some((e) => e.layer === "clash");
 
 /**
  * The stack held up as the table's focus: its layer is the topmost table layer, or a new item is about to bring it up
@@ -75,7 +69,8 @@ const asideOf = (s: AppState): boolean => s.focus.aside.some((e) => e.layer === 
 export function stackHeldOf(s: AppState, model: TableModel): boolean {
   if (!model.stack.length) return false;
   if (stackKeyOf(model) !== s.focus.stackKey) return true;
-  return tableTop(s.focus)?.layer === "stack";
+  const top = tableTop(s.focus)?.layer;
+  return top === "stack" || top === "clash";
 }
 
 export interface Replanned {
@@ -99,7 +94,7 @@ export function replan(s: AppState, cues: BoardCues, settling = false): Replanne
   const involved = drafted(cues);
   const decision = decisionFactsOf(s.session.decision, cues);
   const key = keyOf(model, s, mode, pairsKey(cues), settling, decision);
-  if (key === s.planKey) return { state: ordered(s), error: null };
+  if (key === s.planKey) return { state: s, error: null };
   try {
     const plan = planTable(
       tableInputOf(model, {
@@ -110,16 +105,16 @@ export function replan(s: AppState, cues: BoardCues, settling = false): Replanne
         settling,
         involved: new Set(involved),
         combat: cues.combat,
-        ...(asideOf(s) ? { combatForm: "table" as const } : {}),
+        // (what my attack may be aimed at steps out of its pile to be tapped or dragged onto)
+        ...(cues.declare?.targets.cards.size ? { aimed: cues.declare.targets.cards } : {}),
         ...(blockedOf(model).length ? { blocked: new Set(blockedOf(model)) } : {}),
-        ...(s.focus.combat?.order.length ? { order: s.focus.combat.order } : {}),
         // Every opponent's leaf is the arrangement engine's (docs/game-arrangement-engine.md, steps 6 and 8): its
         // memory rides in the layout memory like any seat's.
         engine: { decision },
         stackHeld: stackHeldOf(s, model),
       }),
     );
-    return { state: ordered({ ...s, plan, planKey: key, layoutMemory: plan.memory, reserve: plan.reserve }), error: null };
+    return { state: { ...s, plan, planKey: key, layoutMemory: plan.memory, reserve: plan.reserve }, error: null };
   } catch (e) {
     return { state: { ...s, plan: null, planKey: key, reserve }, error: e instanceof Error ? e.message : String(e) };
   }

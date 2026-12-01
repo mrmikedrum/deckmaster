@@ -350,6 +350,7 @@ function arrangeNow(input: ArrangeInput, state: string): ArrangeResult {
     home: new Map(cand.units.flatMap((x) => [...x.members, ...x.dressing].map((id) => [id, x.id] as const))),
     pages: null,
     attention: cand.attention,
+    importance: cand.importance,
     seat: policy.seat ? policy.seat(cand.drafts, ctx) : null,
     used: cand.used,
     report: { edits: cand.edits, candidates, audits, policyInvalid: invalid, violations: cand.violations, poses },
@@ -1022,6 +1023,7 @@ interface Candidate {
   readonly paint: PaintItem[];
   readonly targets: PickTarget[];
   readonly attention: Attention[];
+  readonly importance: ReadonlyMap<CardId, number>;
   readonly violations: ArrViolation[];
   /** Cards no place could hold: acting, the commander or a retyped card (past every place), or anything else. */
   readonly unplaced: { readonly actors: CardId[]; readonly other: CardId[] };
@@ -1224,6 +1226,7 @@ function place(input: ArrangeInput, policy: Policy, ctx: PolicyCtx, bands: reado
     paint,
     targets,
     attention,
+    importance: groupImp,
     violations,
     unplaced: { actors: [...new Set(actors)].sort((a, b) => a - b), other: [...new Set(other)].sort((a, b) => a - b) },
     bandOfUnit,

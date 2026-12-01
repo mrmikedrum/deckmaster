@@ -130,7 +130,7 @@ final class Recorder {
         }
         // The combat's facts are taken here, on the game thread, as they happen (a hit stays counted when its source or
         // target leaves), and released when the combat ends.
-        session.combatFacts.observe(session.game);
+        session.combatFacts.observe(session.game, event);
         // Another player acting is what a copy fork made earlier can't reproduce (in a fork they pass).
         if (event instanceof GameEventLandPlayed land && !isPilot(land.player())
                 || event instanceof forge.game.event.GameEventSpellAbilityCast cast && cast.si() != null

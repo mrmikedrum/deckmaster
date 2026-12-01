@@ -26,6 +26,29 @@ const upOf = (s: Sample): V3 => v3(0, Math.cos(s.rx), Math.sin(s.rx));
 const lifted = (s: Sample): V3 => v3(s.pos.x, s.pos.y + s.lift, s.pos.z);
 
 /**
+ * An arc with nothing to land on yet, for an attack being declared. `to` null: a creature picked up raises a short arc
+ * out of its own top that curls over, waiting to be aimed. Otherwise a creature being dragged: up from behind its card
+ * and over to a point on the table under the finger.
+ */
+export function reachPath(proj: Projector, from: Sample, to: V3 | null): V3[] {
+  const U = v3(0, Math.cos(proj.pitch), -Math.sin(proj.pitch));
+  const sp = lifted(from), toMe = norm(sub(proj.eye, sp)), s = from.s;
+  const top = add(add(sp, scaled(upOf(from), 0.5 * CH * s)), scaled(toMe, -0.05));
+  let curve: (k: number) => V3;
+  if (to === null) {
+    const crest = add(top, scaled(U, 0.55 * s)), tip = add(add(top, scaled(U, 0.4 * s)), v3(0.22 * s, 0, 0));
+    curve = bezier(top, add(top, scaled(U, 0.4 * s)), add(crest, v3(0.2 * s, 0, 0)), tip);
+  } else {
+    const start = add(sp, scaled(toMe, -0.25));
+    const span = Math.hypot(to.x - sp.x, to.z - sp.z);
+    const rise = Math.max(0.5, Math.min(1.6, 0.35 * span + 0.4));
+    const land = v3(to.x, to.y + 0.02, to.z);
+    curve = bezier(start, add(start, scaled(U, rise + 0.5 * CH * s)), add(land, scaled(U, rise)), land);
+  }
+  return Array.from({ length: AIM_POINTS + 1 }, (_, i) => curve(i / AIM_POINTS));
+}
+
+/**
  * The arc's points from a stack card at `from` to `to`, a card (`card`), a plaque (`plate`) or a spell on the stack
  * (`spell`). `up`: the stack is the table's focus (it stands high: the arc leaves from lower down its card).
  */

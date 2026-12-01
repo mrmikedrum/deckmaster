@@ -24,12 +24,8 @@ import { PLATE_S } from "./geometry";
 import { S_TABLE } from "./arrange/scale";
 import { posed } from "./arrange/solver";
 import { attachmentRoots } from "./arrange/card";
-import { DUEL_ROW, combatFormOf, gathering } from "./arrange/gathering";
-import type { CombatForm, Gathering } from "./arrange/gathering";
-
-/** The clash's cards are reached over the whole table, the plates' table groups too (the plates themselves are chrome,
- *  over the canvas, and take their own taps first). */
-const FOCUS_ORDER = 2e6;
+import { DUEL_ROW, gathering } from "./arrange/gathering";
+import type { Gathering } from "./arrange/gathering";
 
 // Planning the table: every seat on the arrangement engine (each opponent's leaf, my side), plates, the stack at rest,
 // the combat's gathering, and what a tap can reach.
@@ -80,15 +76,10 @@ export interface TableInput {
    *  reached. Absent: the stack rests in the middle, set aside, and the mats part for it. */
   readonly stackHeld?: boolean;
   readonly template?: TableTemplate;
-  /** Attacks and blocks (the engine's, or a draft over them): the gathering stands them in the clash or as duels. */
+  /** Attacks and blocks (the engine's, or a draft over them): blocked fights between opponents can stand in the middle. */
   readonly combat?: CombatPairs | null;
-  /** How the combat is shown: the clash, or the table form (the app's, when the clash is set aside). Absent: the form the
-   *  combat takes by itself (`combatFormOf`). */
-  readonly combatForm?: CombatForm;
   /** Attackers that have had a blocker this combat (the app remembers them): one whose blockers left stays blocked. */
   readonly blocked?: ReadonlySet<CardId>;
-  /** The clash's attackers in the order it first stood them: no column jumps during a combat. */
-  readonly order?: readonly CardId[];
   /** Every seat as the arrangement engine is given it: each opponent's leaf and my side (`tableInputOf` builds it). */
   readonly engine: EngineInput;
 }
@@ -152,9 +143,9 @@ export interface TablePlan {
   readonly combat: CombatPairs | null;
   /** Attackers blocked at some point this combat (the app's memory): a lane never runs from one to its defender. */
   readonly blocked: ReadonlySet<CardId>;
-  /** How it is shown: the clash's columns, wings and area, or the table form's wings (for the plates' tallies). */
+  /** The table's duels and the plates' tallies. */
   readonly gathering: Gathering | null;
-  /** My field row's tops on screen (px), as drawn (a parting slides them toward me): the clash stops above them. */
+  /** My field row's tops on screen, after any parting. */
   readonly fieldTop: number;
   /** The arrangement engine's plan of each opponent's leaf at rest. */
   readonly leaves: ReadonlyMap<SeatId, LeafPlan>;
@@ -165,7 +156,7 @@ export interface TablePlan {
    * own `away` by this much to open the middle for duels or the stack (§5.3). Its units are the rest plan's.
    */
   readonly part: number;
-  /** A fight between opponents whose duels do not fit the middle, however far the mats part: the app raises the clash. */
+  /** A fight between opponents whose duels do not fit the middle, so its fighters stay home. */
   readonly crowded: boolean;
   /** The decision up, as the focus sheets read it: what it offers, and whether it is choosing cards (not priority). */
   readonly decision: { readonly offered: ReadonlySet<CardId>; readonly choosing: boolean };
@@ -222,26 +213,20 @@ export function planTable(input: TableInput): TablePlan {
   const area = tapArea(reserve);
   const u = designUnit(vp);
   const tapped = new Set(input.seats.flatMap((x) => x.board.cards.filter((c) => c.tapped).map((c) => c.id)));
-  // My field row's tops, before anything leaves it: the clash stands above them.
+  // My field row's tops before any parting.
   const fieldTop = openMiddle(tpl, projector, plans, u).b * u + 10 * u;
   const cards = new Map(input.seats.flatMap((x) => x.board.cards.map((c) => [c.id, c] as const)));
   const seatOf = (id: CardId) => input.seats.find((x) => x.board.cards.some((c) => c.id === id))?.seat;
   let roots: ReturnType<typeof attachmentRoots> | undefined;
-  let form = input.combatForm ?? combatFormOf(combat, input.seats[0]!.seat, seatOf, input.blocked);
-  const gatherIn = (ps: readonly SeatPlan[], f: typeof form, duels: { foot: number; mid: number } | undefined) =>
+  const gatherIn = (ps: readonly SeatPlan[], duels: { foot: number; mid: number } | undefined) =>
     gathering({
       combat: combat!,
       plans: ps,
-      perspective: input.seats[0]!.seat,
       projector,
-      reserve,
-      u: u,
-      form: f,
-      fieldTop,
+      u,
       power: (id) => cards.get(id)?.power ?? null,
       twin: (id) => cards.get(id)?.sig ?? String(id),
       ...(input.blocked ? { blocked: input.blocked } : {}),
-      ...(input.order ? { order: input.order } : {}),
       tapped: (id) => tapped.has(id),
       attachedTo: (id) => (roots ??= attachmentRoots([...cards.values()])).get(id),
       ...(duels ? { duels } : {}),
@@ -252,10 +237,10 @@ export function planTable(input: TableInput): TablePlan {
   const room = partRoom(input, tpl, projector, plans, leaves, drawn, reserve.safe);
   let part = 0, duels: typeof row | undefined, crowded = false;
   // Duels are fights between opponents: my cards in the middle at table size are under my floor, so a fight I am in,
-  // its clash set aside, stays home.
+  // stays home.
   const mineFight = [...fight].some((id) => seatOf(id) === input.seats[0]!.seat);
-  if (combat && fight.size && form === "table" && combat.blocks.length && !mineFight) {
-    const g0 = gatherIn(plans, "table", row);
+  if (combat && fight.size && combat.blocks.length && !mineFight) {
+    const g0 = gatherIn(plans, row);
     if (g0.duels) {
       const away = new Set(g0.plans.flatMap((p) => p.units.filter((un) => un.fighting).flatMap((un) => [...un.members, ...un.dressing])));
       const d = room.row(g0.duels.r - g0.duels.l, row.mid, g0.duels.t - DUEL_ROW.clear * u, away, myDrop);
@@ -263,8 +248,6 @@ export function planTable(input: TableInput): TablePlan {
       if (d !== null) [part, duels] = [d.part, { ...row, foot: row.foot + myDrop(d.part), mid: d.mid }];
       else {
         crowded = true;
-        // All or nothing: duels that do not fit raise the clash, unless the app has set it aside (everyone home, lit).
-        if (!input.combatForm) form = "clash";
       }
     }
   }
@@ -275,28 +258,17 @@ export function planTable(input: TableInput): TablePlan {
   if (part) for (const k of drawn) plans[k] = leafSeat(k, part);
   if (part && mineDrawn) plans[0] = mineSeatAt(part);
   // The composed table, as the scene draws it: every seat (cards acting where they stand), the stack set aside in the
-  // open middle the pages leave (so it moves when they do), and the fight: the clash over it all, or at home.
+  // open middle the pages leave, and the combat at home or as duels.
   const compose = () => {
-    const gathered = combat && fight.size ? gatherIn(plans, form, form === "table" ? duels : undefined) : null;
+    const gathered = combat && fight.size ? gatherIn(plans, duels) : null;
     // (the duels' row is the fight's, in the middle too: the stack rests beside it, never over it)
-    const stack = stackAtRest(input, tpl, projector, plans, reserve.safe, gathered && !gathered.focus ? gathered.duels : null);
+    const stack = stackAtRest(input, tpl, projector, plans, reserve.safe, gathered?.duels ?? null);
     const placed = gathered ? gathered.plans : plans;
     const only = (x: Shape): boolean => x.kind !== "stack" || stack.some((s) => s.shape === x && s.onScreen && !s.spilled);
     // (held up as the focus, the stack's place at rest is only where it eases back to: not on the table, so not audited)
     const audited = (xs: readonly Shape[]): Shape[] => (held ? xs.filter((x) => x.kind !== "stack") : [...xs]);
-    let shapes = [...placed.flatMap((p, i) => seatShapes(projector, p, boardOf(i).mine)), ...stack.map((s) => s.shape)];
-    let v: Violation[];
-    // The clash's units: what the gathering placed (a fighter past its columns waits on its page, audited there).
-    const row = new Set(placed.flatMap((p) => p.units.filter((un) => un.fighting).map((un) => un.id)));
-    if (gathered?.focus) {
-      // A focus is audited apart: the table under it with it set aside, and its own cards among themselves. It is drawn
-      // and reached over the whole table, and never over my field row's faces or the chrome (`clash-covers`).
-      const fighting = (x: Shape) => row.has(x.group);
-      v = [...audit(audited(shapes.filter((x) => !fighting(x))), vp, { area, only }), ...audit(shapes.filter(fighting), vp, { area })];
-      v = [...v, ...clashCovers(shapes.filter(fighting), shapes.filter((x) => !fighting(x) && x.seat === input.seats[0]!.seat && x.kind !== "plate"), reserve)];
-      shapes = shapes.map((x) => (fighting(x) ? { ...x, order: x.order + FOCUS_ORDER } : x));
-    } else v = audit(audited(shapes), vp, { area, only });
-    return { stack, gathered, shapes, v, placed, row };
+    const shapes = [...placed.flatMap((p, i) => seatShapes(projector, p, boardOf(i).mine)), ...stack.map((s) => s.shape)];
+    return { stack, gathered, shapes, v: audit(audited(shapes), vp, { area, only }), placed };
   };
   const c = compose();
   const final = c.placed;
@@ -312,7 +284,7 @@ export function planTable(input: TableInput): TablePlan {
     else if (!s.onScreen) v = [...v, { rule: "off-screen", group: s.shape.group, seat: null, measured: 0, limit: 1 }];
   const focus = stackFocus(input, projector, final, shapes, reserve, reserve.safe), stackUp = focus.up;
   if (focus.covers && stackUp[0]) v = [...v, { rule: "focus-covers", group: `stack:${stackUp[0].key}`, seat: null, measured: 0, limit: 1 }];
-  const hits = hitGroups(final, shapes, stack, stackUp, c.gathered);
+  const hits = hitGroups(final, shapes, stack, stackUp);
   const memory = new Map(final.map((p) => [p.seat, p.memory]));
   // The rev covers everything drawn or reached: every unit's place, frame and turn, the fixtures, every group's quad and
   // face, the stack at rest and as the focus, the gathering, and the parting.
@@ -331,7 +303,7 @@ export function planTable(input: TableInput): TablePlan {
     )
     .join("\n");
   const screen = `${quads(hits.groups.map((g) => g.quad))}\n${quads(hits.groups.flatMap((g) => (g.face ? [g.face] : [])))}\n${quads(stack.map((x) => x.quad))}\n${quads(stackUp.map((x) => x.quad))}`;
-  const gathered = c.gathered ? JSON.stringify([c.gathered.form, c.gathered.step, c.gathered.extent, c.gathered.duels, c.gathered.moreAt, c.gathered.wings.map((w) => [w.attacker, w.defender, w.plaque, w.w, w.unblocked, w.walker, w.tallyAt, w.columns.map((col) => [col.unit, col.attackers, col.blockers, col.x, col.w, col.clasp, col.slot, col.power, col.blocked])]), c.gathered.more]) : "";
+  const gathered = c.gathered ? JSON.stringify([c.gathered.duels, c.gathered.wings]) : "";
   return { rev: fnv(`${placement}\n${hits.rev}\n${screen}\n${gathered}\n${part}`), viewport: vp, projector, reserve, seats, memory, hits, stack, stackUp, violations: v, combat, blocked: input.blocked ?? new Set(), gathering: c.gathered, fieldTop: fieldTop + myDrop(part), leaves, ...(me ? { mine: me } : {}), part, crowded, decision: decisionOf(input) };
 }
 
@@ -339,19 +311,6 @@ export function planTable(input: TableInput): TablePlan {
 function decisionOf(input: TableInput): TablePlan["decision"] {
   const d = input.engine.mine ?? input.engine.leaves[0];
   return { offered: d?.offered ?? new Set(), choosing: !!d?.decision && d.decision !== "play" };
-}
-
-/** A clash shape over a face of my field row or over the chrome: the clash must leave both uncovered. */
-function clashCovers(fight: readonly Shape[], mine: readonly Shape[], reserve: Reservations): Violation[] {
-  const box = (q: Quad) => bounds(q);
-  const meet = (a: ReturnType<typeof box>, b: { l: number; r: number; t: number; b: number }) => a.l < b.r - 0.5 && a.r > b.l + 0.5 && a.t < b.b - 0.5 && a.b > b.t + 0.5;
-  const chrome = reserve.items.filter((i) => i.visible).map((i) => ({ l: i.rect.left, r: i.rect.right, t: i.rect.top, b: i.rect.bottom }));
-  const out: Violation[] = [];
-  for (const f of fight) {
-    const b = box(f.face);
-    if (mine.some((m) => meet(b, box(m.face))) || chrome.some((c) => meet(b, c))) out.push({ rule: "clash-covers", group: f.group, seat: f.seat, measured: 0, limit: 0 });
-  }
-  return out;
 }
 
 /** Something on an opponent's leaf, as the parting measures it: its box on screen and the cards it holds. */
@@ -711,7 +670,7 @@ function openMiddle(tpl: TableTemplate, proj: Projector, plans: readonly SeatPla
   return { l: left ? Math.max(...pageBox(left).xs) : 60, r: right ? Math.min(...pageBox(right).xs) : 1120, t: t + 10, b: b - 10 };
 }
 
-function hitGroups(plans: readonly SeatPlan[], shapes: readonly Shape[], stack: TablePlan["stack"], stackUp: TablePlan["stackUp"], clash: Gathering | null): HitGroups {
+function hitGroups(plans: readonly SeatPlan[], shapes: readonly Shape[], stack: TablePlan["stack"], stackUp: TablePlan["stackUp"]): HitGroups {
   const groups: HitGroup[] = [];
   const byGroup = new Map(shapes.map((s) => [s.group, s]));
   const shape = (id: string) => byGroup.get(id)!;
@@ -721,17 +680,6 @@ function hitGroups(plans: readonly SeatPlan[], shapes: readonly Shape[], stack: 
       groups.push({ id: un.id, kind: un.kind, seat: p.seat, members: un.reach ?? un.members, quad: hitQuad(sh), ...(sh.hit ? { face: sh.face } : {}), order: sh.order });
     }
   for (const p of plans) groups.push({ id: `plate:${p.seat}`, kind: "plate", seat: p.seat, members: [], quad: shape(`plate:${p.seat}`).face, order: shape(`plate:${p.seat}`).order });
-  // The clash: each unblocked attacker's empty slot is that attacker (a tap or a drop on its brand), and the "more"
-  // column holds the fighters past its columns (a tap opens them).
-  if (clash?.focus) {
-    for (const w of clash.wings)
-      for (const col of w.columns)
-        if (col.slot) groups.push({ id: `slot:${col.unit}`, kind: "card", seat: w.attacker, members: [...col.attackers], quad: col.slot, order: FOCUS_ORDER });
-    if (clash.moreAt && clash.more.length) {
-      const seat = plans.find((p) => p.home.has(clash.more[0]!))?.seat ?? null;
-      groups.push({ id: "clash:more", kind: "pile", seat, members: [...clash.more], quad: clash.moreAt, order: FOCUS_ORDER });
-    }
-  }
   // The stack, top first, by its depth like any card; under the plates.
   for (const s of stack) if (s.reachable) groups.push({ id: `stack:${s.key}`, kind: "stack", seat: null, members: [s.card], quad: s.quad, order: shape(`stack:${s.key}`).order });
   // The stack as the focus stands over the whole table, top nearest, as it is drawn.

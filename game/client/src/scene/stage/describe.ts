@@ -8,8 +8,8 @@
 import { abilityText, entryText, isLand, isTreasure, sweepHarms, sweeps } from "../../model";
 import type { Card, SeatId, TableModel } from "../../model";
 import type { CardId } from "../../protocol";
-import { CLASH, combatLanes, designUnit, engineCombat, mergeCombat, sheetOf } from "../../layout";
-import type { Rect, SheetFocus, TablePlan, Unit } from "../../layout";
+import { combatLanes, designUnit, engineCombat, mergeCombat, sheetOf } from "../../layout";
+import type { SheetFocus, TablePlan, Unit } from "../../layout";
 import { arrCardOf } from "../../layout/arrange";
 import type { BoardCues, Mark } from "../../play";
 import { canonical, faceKey, materials, shortName } from "../../theme";
@@ -24,14 +24,6 @@ import type { Aim, Description, Draw, FocusTop, HighlightLook, HighlightRequest,
 
 const HIGHLIGHT = materials.highlight;
 const SHADE = materials.shade;
-
-/** The clash's calm ground: the picture's extent, padded, from under the plates (behind the plaques) down to my field
- *  row, its soft edge spent before it reaches my cards' names. */
-function groundOf(e: { l: number; t: number; r: number; b: number }, plan: TablePlan): Rect {
-  const u = Math.min(plan.viewport.w / 1180, plan.viewport.h / 820), pad = SHADE.ground.pad * u, soft = SHADE.ground.feather * u;
-  const top = Math.min(e.t - pad, plan.reserve.safe.top + CLASH.plaqueTop * u);
-  return { left: e.l - pad, top, right: e.r + pad, bottom: Math.min(e.b + pad, plan.fieldTop - soft) };
-}
 
 export interface DescribeInput {
   readonly model: TableModel;
@@ -62,7 +54,9 @@ export function describe(input: DescribeInput, labels = new LabelLayout(input.pl
   const home = new Map<CardId, string>();
   // What a pending sweep would harm is in danger as plainly as a target is (h.js `swept`): the blood band and the sigil.
   const sweepers = model.stack.filter((it) => sweepHarms(entryText(it, model), it.controller) !== null);
+  const ownTarget = (id: CardId): boolean => !!input.highlight?.cards.has(id) && model.cards.get(id)?.controller === me;
   const markOf = (id: CardId): Mark | undefined => {
+    if (battle) return cues.combatOptions?.has(id) ? "option" : ownTarget(id) ? cues.marks.cards.get(id) : undefined;
     const m = cues.marks.cards.get(id);
     if (m || !sweepers.length) return m;
     const c = model.cards.get(id);
@@ -75,7 +69,12 @@ export function describe(input: DescribeInput, labels = new LabelLayout(input.pl
 
   // The table follows its topmost open layer, even under a chrome layer (a sheet over the stack keeps it dimmed).
   const table = tableFocus(focus);
-  const stackUp = table?.layer === "stack" && model.stack.length > 0;
+  const battle = table?.layer === "clash" || (table?.layer === "stack" && (focus.table ?? []).some((layer) => layer.layer === "clash"));
+  const committed = new Set([
+    ...(plan.combat?.attacks.map((a) => a.attacker) ?? []),
+    ...(plan.combat?.blocks.map((b) => b.blocker) ?? []),
+  ]);
+  const stackUp = table?.layer === "stack" && model.stack.length > 0 && !battle;
   const softSeat = model.active !== null && model.active !== me ? model.active : null;
   // A sheet up: a pile opened, or a seat's spread ("See X's board").
   const sheet: SheetFocus | null =
@@ -86,8 +85,6 @@ export function describe(input: DescribeInput, labels = new LabelLayout(input.pl
     if (softSeat && seat !== softSeat && seat !== me) return DIM.soft;
     return 0;
   };
-  // The clash: its fighters stand on a plane over one light shade, on a calm ground; nothing else dims per piece.
-  const clash = plan.gathering?.focus ? plan.gathering : null;
   // `tapped`: turned for tapped (a quarter), or by how much (an arranged unit's turn: a quarter, a notch).
   const lookOf = (fade: number, mark: Mark | null, hovered: boolean, tapped: boolean | number): Look => ({
     ...LOOK,
@@ -122,8 +119,8 @@ export function describe(input: DescribeInput, labels = new LabelLayout(input.pl
 
     const rows = mine ? wellRows(sp.units) : new Map<string, { alt: boolean; small: boolean }>();
     for (const u of sp.units) {
-      // (A fighter in the clash is in full light, whoever's turn it is.)
-      const piece = unitPiece(input, labels, seat, u, mine, clash && u.fighting ? 0 : dimOf(seat), lookOf, markOf, rows.get(u.id));
+      const spent = battle && mine && u.members.every((id) => committed.has(id) && !ownTarget(id));
+      const piece = unitPiece(input, labels, seat, u, mine, spent ? SHADE.committed : dimOf(seat), lookOf, markOf, rows.get(u.id));
       put({ ...piece, ...(u.fighting ? { fight: true } : {}) });
     }
 
@@ -168,7 +165,7 @@ export function describe(input: DescribeInput, labels = new LabelLayout(input.pl
   }
 
   // The stack, top first: as layout set it aside, or large in the middle while it is the table's focus.
-  plan.stack.forEach((entry, i) => {
+  (battle ? [] : plan.stack).forEach((entry, i) => {
     const item = model.stack.find((s) => String(s.id) === entry.key);
     if (!item) return;
     const src = item.source === null ? undefined : model.cards.get(item.source);
@@ -212,8 +209,10 @@ export function describe(input: DescribeInput, labels = new LabelLayout(input.pl
   // draws them over the table, whatever their depth: three/cards.ts).
   if (sheet) for (const p of sheetPieces(model, plan, sheet, table?.page ?? 0, markOf)) pieces.set(p.id, p);
 
+  // Attackers declared on the board (play's `declare` cues): a partial focus of the table itself, while nothing else has it.
+  const declare = !sheet && !battle && !stackUp ? (cues.declare ?? null) : null;
   // While a sheet is up the stack is set aside, and its arcs with it.
-  const aims = sheet ? [] : aimsOf(model, pieces, home, stackUp);
+  const aims = sheet ? [] : [...aimsOf(model, pieces, home, stackUp), ...(declare ? beamsOf(input, pieces, home) : [])];
   // Every pile's title, sized on screen and placed so none meets another label or another card's name or stats; a title
   // with no room gives way to the count chip (labels.ts).
   const asks: LabelAsk[] = [];
@@ -233,21 +232,45 @@ export function describe(input: DescribeInput, labels = new LabelLayout(input.pl
 
   // A highlight lays one scrim over the table and steps what it holds out of the light, each in its own place (one dim,
   // never a second one per piece): the stack as the focus, its cards and what they aim at; else what the app asked for.
-  const { highlight, look } = highlightOf(input, pieces, home, aims, stackUp, me);
-  // Above the clash's shade: its fighters, and while I decide, what of mine I may choose or have chosen.
-  const aloft = new Set<string>();
-  if (clash) for (const p of pieces.values()) if (p.fight) aloft.add(p.id);
-  const mineLit = clash ? [...pieces.values()].filter((p) => p.seat === me && p.kind === "unit" && (p.mark === "option" || p.mark === "selected")).map((p) => p.id) : [];
+  const lit = highlightOf(input, pieces, home, aims, stackUp, me);
+  const highlight = lit.highlight;
+  let look = lit.look;
+  const above = new Set(highlight.keys());
+  if (battle) {
+    for (const [card, id] of home) if (cues.combatOptions?.has(card) || ownTarget(card)) above.add(id);
+  }
+  if (declare) {
+    // What may attack, is picked up or is assigned keeps its colour where it stands (its rim says which); what may be
+    // attacked is ringed in gilt, and what else has a play here in the pale light, so the two never read as one.
+    const stand = (id: CardId): string | undefined => {
+      const at = home.get(id);
+      return at && pieces.get(at)?.kind === "unit" ? at : undefined;
+    };
+    for (const id of [...declare.free, ...declare.held, ...(cues.combat?.attacks.map((a) => a.attacker) ?? [])]) {
+      const at = stand(id);
+      if (at) above.add(at);
+    }
+    for (const [ids, tone] of [[declare.acts, "act"], [declare.targets.cards, "spell"]] as const)
+      for (const id of ids) {
+        const at = stand(id);
+        if (at && !highlight.has(at)) highlight.set(at, tone);
+      }
+    for (const a of cues.combat?.attacks ?? []) {
+      const at = "card" in a.defender ? stand(a.defender.card) : undefined;
+      if (at && !highlight.has(at)) highlight.set(at, "spell");
+    }
+    for (const at of highlight.keys()) above.add(at);
+    look ??= { ...HIGHLIGHT.declare };
+  }
   return {
     pieces,
     home,
-    lanes: sheet || clash ? [] : lanesOf(model, plan, cues, pieces),
+    // (my own picks are arcs, as a spell's aim is, until they are declared; the engine's combat keeps its lanes)
+    lanes: sheet || battle ? [] : lanesOf(model, plan, declare ? { ...cues, combat: null } : cues, pieces),
     aims,
     tableTone: sheet ? DIM.table : 1,
-    scrim: Math.max(look ? look.dim : 0, clash ? SHADE.clash : 0),
-    ground: clash?.extent ? groundOf(clash.extent, plan) : null,
-    aloft,
-    above: new Set([...highlight.keys(), ...aloft, ...mineLit]),
+    scrim: Math.max(look ? look.dim : 0, battle ? SHADE.battle : 0),
+    above,
     highlight,
     highlightLook: look,
     perspective: me,
@@ -337,6 +360,54 @@ function sheetPieces(model: TableModel, plan: TablePlan, focus: SheetFocus, page
   return out;
 }
 
+/**
+ * My attack as it is declared on the board, in the arc a spell aims with: one from each attacker's piece to what it
+ * attacks (a pile sending several at one target shows one arc), and a short raised arc over each creature picked up and
+ * not yet aimed. (The arc of a creature being dragged is the stage's: it follows the finger between descriptions.)
+ */
+function beamsOf(input: DescribeInput, pieces: ReadonlyMap<string, Piece>, home: ReadonlyMap<CardId, string>): Aim[] {
+  const { model, cues } = input;
+  const out = new Map<string, Aim>();
+  const colours = (id: CardId): readonly string[] => {
+    const c = model.cards.get(id);
+    return c ? (c.face.colors.length ? c.face.colors : c.face.produces) : [];
+  };
+  const from = (id: CardId): string | undefined => {
+    const at = home.get(id);
+    return at && pieces.get(at)?.kind === "unit" ? at : undefined;
+  };
+  const landing = (to: { readonly seat: SeatId } | { readonly card: CardId }): { to: string; onto: Aim["onto"] } | null => {
+    const at = "seat" in to ? `plate:${to.seat}` : home.get(to.card);
+    return at && pieces.has(at) && pieces.get(at)!.kind !== "hidden" ? { to: at, onto: "seat" in to ? "plate" : "card" } : null;
+  };
+  for (const a of cues.combat?.attacks ?? []) {
+    const f = from(a.attacker), l = landing(a.defender);
+    if (!f || !l) continue;
+    const id = `beam:${f}>${l.to}`;
+    if (!out.has(id)) out.set(id, { id, from: f, ...l, colours: colours(a.attacker), faint: false, live: true });
+  }
+  for (const card of cues.declare?.held ?? []) {
+    const f = from(card);
+    if (!f) continue;
+    // Under a mouse the arc leans to the target it hovers; a finger has no hover, so it stands raised over its creature.
+    const over = input.hover ? targetUnder(input, pieces, input.hover) : null;
+    const l = over ? landing(over) : null;
+    const id = `beam:${f}>${l ? l.to : "up"}`;
+    if (!out.has(id)) out.set(id, { id, from: f, to: l?.to ?? f, onto: l?.onto ?? "card", colours: colours(card), faint: true, live: true, ...(l ? {} : { raised: true }) });
+  }
+  return [...out.values()];
+}
+
+/** What the hovered hit group is that the creatures picked up can attack: a seat's plate, or a target's piece. */
+function targetUnder(input: DescribeInput, pieces: ReadonlyMap<string, Piece>, group: string): { readonly seat: SeatId } | { readonly card: CardId } | null {
+  const d = input.cues.declare;
+  const p = pieces.get(group);
+  if (!d || !p) return null;
+  if (p.kind === "plate") return p.seat !== null && d.targets.seats.has(p.seat) ? { seat: p.seat } : null;
+  const card = p.members.find((id) => d.targets.cards.has(id));
+  return card === undefined ? null : { card };
+}
+
 /** Each stack item's aim at each thing it targets that is drawn: a card's piece, a seat's plaque, a spell on the stack.
  * Faint under the top, and every one while the stack is set aside. */
 function aimsOf(model: TableModel, pieces: ReadonlyMap<string, Piece>, home: ReadonlyMap<CardId, string>, up: boolean): Aim[] {
@@ -385,7 +456,10 @@ function unitPiece(
   const { model, plan } = input;
   const members = [...u.members, ...u.dressing];
   // The moment's light: what it leaves out goes a little darker (never darker than a dim already is).
-  const dim = u.light === "down" && !u.fighting ? Math.max(fade, DIM.down) : fade;
+  const declare = input.cues.declare;
+  const decisionLight = u.members.some((id) => (input.cues.combatOptions?.has(id) || declare?.free.has(id)) && markOf(id) === "option");
+  const picked = declare ? u.members.filter((id) => declare.held.includes(id)).length : 0;
+  const dim = decisionLight ? 0 : u.light === "down" && !u.fighting ? Math.max(fade, DIM.down) : fade;
   const news = !!input.news?.some((id) => u.members.includes(id) || u.dressing.includes(id));
   const top = model.cards.get(u.top);
   const mark = strongest(u.members.map(markOf));
@@ -420,6 +494,7 @@ function unitPiece(
     tapped,
     label: null,
     seatColour: colourOf(model, seat),
+    picked,
     seed: u.members[0] ?? 0,
     sick: !!top && top.sick && model.active === seat,
     // A pile with an option or a danger inside it signals it, or what the engine finds hidden there that answers the
@@ -438,7 +513,7 @@ function unitPiece(
     look: { ...lookOf(dim, mark, input.hover === u.id, u.turn !== undefined && !u.fighting ? u.turn : u.tapped), glow: mark || draw.light === "forward" ? 1 : 0 },
     form: `unit|${u.kind}|${u.placement.posture}|${u.top}|${draw.token}|${u.title !== null}`,
     // Everything its tab says is here (the title shown, its second line, whether it is mixed): the view repaints on this.
-    mods: [face ? faceKey(face) : "", draw.title ?? "", tapNote ?? "", tapped, copies.map((c) => (c.face ? faceKey(c.face) : "") + c.tapped).join(","), draw.sub ?? "", draw.mixed, chips.map((c) => canonical(c)).join(","), mark ?? "", well ? canonical(well) : "", dressed.map((d) => faceKey(d.face)).join(","), draw.sick, draw.cue ?? "", draw.light ?? ""].join("#"),
+    mods: [face ? faceKey(face) : "", draw.title ?? "", tapNote ?? "", tapped, copies.map((c) => (c.face ? faceKey(c.face) : "") + c.tapped).join(","), draw.sub ?? "", draw.mixed, chips.map((c) => canonical(c)).join(","), mark ?? "", well ? canonical(well) : "", dressed.map((d) => faceKey(d.face)).join(","), draw.sick, draw.cue ?? "", draw.light ?? "", picked].join("#"),
     mark,
     small,
     draw,
@@ -590,16 +665,9 @@ function wellRows(units: readonly Unit[]): Map<string, { alt: boolean; small: bo
 function lanesOf(model: TableModel, plan: TablePlan, cues: BoardCues, pieces: ReadonlyMap<string, Piece>): Lane[] {
   const combat = mergeCombat(engineCombat(model), cues.combat);
   const out: Lane[] = [];
-  // Only an attack I am in draws a lane. Between opponents a line would cross other seats' cards and read as a link to
-  // them: the attackers' light, a duel's clasp and the defender's plate tally say who fights whom.
   const me = model.viewer.perspective;
-  const mine = (a: (typeof combat & object)["attacks"][number]): boolean => {
-    const def = "seat" in a.defender ? a.defender.seat : (a.defending ?? model.cards.get(a.defender.card)?.controller ?? null);
-    return model.cards.get(a.attacker)?.controller === me || def === me;
-  };
-  const involved = new Set((combat?.attacks ?? []).filter(mine).map((a) => a.attacker));
   for (const l of combatLanes(plan.seats, me, combat, plan.blocked)) {
-    if (!pieces.has(l.from.unit) || !involved.has(l.attacker)) continue;
+    if (!pieces.has(l.from.unit)) continue;
     if ("unit" in l.to && !pieces.has(l.to.unit)) continue;
     out.push({
       id: l.id,

@@ -633,6 +633,12 @@ class AnswerStatusTest(unittest.TestCase):
             self.assertEqual(t.answer({"id": 41, "defer": True}), {"ok": True, "attempt": 2})
             self.assertEqual(eng.calls[1], {"cmd": "answer", "session": "s1", "id": 41, "defer": True, "by": "ai"})
 
+    def test_an_answer_from_stated_intent_is_recorded_as_stated(self):
+        t, eng = table(), Engine("ok")
+        with mock.patch.object(engine, "request", eng.request):
+            self.assertEqual(t.answer({"id": 41, "answer": [2], "stated": True}), {"ok": True, "attempt": 1})
+            self.assertEqual(eng.calls[0], {"cmd": "answer", "session": "s1", "id": 41, "answer": [2], "by": "stated"})
+
     def test_a_new_decision_waits_for_the_outstanding_answer_reply(self):
         t, eng = table(), Engine("block", "ok")
         with mock.patch.object(engine, "request", eng.request):

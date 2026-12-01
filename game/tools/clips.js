@@ -36,7 +36,45 @@ const tap = target => ({ tap: target });
 const key = key => ({ key });
 const board = (plate, name) => [tap({ plate }), { button: `See ${name}'s board` }];
 
+const { MOMENTS, design } = require("./combat-stills.js");
+// Combat declared by gestures on printed faces and nameplates.
+const face = (card, onto) => ({ gesture: { face: { card }, ...(onto ? { onto } : {}) } });
+const tab = (plate) => ({ gesture: { face: { plate } } });
+const moment = (key) => MOMENTS[key].env ?? MOMENTS[key].envs.at(-1);
+const byMoment = (name, ms, about, start, beats) => {
+  const first = { ...moment(start), v: 20 };
+  let v = 20;
+  const made = beats.map(([at, label, b]) => ({ at, label, ...(typeof b === "string" ? { push: { ...moment(b), v: ++v } } : b) }));
+  return { name, manual: true, ms, about, first, catalog: catalogFor([first, ...made.flatMap((b) => (b.push ? [b.push] : []))], design.catalog), beats: made };
+};
+/** A battle clip: its first envelope, then beats of [at, label, an envelope | a gesture]. */
+const battle = (name, ms, about, first, beats) => {
+  const made = beats.map(([at, label, b]) => ({ at, label, ...(b.view ? { push: b } : b) }));
+  return { name, manual: true, ms, about, first, catalog: catalogFor([first, ...made.flatMap((b) => (b.push ? [b.push] : []))], design.catalog), beats: made };
+};
+const press = (button) => ({ gesture: { button } });
+const at = (key, v) => ({ ...moment(key), v });
+// (Declaring attackers is on the board now: fixtures/declare.js. These are the fights the focus still shows.)
+const BATTLE_CLIPS = [
+  battle("battle-attacked", 9800, "Atraxa attacks me with six; I block in the focus, a double block on Atraxa among them; the blocks are declared; damage.", { ...moment("before-combat"), v: 20 }, [
+    [500, "Atraxa attacks", at("attacked-by-six", 21)], [2200, "My block decision", at("declare-blocks", 22)],
+    [3000, "Master of Waves", face(1057)], [3500, "on Atraxa", face(1019)], [4300, "Mulldrifter", face(1141)], [4800, "on Atraxa too", face(1019)],
+    [5700, "Meloku onto Steel Overseer", face(1089, { card: 1041 })],
+    [6900, "Block (3)", press("Block (3)")], [7300, "Blocks declared", at("double-block", 23)]]),
+  battle("battle-opponents", 6400, "Marath attacks Dack on the table, Dack blocks, and I respond with Snap.", { ...moment("before-combat"), v: 20 }, [
+    [500, "Marath attacks Dack", at("opponents-attack", 21)], [2400, "Dack blocks", at("opponents-duels", 22)],
+    [4300, "Snap on Marath", { ...MOMENTS["opponents-trick"].envs[2], v: 23 }]]),
+  byMoment("battle-tabs", 6400, "I attack three opponents with four each: each nameplate is a tab with its fight's total; a tap switches.", "before-combat", [
+    [400, "Attackers declared", "my-three-defenders"], [2000, "Atraxa's tab", tab("Atraxa")], [3500, "Dack's tab", tab("Dack")], [5000, "Marath's tab", tab("Marath")]]),
+];
+
+// Declaring attackers on the board (fixtures/declare.js): annotated, to watch.
+const DECLARE = require("./fixtures/declare.js");
+const BOARD_CLIPS = DECLARE.CLIPS.map((c) => ({ ...c, catalog: catalogFor([c.first, ...c.beats.flatMap((b) => (b.push ? [b.push] : []))], DECLARE.catalog) }));
+
 module.exports = [
+  ...BOARD_CLIPS,
+  ...BATTLE_CLIPS,
   scripted({ name: "game", ms: 1500 * BOARDS.length + 4200, audit: true,
     about: "One game from turn 2 to turn 15: every seat's board grows a turn-step at a time. Then I lean in on Marath's crowded side, tap his biggest pile to look through it, and close it." },
     BOARDS[0], [

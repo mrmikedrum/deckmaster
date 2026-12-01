@@ -59,7 +59,7 @@ const combat = (() => {
   const mow = find(s, "You", "Master of Waves"), mel = find(s, "You", "Meloku the Clouded Mirror");
   return run(s, [
     v => { atk.forEach(a => (find(v, "Marath", a.name).tapped = true)); v.combat = { attackers: atk.map(a => ({ id: a.id, defender: "You" })), blockers: [] }; log(v, "Marath attacks you with Marath, Herd Baloth and Beast"); },
-    v => { v.phase = "COMBAT_DECLARE_BLOCKERS"; v.combat.blockers = [{ id: mow.id, blocking: atk[1].id }, { id: mel.id, blocking: atk[2].id }]; log(v, "You block Herd Baloth with Master of Waves and Beast with Meloku"); },
+    v => { v.phase = "COMBAT_DECLARE_BLOCKERS"; v.combat.blocksDeclared = true; v.combat.blockers = [{ id: mow.id, blocking: atk[1].id }, { id: mel.id, blocking: atk[2].id }]; log(v, "You block Herd Baloth with Master of Waves and Beast with Meloku"); },
     v => { v.phase = "COMBAT_DAMAGE"; const me = pl(v, "You"), m = pl(v, "Marath");
       me.battlefield = me.battlefield.filter(c => c.id !== mow.id); me.graveyard.push(mow); m.battlefield = m.battlefield.filter(c => c.id !== atk[2].id);
       me.life -= atk[0].power; log(v, "Master of Waves and Beast died; Marath dealt " + atk[0].power + " damage to you"); },

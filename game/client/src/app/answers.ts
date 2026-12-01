@@ -191,6 +191,10 @@ export function observeAnswer(
       // The recovered decision has a new rendered stop. Its outstanding answer is still owned by the bridge.
       return { ...l, pending: { ...p, token: null, stop, phase: "queued", unknownSince: null, attempt: a.attempt ?? p.attempt, since: key } };
     }
+    // A working attempt may outlive the stop that sent it. Keep its token until the bridge confirms the answer.
+    if (p.token !== null && v === "ours" && a?.state === "working" && continuity !== "rewind") {
+      return { ...l, pending: { ...p, phase: "queued", unknownSince: null, attempt: a.attempt ?? p.attempt, since: key } };
+    }
     next = settle(l, "superseded", null, at);
   } else if (v === "ours") {
     const attempt = p.attempt ?? a?.attempt ?? null;

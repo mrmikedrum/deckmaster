@@ -30,9 +30,8 @@ import type { Assets } from "./assets";
 import { applyCamera, cameraParams, renderSizes } from "./camera";
 import type { CameraParams } from "./camera";
 import { DecalBatch } from "./batch";
-import type { FocusWell } from "./focus-pass";
 import { CardDeck } from "./cards";
-import { DiceDeck } from "./dice";
+import { DiceDeck, renderDiceImage } from "./dice";
 import type { DieKind, Solid } from "./dice";
 import type { CardKit } from "./cards";
 import { cardGeometry } from "./geometry";
@@ -141,6 +140,7 @@ export class Host {
   private decals: DecalBatch;
   private dice: DiceDeck;
   private diceLease: Lease;
+  private readonly diceImages = new Map<number, string>();
   private readonly batches = new Group();
   private room: Texture | null = null;
   private backLease: Lease;
@@ -221,6 +221,15 @@ export class Host {
   dieSolid(kind: DieKind): Solid {
     return this.dice.solid(kind);
   }
+  diceImage(count: number): string | undefined {
+    const cached = this.diceImages.get(count);
+    if (cached !== undefined || this.lost) return cached;
+    const image = renderDiceImage(this, this.world, this.diceLease.texture, count);
+    if (!image) return;
+    if (this.diceImages.size >= 64) this.diceImages.delete(this.diceImages.keys().next().value!);
+    this.diceImages.set(count, image);
+    return image;
+  }
   /** What a card needs to be made. */
   get kit(): CardKit {
     return this._kit;
@@ -273,12 +282,9 @@ export class Host {
     this.world.tone(k);
   }
 
-  /** A focus's scrim over the table (its alpha, 0 for none), and the clash's calm ground under it (or null); what is on
-   *  the ABOVE layer draws over both. */
-  setScrim(alpha: number, well: FocusWell | null = null): void {
+  /** A focus's scrim over the table. The ABOVE layer draws over it. */
+  setScrim(alpha: number): void {
     this.focusPass.alpha = alpha;
-    this.focusPass.well = well;
-    this.focusPass.size = this.viewport;
   }
 
   /** The viewport the host was last given. */

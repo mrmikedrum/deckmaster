@@ -21,6 +21,8 @@ import type { Cancel } from "../platform";
 import type { CardId, StopId } from "../protocol";
 import { createScene } from "../scene/three/scene";
 import type { SceneHandle } from "../scene/three/scene";
+import type { Guide } from "../scene/stage/types";
+import type { DeclareCues } from "../play";
 import type { Renderer } from "./loop";
 import type { InputMsg } from "./msg";
 import type { RenderReport } from "./slots";
@@ -49,6 +51,7 @@ export interface PageRenderer extends Renderer {
  * `siftGroupId`) is the card itself, as a tap on it on the table would be. */
 const targetOf = (g: HitGroup | null, chooser: number | null = null): Target => {
   if (!g) return { nothing: true };
+  if (g.id.startsWith("combat:") && g.members[0] !== undefined) return { card: g.members[0] };
   const card = g.id.startsWith("sift:") ? g.members[0] : undefined;
   if (card === undefined) return { group: g.id, members: g.members };
   // a card in a sift play opened to choose from says which chooser (refused once that one is gone)
@@ -60,6 +63,7 @@ interface Press {
   readonly commit: number;
   readonly stop: StopId | null;
   readonly group: HitGroup | null;
+  readonly face?: HTMLElement;
   /** The chooser the sift on screen was opened for (its revision), or null. */
   readonly chooser: number | null;
 }
@@ -81,9 +85,20 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   let drewScene = false;
   let opening: { gen: number; cancel: Cancel; released: boolean; requested: boolean } | null = null;
   /** What the last commit showed: canvas gestures are stamped with it and aimed at its stop. */
-  let drawn: { commit: number; attack: boolean; stop: StopId | null; chooser: number | null } = { commit: 0, attack: false, stop: null, chooser: null };
+  let drawn: { commit: number; declare: DeclareCues | null; attackers: ReadonlySet<CardId>; combatChoice: boolean; stop: StopId | null; chooser: number | null } = { commit: 0, declare: null, attackers: new Set(), combatChoice: false, stop: null, chooser: null };
+  /** A creature being dragged to what it attacks: the scene draws its arc to the finger (its own motion, like a drag). */
+  let guide: Guide | null = null;
   /** The last press, read by the recognizer's `pick` as the pointer goes down (each gesture keeps its own). */
-  let press: Press = { commit: 0, stop: null, group: null, chooser: null };
+  let press: Press | null = { commit: 0, stop: null, group: null, chooser: null };
+  let boardHits: readonly HitGroup[] = [];
+  let boardCombatOptions: ReadonlySet<CardId> | undefined;
+  const boardCard = (id: CardId, groups = boardHits) => {
+    const q = groups.find((g) => g.members.includes(id))?.quad;
+    if (!q) return;
+    const x = q.map((p) => p.x), y = q.map((p) => p.y);
+    return { x: (Math.min(...x) + Math.max(...x)) / 2, y: (Math.min(...y) + Math.max(...y)) / 2,
+      w: Math.max(...x) - Math.min(...x) };
+  };
   /** The group a mouse hovers, as last emitted. */
   let hovered: string | null = null;
   /** The plates' hit groups as last committed: a drag let go over a nameplate (chrome) drops on that seat's plate. */
@@ -96,8 +111,30 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   });
   ready.catch(() => undefined); // the cause is reported as a fault; a page with no one waiting on `ready` is no error
 
+  const battleAt = (): Element | null => ports.ui.querySelector(".battle-focus:not([inert] *)");
+  // A pile spread out in the focus, or the focus up as a plan: the table under it takes no gestures, and a plan's faces
+  // are no controls either (it is looked at; the board is a press away).
+  const planAt = (): boolean => battleAt()?.hasAttribute("data-battle-plan") ?? false;
+  const spreadAt = (): Element | null => battleAt()?.querySelector("[data-battle-spread]") ?? (planAt() ? battleAt() : null);
+  const faceAt = (x: number, y: number): HTMLElement | undefined => {
+    if (planAt()) return undefined;
+    const scope = spreadAt() ?? battleAt();
+    // The later face is painted over the earlier face, including while they move.
+    return Array.from(scope?.querySelectorAll<HTMLElement>("[data-combat-card]:not(.fable-drag)") ?? [])
+      .reverse().find((el) => {
+        const r = el.getBoundingClientRect();
+        return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+      });
+  };
   const pick = (x: number, y: number): HitGroup | null => {
-    if (!scene) return null;
+    const face = faceAt(x, y);
+    if (face) {
+      const { left, top, right, bottom } = face.getBoundingClientRect();
+      const card = Number(face.dataset["combatCard"]) as CardId;
+      return { id: `combat:${card}`, members: [card], kind: "card", seat: null, order: 1e6,
+        quad: [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }] };
+    }
+    if (!scene || spreadAt()) return null;
     const r = ports.canvas.getBoundingClientRect();
     const p: Point = { x: x - r.left, y: y - r.top };
     return scene.pick(p);
@@ -116,7 +153,12 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   };
   const act = (act: Act, at: Ms, p: Press): void => ports.emit({ t: "act", stamp: { at, commit: p.commit }, stop: p.stop, act });
   const capture = (e: PointerEvent): void => {
-    press = { commit: drawn.commit, stop: drawn.stop, group: pick(e.clientX, e.clientY), chooser: drawn.chooser };
+    const face = faceAt(e.clientX, e.clientY);
+    if (!face && spreadAt()) {
+      press = null;
+      return;
+    }
+    press = { commit: drawn.commit, stop: drawn.stop, group: pick(e.clientX, e.clientY), chooser: drawn.chooser, ...(face ? { face } : {}) };
   };
   const hover = (group: string | null): void => {
     if (group === hovered) return;
@@ -127,19 +169,86 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
     if (e.pointerType === "mouse" && e.buttons === 0) hover(pick(e.clientX, e.clientY)?.id ?? null);
   };
   const onOff = (): void => hover(null);
+  let dragged: HTMLElement | null = null;
+  let dragFace: HTMLElement | null = null;
+  const endDrag = (): void => {
+    dragged?.remove();
+    dragFace?.classList.remove("fable-drag-origin");
+    dragged = dragFace = null;
+    if (guide) ports.wake();
+    guide = null;
+  };
+  /** What a tap or a drop at (x, y) would attack: a plate, what is under it on the table, or the seat whose page it is
+   *  on (declaring attackers, an opponent's page is as good as their plate). */
+  const landing = (x: number, y: number): { hit: HitGroup | null; seat: SeatId | null } => {
+    const plate = plateAt(x, y);
+    const hit = plate === null ? pick(x, y) : null;
+    const board = drawn.declare && !hit?.members.length && ports.canvas.ownerDocument.elementFromPoint(x, y) === ports.canvas;
+    return { hit, seat: plate ?? (hit?.kind === "plate" ? hit.seat : null) ?? (board ? seatAt(x, y) : null) };
+  };
+  const guideTo = (x: number, y: number): void => {
+    if (!guide) return;
+    const { hit, seat } = landing(x, y), d = drawn.declare;
+    const card = hit?.members.find((id) => d?.targets.cards.has(id));
+    const r = ports.canvas.getBoundingClientRect();
+    guide = { ...guide, at: { x: x - r.left, y: y - r.top }, over: card !== undefined ? { card } : seat !== null && d?.targets.seats.has(seat) ? { seat } : null };
+    ports.wake();
+  };
   const gesture = (g: Gesture<Press>): void => {
     switch (g.g) {
-      case "tap":
-        if (g.on) act({ a: "tap", on: targetOf(g.on.group, g.on.chooser) }, g.at, g.on);
+      case "tap": {
+        if (!g.on) return;
+        // Declaring attackers, a tap on an opponent's bare page is a tap on that player.
+        const seat = drawn.declare && !g.on.group ? landing(g.x, g.y).seat : null;
+        act({ a: "tap", on: seat !== null ? { seat } : targetOf(g.on.group, g.on.chooser) }, g.at, g.on);
+        return;
+      }
+      case "dragStart": {
+        if (!g.on || g.on.stop === null || !drawn.combatChoice) return;
+        if (!g.on.face) {
+          // A creature of mine dragged while I declare attackers: no card is carried, its arc is guided to the target.
+          const cards = g.on.group?.members.filter((card) => drawn.attackers.has(card)) ?? [];
+          if (cards.length) {
+            guide = { cards, at: { x: 0, y: 0 }, over: null };
+            guideTo(g.x, g.y);
+            return;
+          }
+          const id = g.on.group?.members.find((card) => boardCombatOptions?.has(card));
+          if (id !== undefined) {
+            const xs = g.on.group!.quad.map((p) => p.x);
+            const w = Math.max(...xs) - Math.min(...xs);
+            dragged = chrome?.dragCombatCard(id, g.x0, g.y0, Math.max(55, Math.min(w, 115))) ?? null;
+          }
+          return;
+        }
+        dragFace = g.on.face;
+        const box = dragFace.getBoundingClientRect();
+        const copy = dragFace.cloneNode(true) as HTMLElement;
+        copy.removeAttribute("data-combat-card");
+        copy.setAttribute("aria-hidden", "true");
+        copy.inert = true;
+        copy.classList.add("fable-drag");
+        copy.style.left = `${box.left}px`;
+        copy.style.top = `${box.top}px`;
+        dragFace.classList.add("fable-drag-origin");
+        dragFace.closest(".battle-focus")?.append(copy);
+        dragged = copy;
+        return;
+      }
+      case "drag":
+        if (dragged) dragged.style.translate = `${g.dx}px ${g.dy}px`;
+        guideTo(g.x, g.y);
+        return;
+      case "cancel":
+        endDrag();
         return;
       case "drop":
+        endDrag();
         // The drop's target is what is under it now (a seat's nameplate, which is chrome, or the table); its source,
         // stop and commit are the press's.
         if (g.on?.group) {
-          const plate = plateAt(g.x, g.y);
-          const hit = plate === null ? pick(g.x, g.y) : null;
-          const board = drawn.attack && !hit?.members.length && ports.canvas.ownerDocument.elementFromPoint(g.x, g.y) === ports.canvas;
-          const seat = plate ?? (board ? seatAt(g.x, g.y) : null);
+          const { hit, seat } = landing(g.x, g.y);
+          if (seat === null && !hit && spreadAt()) return;
           act({ a: "drag", from: targetOf(g.on.group), onto: seat === null ? targetOf(hit) : { seat } }, g.at, g.on);
         }
         return;
@@ -158,7 +267,11 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   };
 
   function build(s: AppState): void {
-    chrome ??= chromeRenderer(ports.ui, { emit: (i) => ports.emit(i), wake: ports.wake, measure });
+    chrome ??= chromeRenderer(ports.ui, {
+      emit: (i) => ports.emit(i), wake: ports.wake, measure,
+      diceImage: (count) => scene?.host?.diceImage(count),
+      boardCard,
+    });
     if (scene || failed || s.viewport.w <= 0 || s.viewport.h <= 0) return;
     const sc = createScene({ canvas: ports.canvas, viewport: { w: s.viewport.w, h: s.viewport.h }, dpr: ports.dpr(), wake: ports.wake });
     scene = sc;
@@ -237,7 +350,8 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
       handGen = frame?.model.gen;
       // Measure before chrome replaces the old hand. Queued casts keep that one measurement until taken.
       const waitingForPrint = waitForOpeningPrint(state);
-      const sceneReport = scene && sceneReady && frame && !waitingForPrint ? scene.show(withHandOrigins(frame, (card, seq) => {
+      if (guide && (press?.stop !== frame?.cues.stop || !frame?.cues.declare)) guide = null;
+      const sceneReport = scene && sceneReady && frame && !waitingForPrint ? scene.show(withHandOrigins(guide ? { ...frame, guide } : frame, (card, seq) => {
         const cached = handPoses.get(card);
         if (cached?.seq === seq) return cached.pose;
         const pose = chrome!.handPose(card);
@@ -250,7 +364,33 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
         opening = null;
       }
       const view = chromeView(state, sceneReport, measure);
+      // The next board offers a previously committed creature again: send its departing print back to that piece.
+      const returning = frame?.cues.combatOptions && !frame.reducedMotion
+        ? [...(battleAt()?.querySelectorAll<HTMLElement>(".fable-card[data-combat-card]") ?? [])].flatMap((face) => {
+            const id = Number(face.dataset["combatCard"]) as CardId;
+            if (!frame.cues.combatOptions?.has(id)) return [];
+            const to = boardCard(id, frame.plan.hits.groups);
+            return to ? [{ face, from: face.getBoundingClientRect(), to }] : [];
+          })
+        : [];
       const c = chrome!.show(view, now);
+      for (const { face, from, to } of returning) {
+        const battle = battleAt();
+        if (face.isConnected || !battle || from.width === 0) continue;
+        const copy = face.cloneNode(true) as HTMLElement;
+        copy.removeAttribute("data-combat-card");
+        copy.classList.add("fable-drag");
+        copy.inert = true;
+        Object.assign(copy.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
+        battle.append(copy);
+        const x = to.x - from.left - from.width / 2, y = to.y - from.top - from.height / 2;
+        copy.animate([
+          { transform: "none", opacity: 1 },
+          { transform: `translate(${x}px, ${y}px) scale(${to.w / from.width})`, opacity: 0 },
+        ], { duration: 260, easing: "ease-out", fill: "forwards" }).finished.then(() => copy.remove(), () => copy.remove());
+      }
+      boardHits = frame?.plan.hits.groups ?? [];
+      boardCombatOptions = frame?.cues.combatOptions;
       const hand = view.hand.away ? [] : view.hand.cards.map((card) => card.image);
       const commanders = view.plates.flatMap((plate) => plate.commanders?.map((card) =>
         card.id === null ? null : state.model?.cards.get(card.id)?.face.img) ?? []);
@@ -264,7 +404,12 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
         const zone = frame?.model.cards.get(id)?.zone;
         if (seq <= consumed || (zone !== "hand" && zone !== "stack")) handPoses.delete(id);
       }
-      drawn = { commit: state.commit, attack: state.session.decision?.kind === "attack", stop: frame?.cues.stop ?? null, chooser: state.focus.layers.find((e) => e.layer === "sift")?.choosing ?? null };
+      if (dragged && (press?.stop !== frame?.cues.stop || (dragFace && !dragFace.isConnected))) endDrag();
+      // Attackers are declared on the board while play says so (its `declare` cues) and I may still change them.
+      const declare = frame?.cues.declare && !frame.cues.declare.waiting && !state.focus.layers.some((e) => e.layer === "clash") ? frame.cues.declare : null;
+      drawn = { commit: state.commit, declare,
+        attackers: new Set(declare ? [...declare.free, ...(frame?.cues.combat?.attacks.map((a) => a.attacker) ?? [])] : []),
+        combatChoice: !!declare || state.session.decision?.kind === "block", stop: frame?.cues.stop ?? null, chooser: state.focus.layers.find((e) => e.layer === "sift")?.choosing ?? null };
       const terminal = failure;
       failure = null;
       const active = (sceneReport?.active ?? false) || c.active || (binding?.active ?? false);
@@ -281,6 +426,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
       opening?.cancel();
       opening = null;
       prefetchPrints(new Set());
+      endDrag();
       binding?.dispose();
       ports.canvas.removeEventListener("pointerdown", ports.wake);
       ports.canvas.removeEventListener("pointerdown", capture);

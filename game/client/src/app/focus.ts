@@ -34,6 +34,9 @@ export interface FocusEntry {
   /** A sift play opened to choose one of its cards (a gesture that meant one of several), by that chooser's revision
    *  (play's `Controls.choosing.rev`): it goes with the gesture. */
   readonly choosing?: number;
+  /** The battle focus opened to look at a plan (my picks against each defender, an attack coming at me): nothing in it
+   *  is acted on, it closes rather than being set aside, and the combat neither raises nor lowers it. */
+  readonly plan?: boolean;
 }
 
 export interface FocusState {
@@ -49,20 +52,22 @@ export interface FocusState {
 
 /**
  * What the app keeps for one combat, from its first sight to its end (whatever its fighters or its form do meanwhile):
- * the order the clash first stood its attackers in, and whether the combat raises the clash now. What happened in it
- * (who is blocked, what damage was dealt) is the engine's, read from each snapshot.
+ * whether the battle focus is wanted, and the identity used to keep the battle's card positions.
  */
 export interface CombatMemory {
   /** The combat's identity: its game, turn and Forge's combat ordinal. */
   readonly key: string;
-  readonly order: readonly CardId[];
+  readonly identity: object;
   readonly wanted: boolean;
+  /** Forge has shown a fight involving me in this combat. */
+  readonly fighting: boolean;
 }
 
 /** The combat as `sync` hears of it each time: its identity ("" outside combat), and whether it raises the clash. */
 export interface CombatSight {
   readonly key: string;
   readonly wanted: boolean;
+  readonly fighting: boolean;
 }
 
 export const NO_FOCUS_STATE: FocusState = { layers: [], aside: [], stackKey: "" };
@@ -131,7 +136,7 @@ export function dismiss(f: FocusState): Dismissal {
   if (!t) return { focus: f, play: true };
   if (!t.dismissible) return { focus: f, play: false };
   if (t.layer === "sheet") return { focus: f, play: true };
-  return { focus: SET_ASIDE.has(t.layer) ? setAside(f, t.layer) : close(f, t.layer), play: false };
+  return { focus: SET_ASIDE.has(t.layer) && !t.plan ? setAside(f, t.layer) : close(f, t.layer), play: false };
 }
 
 /** The stack's identity: its items, in order. Empty when there is no stack. */
@@ -171,20 +176,26 @@ export function sync(
  * The combat's memory and the clash kept in step with it. A new combat (or none) starts the memory afresh and takes
  * the clash and its chip down. Within one combat the clash comes up while the
  * combat raises it and goes (not aside) while it does not; set aside, it stays aside for the rest of that combat. Under
- * the stack, since a spell cast in combat is the focus above it.
+ * the stack, since a spell cast in combat is the focus above it. A plan the player opened is theirs: it stays until they
+ * close it, or until the combat raises the focus for real, which takes its place.
  */
 function combatSync(f: FocusState, c: CombatSight | undefined): FocusState {
   const sight = c && c.key ? c : null;
   let next = f;
-  if ((sight?.key ?? "") !== (next.combat?.key ?? "")) {
+  const prior = next.combat;
+  const learningOrdinal = sight?.fighting && prior?.wanted && !prior.fighting &&
+    prior.key.endsWith("|0") && sight.key.startsWith(prior.key.slice(0, -1));
+  if (learningOrdinal) next = { ...next, combat: { ...sight, identity: prior.identity } };
+  else if ((sight?.key ?? "") !== (prior?.key ?? "")) {
     const { combat: _, ...rest } = close(next, "clash");
     void _;
-    next = sight ? { ...rest, combat: { key: sight.key, order: [], wanted: false } } : rest;
+    next = sight ? { ...rest, combat: { ...sight, identity: {} } } : rest;
   }
   const mem = next.combat;
   if (!sight || !mem) return next;
-  if (sight.wanted !== mem.wanted) next = { ...next, combat: { ...mem, wanted: sight.wanted } };
-  const up = isOpen(next, "clash"), aside = isAside(next, "clash");
+  if (sight.wanted !== mem.wanted || sight.fighting !== mem.fighting) next = { ...next, combat: { ...mem, ...sight } };
+  const plan = next.layers.some((e) => e.layer === "clash" && e.plan);
+  const up = isOpen(next, "clash") && !plan, aside = isAside(next, "clash");
   if (sight.wanted && !up && !aside) {
     next = open(next, entry("clash"));
     if (isOpen(next, "stack")) next = open(next, next.layers.find((e) => e.layer === "stack")!);

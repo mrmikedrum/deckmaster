@@ -26,7 +26,7 @@ import type { Gated } from "./catalog";
 import { cancelDeadline, cancelOwned, dueBy, isLive, setDeadline } from "./deadlines";
 import type { Effect } from "./effects";
 import { effectFault, ingestFault, ingestOk, logEntry } from "./faults";
-import { CLASH_MORE, combatSightOf, isFighter } from "./clash";
+import { combatSightOf } from "./combat";
 import { close, dismiss, entry, isAside, isOpen, NO_FOCUS_STATE, open, restore, setAside, sheetFocusOf, stackKeyOf, sync, tableTop, top, topKey } from "./focus";
 import { isDeadlineId } from "./ids";
 import { timeOf } from "./msg";
@@ -77,6 +77,11 @@ interface Tx {
   s: AppState;
   readonly fx: Effect[];
   readonly origin?: string | null;
+  /**
+   * Answers play gave as it took a snapshot (one stated ahead, sent the moment its decision arrives) while the answer
+   * before it was still out: the same snapshot may settle that one, so they go once the ledger has read it.
+   */
+  late?: Extract<play.Effect, { kind: "send" }>[];
 }
 
 const done = (tx: Tx): Step => ({ state: tx.s, effects: tx.fx });
@@ -119,7 +124,7 @@ function updated(s: AppState, m: Msg): Step {
  */
 function focused(prev: AppState, s: AppState, origin: string | null): AppState {
   if (s.play === prev.play && s.model === prev.model && s.focus === prev.focus && s.plan === prev.plan) return s;
-  const c = play.present(s.play).controls;
+  const { controls: c, board } = play.present(s.play);
   const live = c.mayAnswer && s.model !== null;
   const mulligan = live && c.prompt?.style === "overlay" && !c.prompt.busy;
   const groups = s.plan?.hits.groups;
@@ -130,7 +135,12 @@ function focused(prev: AppState, s: AppState, origin: string | null): AppState {
   };
   const has = (id: string): boolean => (groups?.some((g) => g.id === id) ?? false) || zoneHas(id);
   const pages = (id: string): number => (s.model && s.plan ? (sheetOf(s.model, s.plan, { kind: "pile", group: id })?.pages.count ?? 1) : 1);
-  const synced = sync(s.focus, { sheet: live && c.sheet !== null, mulligan, stack: stackKeyOf(s.model), combat: combatSightOf(s.model, play.present(s.play).board.combat, s.plan), groups: has, pages }, origin);
+  const blocking = live && s.session.decision?.kind === "block";
+  const sight = combatSightOf(s.model, board.combat, blocking, s.focus.combat);
+  // A plan of my own attack is of the picks on the board: with none left (cleared, sent, the turn gone) it closes.
+  const planned = s.focus.layers.find((e) => e.layer === "clash" && e.plan);
+  const stale = planned && (!sight.key || (!board.combat?.attacks.length && !sight.fighting));
+  const synced = sync(stale ? close(s.focus, "clash") : s.focus, { sheet: live && c.sheet !== null, mulligan, stack: stackKeyOf(s.model), combat: sight, groups: has, pages }, origin);
   // A seat's spread goes when there is nothing left to show (the seat out of the game, its board emptied): never an
   // empty sheet with the hand away. Its page is kept to the pages it has, as a pile's is.
   const leaning = synced.layers.find((e) => e.layer === "lean");
@@ -171,6 +181,7 @@ function route(s: AppState, m: Msg): Step {
       };
     case "act":
     case "dismiss":
+    case "aside-battle":
     case "restore":
     case "open":
     case "newGame":
@@ -218,6 +229,8 @@ function toPlay(tx: Tx, e: play.Event, at: Ms): void {
   const r = play.step(tx.s.play, e);
   const stop = play.present(r.state).controls.stop;
   tx.s = { ...tx.s, play: r.state, session: tx.s.session.stop === stop ? tx.s.session : { ...tx.s.session, stop } };
+  // The prompt asks about a play picked in the inspector (before or after attackers): the inspector steps aside for it.
+  if (play.present(r.state).controls.asking && isOpen(tx.s.focus, "inspector")) tx.s = { ...tx.s, focus: close(tx.s.focus, "inspector") };
   for (const fx of r.effects) playEffect(tx, fx, at, e);
 }
 
@@ -225,6 +238,10 @@ function playEffect(tx: Tx, fx: play.Effect, at: Ms, cause: play.Event): void {
   switch (fx.kind) {
     case "send": {
       const ledger = openAnswer(tx.s.answer, tx.s.session.stop, fx.token, fx.stop, fx.body, at);
+      if (!ledger && cause.t === "snapshot" && tx.s.answer.pending) {
+        (tx.late ??= []).push(fx);
+        return;
+      }
       if (!ledger) {
         // Refused before it left: play hears it as any refusal, through the one settlement route.
         toPlay(tx, { t: "settled", at, token: fx.token, how: "refused", reason: STILL_WAITING }, at);
@@ -270,6 +287,10 @@ function playEffect(tx: Tx, fx: play.Effect, at: Ms, cause: play.Event): void {
       return;
     case "choose":
       chooseFrom(tx, fx.group, fx.rev);
+      return;
+    case "plan":
+      // The battle focus as a plan (focus.ts `plan`): opened over the board, which keeps every pick.
+      if (tx.s.focus.combat) tx.s = { ...tx.s, focus: open(tx.s.focus, entry("clash", { plan: true, restore: tx.origin ?? null })) };
       return;
     case "unclaimed":
       // The app's default for a tap play did not use (a drag has none yet; a dismiss went by the focus rule first).
@@ -334,16 +355,9 @@ function tapDefault(tx: Tx, on: play.Target): void {
   // The stack held up as the focus: its card is there to read, and a tap on it opens its inspector.
   const held = g?.kind === "stack" && t?.layer === "stack" ? g.members[0] : undefined;
   if (held !== undefined) return inspect(tx, held);
-  // The clash up: its "more" column opens the fighters past its columns (a sift over it); a tap on a fighter (or its
-  // slot) reads it; a tap on the shade sets the clash aside.
-  if (t?.layer === "clash" && g?.id === CLASH_MORE) {
-    tx.s = { ...tx.s, focus: open(f, entry("sift", { group: g.id, restore: tx.origin ?? null })) };
-    return;
-  }
   if (t?.layer === "clash") {
-    const fighter = g && tx.s.plan ? isFighter(tx.s.plan, g) : false;
-    if (fighter && g!.members.length === 1) return inspect(tx, g!.members[0]!);
-    if (!fighter) tx.s = { ...tx.s, focus: dismiss(f).focus };
+    // (the plate of the page a plan shows is no way out of it: its close and "Back to the board" are)
+    if (!(t.plan && g?.kind === "plate")) tx.s = { ...tx.s, focus: dismiss(f).focus };
     return;
   }
   const sifting = t?.layer === "sift";
@@ -496,6 +510,8 @@ function observe(tx: Tx, snap: Snapshot, continuity: Continuity, asked: Ms, at: 
   const before = tx.s.answer;
   tx.s = { ...tx.s, answer: observeAnswer(before, snap, tx.s.session.stop, continuity, asked, at) };
   settle(tx, settledSince(before, tx.s.answer), at);
+  // (an answer play gave with this snapshot goes now that the one before it is settled; still out, it is refused as any)
+  for (const fx of tx.late?.splice(0) ?? []) playEffect(tx, fx, at, { t: "link", at, up: true });
   bridgeWorking(tx, at);
 }
 
@@ -587,7 +603,7 @@ function snapshot(s: AppState, m: Extract<TransportEvent, { t: "snapshot" }>): S
   keepRecaps(tx, recaps, "queue.recap");
   const stopBefore = tx.s.session.stop;
   const g = gate(tx, model, model ? snap.decision : null, at);
-  toPlay(tx, { t: "snapshot", at, model, decision: g.decision, held: g.held, continuity }, at);
+  toPlay(tx, { t: "snapshot", at, model, decision: g.decision, held: g.held, continuity, reconnecting: snap.state === "reconnecting" }, at);
   observe(tx, snap, continuity, m.asked, at);
   // A held card seen on the table notes the change set that brings it: the scene takes it over once it takes that set.
   if (model) tx.s = { ...tx.s, moments: observeModel(tx.s.moments, model, tx.s.changes.seq) };
@@ -640,6 +656,9 @@ function input(s: AppState, m: InputMsg): Step {
       if (d.play) toPlay(tx, { t: "act", stamp: m.stamp, stop: s.drawn.stop, act: { a: "dismiss" } }, at);
       return done(tx);
     }
+    case "aside-battle":
+      if (topKey(s.focus) !== s.drawn.top) return done(tx);
+      return { state: { ...s, focus: s.focus.layers.some((e) => e.layer === "clash" && e.plan) ? close(s.focus, "clash") : setAside(s.focus, "clash") }, effects: [] };
     case "restore":
       return { state: { ...s, focus: restore(s.focus, m.layer) }, effects: [] };
     case "open":

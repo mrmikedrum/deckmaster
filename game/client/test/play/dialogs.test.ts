@@ -116,6 +116,7 @@ describe("refusals and the answer in flight", () => {
     const t = new Table();
     t.open("037-attack-poison.json");
     t.tapCard(871);
+    t.tapSeat("Atraxa");
     t.press("Attack (1)");
     t.settled("refused", "no");
     expect(t.buttons()).toContain("Attack (1)");
@@ -334,6 +335,7 @@ describe("new games, restarts and rewinds", () => {
     const t = new Table();
     t.open("037-attack-poison.json");
     t.tapCard(871);
+    t.tapSeat("Atraxa");
     t.open("037-attack-poison.json", { continuity: "same" });
     expect(t.buttons()).toContain("Attack (1)");
     t.open("037-attack-poison.json", { continuity: "newGame" });
@@ -345,6 +347,7 @@ describe("new games, restarts and rewinds", () => {
     const t = new Table();
     t.open("037-attack-poison.json");
     t.tapCard(871);
+    t.tapSeat("Atraxa");
     const next = raw("037-attack-poison.json");
     next["gen"] = 2;
     t.open(next, { continuity: "advance" });
@@ -375,6 +378,7 @@ describe("new games, restarts and rewinds", () => {
     t.open("037-attack-poison.json");
     const old = t.stop;
     t.tapCard(871);
+    t.tapSeat("Atraxa");
     t.open("037-attack-poison.json", { continuity: "rewind" });
     expect(t.stop).not.toBe(old);
     expect(t.buttons()).toContain("No attack");

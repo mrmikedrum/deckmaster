@@ -66,7 +66,7 @@ export function tableFocusKey(f: FocusTop): string {
 }
 
 /** What a highlighted card means, which its halo's colour says: mine (ember), a threat (blood), a spell (gold). */
-export type HighlightTone = "mine" | "threat" | "spell";
+export type HighlightTone = "mine" | "threat" | "spell" | "act";
 
 /** How a highlight looks (theme `materials.highlight`): the scrim's alpha over the rest, the lift (world units), how
  * flat (1 unlit), the halo's strength. */
@@ -82,6 +82,14 @@ export interface HighlightLook {
 export interface HighlightRequest {
   readonly cards: ReadonlyMap<CardId, HighlightTone>;
   readonly look?: Partial<HighlightLook>;
+}
+
+/** A drag while declaring attackers: the cards dragged, where the finger is (canvas px), and what is under it that
+ *  they can attack, if anything. */
+export interface Guide {
+  readonly cards: readonly CardId[];
+  readonly at: { readonly x: number; readonly y: number };
+  readonly over: { readonly seat: SeatId } | { readonly card: CardId } | null;
 }
 
 /**
@@ -107,6 +115,9 @@ export interface SceneFrame {
   readonly reducedMotion?: boolean;
   /** Cards to step out of the table's light (choosing targets), or none. */
   readonly highlight?: HighlightRequest | null;
+  /** A creature being dragged to what it attacks (the renderer's own motion): its arc reaches for the finger, or lands
+   *  on what a drop there would attack. */
+  readonly guide?: Guide | null;
   /** What another player has just put onto the battlefield: news, cued where it lands (the narrative's `arrived`). */
   readonly news?: readonly CardId[];
   /** The camera composed on a subject (a trial for now), or the table's. */
@@ -254,6 +265,8 @@ export type Draw =
       readonly label: { readonly name: string; readonly px: number; readonly slide: number } | null;
       /** Its seat's colour (a well's sign notch, a standee's stripe). */
       readonly seatColour: string;
+      /** How many of its members I have picked up (declaring attackers): its die counts them while any are. */
+      readonly picked: number;
       /** A seed for its effects (its first card's id): the same card, the same ash and embers. */
       readonly seed: number;
       /** Not yet awake on its controller's turn (summoning sick): mist at its foot instead of a clean pool. */
@@ -353,6 +366,12 @@ export interface Aim {
   readonly colours: readonly string[];
   /** Below the top item: fainter. */
   readonly faint: boolean;
+  /**
+   * An attack being declared, drawn with the same arc: it follows its pieces as they move. `raised`: a creature picked
+   * up and not yet aimed raises a short arc of its own.
+   */
+  readonly live?: boolean;
+  readonly raised?: boolean;
 }
 
 export interface Description {
@@ -363,12 +382,8 @@ export interface Description {
   readonly aims: readonly Aim[];
   /** The table's light: 1, or dimmed under a sift. */
   readonly tableTone: number;
-  /** The scrim over the table while a focus is up (the stack, the clash: its alpha), 0 for none. */
+  /** The scrim over the table while a focus is up (the stack or combat: its alpha), 0 for none. */
   readonly scrim: number;
-  /** The clash's calm ground on screen (CSS px), under its fighters and over the shaded table, or null. */
-  readonly ground: Rect | null;
-  /** The clash's fighters, standing on its plane: they throw no shadow on the table below. */
-  readonly aloft: ReadonlySet<string>;
   /** The pieces drawn above the scrim, in their own places: the stack's cards and what they aim at. */
   readonly above: ReadonlySet<string>;
   /** The pieces stepped out of the light (the stack's and what they aim at, or what the app asked for), and the look. */
@@ -481,6 +496,8 @@ export interface AimView {
   readonly colours: readonly string[];
   readonly faint: boolean;
   readonly flare: boolean;
+  /** An attack being declared: the same arc, drawn broader and lit where it leaves, since it is the thing being guided. */
+  readonly bold?: boolean;
 }
 
 /** A blow landing on a plaque as its life drops (h.js `buildBoard`): a burst of streaks thrown off the plate. */
@@ -491,17 +508,6 @@ export interface StrikeView {
   /** When it went off (ms, the stage's clock) and its seed: the same strike draws the same streaks. */
   readonly t0: Ms;
   readonly seed: number;
-}
-
-/** The clash's ground as drawn: a rect on screen (CSS px), its soft edge, tone and alpha. */
-export interface FocusGround {
-  readonly l: number;
-  readonly t: number;
-  readonly r: number;
-  readonly b: number;
-  readonly feather: number;
-  readonly colour: number;
-  readonly alpha: number;
 }
 
 export interface StageView {
@@ -515,10 +521,6 @@ export interface StageView {
   readonly tableTone: number;
   /** The scrim's alpha this frame (it eases in and out), and the pieces drawn above it (with the aims). */
   readonly scrim: number;
-  /** The clash's calm ground this frame (eased with the scrim), or null. */
-  readonly ground?: FocusGround | null;
-  /** Pieces standing on the clash's plane: no shadow on the table. */
-  readonly aloft?: ReadonlySet<string>;
   readonly above: ReadonlySet<string>;
   /** The frame's time, ms (the effects' clock), and whether motion is reduced (effects hold still, particles go). */
   readonly now: Ms;

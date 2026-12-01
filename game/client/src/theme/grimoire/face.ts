@@ -32,6 +32,13 @@ export type FaceFoot =
   | { readonly kind: "land"; readonly mana: readonly string[] }
   | { readonly kind: "type"; readonly typeLine: string };
 
+/** The ink for current P/T, compared with the printed card. */
+export function statInk({ power, toughness, basePower, baseToughness }: Omit<Extract<FaceFoot, { kind: "creature" }>, "kind">): string {
+  if (power > basePower || toughness > baseToughness) return colour.statBuff;
+  if (power < basePower || toughness < baseToughness) return signal.dangerInk;
+  return colour.ink;
+}
+
 /** A tag in a seat's colour (the owner when it is not the controller, a tip). */
 export interface FaceTag {
   readonly label: string;
@@ -560,8 +567,6 @@ function paintFoot(x: Ctx, c: FaceSpec, env: FaceEnv, fy: number, overArt = fals
     x.lineWidth = 2;
     x.strokeStyle = "rgba(26,16,6,.7)";
     x.stroke();
-    const up = foot.power > foot.basePower || foot.toughness > foot.baseToughness,
-      down = foot.power < foot.basePower || foot.toughness < foot.baseToughness;
     x.font = `700 62px ${NUM}`;
     x.textAlign = "center";
     x.textBaseline = "middle";
@@ -570,7 +575,7 @@ function paintFoot(x: Ctx, c: FaceSpec, env: FaceEnv, fy: number, overArt = fals
       x.strokeStyle = "rgba(26,16,6,.75)";
       x.strokeText(txt, right - w / 2, mid + 3);
     } else {
-      x.fillStyle = up ? "#1a6a30" : down ? signal.dangerInk : colour.ink;
+      x.fillStyle = statInk(foot);
       x.fillText(txt, right - w / 2, mid + 3);
     }
     x.textAlign = "left";

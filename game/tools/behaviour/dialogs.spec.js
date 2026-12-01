@@ -163,7 +163,7 @@ test.describe("new games and reconnects", () => {
   test("a new gen clears the attack picks; the same gen with the same decision keeps them", async ({ table }) => {
     const s = snapshot("attack"), c = find(s, "You", "Faerie Mastermind").id;
     await table.open(s);
-    await table.tapCard(c);
+    await table.tapCard(c); await table.tapPlate("ana");
     expect(await table.buttons()).toContain("Attack (1)");
     await table.push(table.snapshot);                                  // the same game, nothing new (a poll timing out)
     expect(await table.buttons()).toContain("Attack (1)");

@@ -10,8 +10,6 @@ import { NO_CUES, corpusSteps, frameOf, unplanned } from "./corpus";
 import type { Step } from "./corpus";
 import { NO_FOCUS } from "../../src/scene/stage";
 
-/** The clash's marks in the chrome (a brand slot, the "more" column): hit groups that are not pieces. */
-const CLASH_MARK = /^(slot:|clash:)/;
 
 const runs = corpusSteps();
 const steps = runs.flat();
@@ -64,7 +62,6 @@ group("describe over the corpus", () => {
     // Every hit group is a piece, with the same members (the scene's targets are layout's); but the clash's brand slots
     // and its "more" column, chrome marks that reach fighters drawn as their own pieces.
     for (const g of s.plan.hits.groups) {
-      if (CLASH_MARK.test(g.id)) continue;
       const p = d.pieces.get(g.id);
       expect(p, g.id).toBeDefined();
       if (g.kind !== "plate" && g.kind !== "stack") expect(p!.members.slice(0, g.members.length)).toEqual(g.members);
@@ -324,7 +321,6 @@ group("the scene's targets are layout's", () => {
   it.each(steps.map((s) => [s.name, s] as const))("%s: at rest a card or a stack entry is drawn on its hit group's face", (_, s) => {
     const d = describe({ model: s.model, plan: s.plan, cues: NO_CUES, focus: NO_FOCUS, hover: null });
     for (const g of s.plan.hits.groups) {
-      if (CLASH_MARK.test(g.id)) continue;
       const p = d.pieces.get(g.id)!;
       if (g.kind === "stack" || ((g.kind === "card" || g.kind === "pile") && p.look.tap === 0))
         // (a lying pile's top is posed on the page; the view lifts it onto its block, as the engine measured it: under a px)

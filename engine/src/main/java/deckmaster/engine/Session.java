@@ -1192,7 +1192,7 @@ final class Session {
         });
         view.put("stack", stack);
         Combat combat = game.getCombat();
-        if (combat != null && !combat.getAttackers().isEmpty()) {
+        if (combat != null) {
             List<Map<String, Object>> attackers = new ArrayList<>();
             for (Card attacker : combat.getAttackers()) {
                 GameEntity defender = combat.getDefenderByAttacker(attacker);
@@ -1212,17 +1212,14 @@ final class Session {
                     blockers.add(Map.of("id", blocker.getId(), "blocking", blocked.getId()));
                 }
             }
-            // Which combat this is this turn (Forge's ordinal), and the combat damage dealt in it so far by source and target.
-            // Which combat this is this turn (Forge's ordinal) and the combat damage dealt in it so far, as the game thread
-            // last published them.
+            int ordinal = ph.getNumCombat();
             CombatFacts.Published facts = combatFacts.published();
             Map<String, Object> c = new LinkedHashMap<>();
-            if (facts.ordinal() > 0) {
-                c.put("ordinal", facts.ordinal());
-            }
+            c.put("ordinal", ordinal);
+            c.put("blocksDeclared", facts.ordinal() == ordinal && facts.blocksDeclared());
             c.put("attackers", attackers);
             c.put("blockers", blockers);
-            c.put("damage", facts.damage());
+            c.put("damage", facts.ordinal() == ordinal ? facts.damage() : List.of());
             view.put("combat", c);
         }
         // Forge's own game log, as its desktop app shows it: what happened, including what this seat couldn't see happen.

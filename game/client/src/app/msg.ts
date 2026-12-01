@@ -19,6 +19,7 @@ import type { RenderReport } from "./slots";
 export type InputMsg = (
   | { readonly t: "act"; readonly stamp: Stamp; readonly stop: StopId | null; readonly act: Act }
   | { readonly t: "dismiss"; readonly stamp: Stamp }
+  | { readonly t: "aside-battle"; readonly stamp: Stamp }
   | { readonly t: "restore"; readonly stamp: Stamp; readonly layer: LayerId }
   /** Open a layer of the app's own: the inspector on a card, the Game menu, the hand as a list, the log, the losses. */
   | { readonly t: "open"; readonly stamp: Stamp; readonly layer: OpenLayer; readonly card: CardId | null }
@@ -57,6 +58,7 @@ export function rankOf(m: Msg): number {
   switch (m.t) {
     case "act":
     case "dismiss":
+    case "aside-battle":
     case "restore":
     case "open":
     case "newGame":

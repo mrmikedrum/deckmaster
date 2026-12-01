@@ -1,11 +1,17 @@
 // One instanced mesh per solid and focus layer, all reading one sheet of numbers, runes and bare bone. Each die has one numeric
 // face. The per-instance atlas offset changes that face's number without creating another material or draw call.
-import { BufferAttribute, BufferGeometry, Color, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Vector3 } from "three";
-import type { Object3D, Scene, Texture } from "three";
+import {
+  BufferAttribute, BufferGeometry, Color, Group, HalfFloatType, InstancedBufferAttribute,
+  InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, OrthographicCamera,
+  Scene, Vector3, WebGLRenderTarget,
+} from "three";
+import type { Object3D, Texture } from "three";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { DICE_SHEET, materials } from "../../theme";
 import { ABOVE } from "./focus-pass";
 import { COVERS, PILE_PART } from "./geometry";
 import type { Host } from "./host";
+import type { World } from "./world";
 
 const P = materials.dice;
 
@@ -17,9 +23,10 @@ interface DieSpec {
   readonly percentile?: true;
 }
 
-/** From 21, read left to right: higher digits, the percentile tens die, then the units die. */
-export function diceFor(n: number): DieSpec[] {
-  if (n < 2) return [];
+/** From 21, read left to right: higher digits, the percentile tens die, then the units die. `one`: a count of one is
+ *  shown too (a die counting what is picked from a pile; a pile of one has no die). */
+export function diceFor(n: number, one = false): DieSpec[] {
+  if (n < (one ? 1 : 2)) return [];
   if (n <= 6) return [{ kind: "d6", face: n }];
   if (n <= 20) return [{ kind: "d20", face: n }];
   const digits = String(n);
@@ -171,6 +178,8 @@ interface DieState {
   readonly cell: number;
   /** Its light: 1, less where its pile is dimmed. */
   tone: number;
+  /** It counts what is picked from its pile: gilt. */
+  picked: boolean;
 }
 
 /** A batch unused for this many frames is disposed. */
@@ -183,6 +192,7 @@ export class DiceDeck {
   private readonly batches = new Map<string, { mesh: InstancedMesh; offset: InstancedBufferAttribute; capacity: number; idle: number }>();
   private readonly solids = { d6: d6(), d10: d10(), d20: d20() };
   private readonly c = new Color();
+  private readonly gilt = new Color(P.picked.tint).multiplyScalar(P.picked.gain);
 
   constructor(sheet: Texture) {
     // Lit as everything on the table is: the lamp, its shadow map and the room's fill.
@@ -255,10 +265,10 @@ export class DiceDeck {
       }
       list.forEach((o, i) => {
         b.mesh.setMatrixAt(i, o.matrixWorld);
-        const { cell, tone } = o.userData[DIE] as DieState;
+        const { cell, tone, picked } = o.userData[DIE] as DieState;
         const { cols, rows } = DICE_SHEET;
         b.offset.setXY(i, (cell % cols) / cols, -Math.floor(cell / cols) / rows);
-        b.mesh.setColorAt(i, this.c.setScalar(tone));
+        b.mesh.setColorAt(i, picked ? this.c.copy(this.gilt).multiplyScalar(tone) : this.c.setScalar(tone));
         for (const e of o.matrixWorld.elements) sum += e * (w = (w * 31) % 1009);
       });
       b.mesh.count = list.length;
@@ -297,11 +307,11 @@ class Die {
   private readonly jitter: number;
   private readonly state: DieState;
   private readonly height: number;
-  constructor(spec: DieSpec, { height, geometry }: Solid, toss: number) {
+  constructor(spec: DieSpec, { height, geometry }: Solid, toss: number, picked = false) {
     const proxy = new Mesh(geometry, dieProxy);
     proxy.userData[COVERS] = true;
     proxy.userData[PILE_PART] = "die";
-    proxy.userData[DIE] = this.state = { kind: spec.kind, cell: numberCell(spec), tone: 1 };
+    proxy.userData[DIE] = this.state = { kind: spec.kind, cell: numberCell(spec), tone: 1, picked };
     this.spin.position.y = height;
     this.spin.add(proxy);
     this.height = height;
@@ -335,23 +345,25 @@ export class Dice {
   private yaw = 0;
   private changedAt: number | null = null;
   private pending = false;
+  private picked = false;
   constructor(
     private readonly host: Host,
     private readonly seed: number,
   ) {}
-  /** Show `n` copies (under 2: no dice). */
-  set(n: number): void {
-    if (n === this.n) return;
-    if (this.n >= 2 && n >= 2) this.pending = true;
+  /** Show `n` copies (under 2: no dice). `picked`: it counts what I picked up from the pile instead (from one, gilt). */
+  set(n: number, picked = false): void {
+    if (n === this.n && picked === this.picked) return;
+    if (this.n >= 1 && n >= 1) this.pending = true;
     this.n = n;
+    this.picked = picked;
     for (const d of this.dice) this.group.remove(d.group);
     this.span = 0;
     this.depth = 0;
-    this.dice = diceFor(n).map((spec, i) => {
+    this.dice = diceFor(n, picked).map((spec, i) => {
       // A little turn each (-1..1 of its kind's), seeded by the pile.
       const toss = (((this.seed * 7919 + i * 104729) % 1000) / 1000 - 0.5) * 2;
       const size = this.host.dieSolid(spec.kind);
-      const die = new Die(spec, size, toss);
+      const die = new Die(spec, size, toss, picked);
       die.aim(this.yaw);
       if (i) this.span += size.width * (P.gap - 1);
       die.group.position.x = this.span + size.width / 2;
@@ -386,5 +398,64 @@ export class Dice {
     const k = this.changedAt === null || still ? 1 : Math.min(1, (t - this.changedAt) / P.tumble);
     for (const d of this.dice) d.pose(k);
     if (k >= 1) this.changedAt = null;
+  }
+}
+
+/** Photograph the board's dice for the chrome, with the board's light and output pass. */
+export function renderDiceImage(host: Host, world: World, sheet: Texture, count: number): string | undefined {
+  const canvas = host.canvas.ownerDocument.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  const dice = new Dice(host, 0);
+  dice.set(count);
+  const deck = new DiceDeck(sheet);
+  const lamp = world.lamp.clone();
+  lamp.castShadow = false;
+  const scene = new Scene();
+  scene.environment = host.scene.environment;
+  scene.environmentIntensity = host.scene.environmentIntensity;
+  dice.group.position.x = -dice.span / 2;
+  scene.add(lamp, lamp.target, world.fill.clone(), dice.group, deck.group);
+  scene.updateMatrixWorld();
+  deck.sync(scene);
+
+  const h = 0.38;
+  const w = Math.max(h, dice.span + 0.08);
+  const camera = new OrthographicCamera(-w / 2, w / 2, h / 2, -h / 2, 0.1, 5);
+  camera.position.set(0, 2, 1.25);
+  camera.lookAt(0, 0.12, 0);
+  const height = 128;
+  const width = Math.ceil(height * w / h);
+  const linear = new WebGLRenderTarget(width, height, { type: HalfFloatType, samples: 4 });
+  const output = new WebGLRenderTarget(width, height);
+  const pass = new OutputPass();
+  const renderer = host.renderer;
+  const previous = renderer.getRenderTarget();
+  const alpha = renderer.getClearAlpha();
+  try {
+    renderer.setClearAlpha(0);
+    renderer.setRenderTarget(linear);
+    renderer.render(scene, camera);
+    pass.render(renderer, output, linear, 0, false);
+    const pixels = new Uint8Array(width * height * 4);
+    renderer.readRenderTargetPixels(output, 0, 0, width, height, pixels);
+    canvas.width = width;
+    canvas.height = height;
+    const image = ctx.createImageData(width, height);
+    const stride = width * 4;
+    for (let y = 0; y < height; y++) {
+      const row = (height - 1 - y) * stride;
+      image.data.set(pixels.subarray(row, row + stride), y * stride);
+    }
+    ctx.putImageData(image, 0, 0);
+    return canvas.toDataURL();
+  } finally {
+    renderer.setRenderTarget(previous);
+    renderer.setClearAlpha(alpha);
+    pass.dispose();
+    output.dispose();
+    linear.dispose();
+    deck.dispose();
   }
 }

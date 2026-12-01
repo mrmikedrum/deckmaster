@@ -15,7 +15,8 @@ import { chipViewsOf, handSheetOf, inspectorOf, menuOf, mulliganOf, siftViewOf, 
 import { sceneHas } from "./moments";
 import { offersNewGame, waitingLine } from "./readout";
 import type { AppState } from "./state";
-import { clashViewOf, withTallies } from "./clash";
+import { withTallies } from "./combat";
+import { battleViewOf } from "./battle";
 import { settlingOf } from "./update";
 
 /** What the scene is handed of the focus: the top layer and its subject. */
@@ -164,7 +165,22 @@ export function chromeView(s: AppState, scene: SceneReport | null = null, measur
   const seatOpen = f.layers.find((e) => e.layer === "seat")?.seat ?? null;
   // A sheet's caption shows while the table shows the sheet: a spell that took the table since hides it with its cards.
   const sheet = sheetFocusOf(tableTop(f));
+  // Opened as a plan: of my picks while they are still mine to change (the board's `declare`), or of a declared fight.
+  const planned = f.layers.some((e) => e.layer === "clash" && e.plan)
+    ? { drafting: !!board.declare, targets: board.declare?.targets.cards ?? new Set<CardId>() }
+    : null;
   const watch = narrative.watching(n, model, settlingOf(s));
+  const table = tableTop(f);
+  const battle = model && f.combat
+    ? battleViewOf(model, s.plan, f.combat.identity, board.marks.cards, controls.mayAnswer ? s.session.decision : null, controls.prompt?.busy === true, planned)
+    : null;
+  const battleUp = table?.layer === "clash" || (table?.layer === "stack" && isOpen(f, "clash"));
+  const participants = table?.layer !== "stack" ? null : new Set(model?.stack.flatMap((item) => [
+    item.controller, ...item.targets.map((t) => "seat" in t ? t.seat : model.cards.get(t.card)?.controller),
+  ]).map(String));
+  const focusSeat = seatOpen ?? (table?.layer === "lean" ? table.seat : table?.layer === "sift" ? s.plan?.hits.groups.find((g) => g.id === table.group)?.seat : null);
+  // (a plan is looked at: its plates are pages to turn, not players to aim at)
+  const plates = model ? platesOf(model, s.plan, planned ? new Map() : board.marks.seats, s.viewport, measure, castable(model, s.session.decision)) : [];
   const prompt = controls.prompt;
   // The active player still owns the turn when someone else has priority.
   const priority = model?.priority && model.priority !== model.viewer.perspective ? model.seat(model.priority) : null;
@@ -196,8 +212,12 @@ export function chromeView(s: AppState, scene: SceneReport | null = null, measur
     recap: model ? narrative.recapView(n) : null,
     watch,
     restore: model ? restoreOf(s, model, watch !== null) : null,
-    plates: model ? withTallies(platesOf(model, s.plan, board.marks.seats, s.viewport, measure, castable(model, s.session.decision)), model, s.plan) : [],
-    clash: model ? clashViewOf(model, s.plan) : null,
+    plates: (model && !battleUp ? withTallies(plates, model, s.plan) : plates).map((p) => ({
+      ...p, quiet: !p.mine && !p.out && !battleUp && !p.ring &&
+        (participants ? !participants.has(p.seat) : focusSeat != null && focusSeat !== p.seat),
+    })),
+    battle: battleUp ? battle : null,
+    planning: battleUp && !!battle?.plan,
     seatFocus: model && seatOpen ? seatFocusOf(model, seatOpen) : null,
   };
 }

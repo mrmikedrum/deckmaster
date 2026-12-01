@@ -68,6 +68,7 @@ export interface Block {
 export interface Combat {
   /** Forge's ordinal of this combat in its turn; null when the engine does not say. */
   readonly ordinal: number | null;
+  readonly blocksDeclared: boolean | null;
   readonly attackers: readonly Attack[];
   readonly blockers: readonly Block[];
   /** The combat damage dealt in this combat so far (Forge's facts, after prevention), by source and target. */
@@ -84,6 +85,8 @@ export interface CombatDamage {
 export interface TableModel {
   /** A content hash: equal iff the content is equal. */
   readonly rev: string;
+  /** Signature of Forge's player and zone state, independent of the card catalog. */
+  readonly playerState: string;
   /** The game's generation: a new game, a new gen. */
   readonly gen: number;
   readonly viewer: Viewer;
@@ -146,6 +149,21 @@ const zoneKey = (seat: SeatId, zone: Zone) => `${zone}\u0000${seat}`;
 const NONE: readonly CardId[] = [];
 
 const targetOf = (t: CardId | PlayerName): Target => (typeof t === "number" ? { card: t } : { seat: seatId(t) });
+
+/** Keep zone order where it matters. Battlefield order and the order of counter or mana keys are incidental. */
+function playerState(players: View["players"]): string {
+  const ordered = [...players].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0).map((p) => ({
+    ...p,
+    battlefield: [...p.battlefield].sort((a, b) => a.id - b.id),
+  }));
+  return hash(JSON.stringify(ordered, (key, value: unknown) => {
+    // The quoted casting cost can depend on the decision being shown.
+    if (key === "castCost") return undefined;
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
+    const record = value as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(record).sort().map((k) => [k, record[k]]));
+  }));
+}
 
 /**
  * The table for a snapshot, or null before a game has a view. Never throws on a decoded snapshot. `known`: the last
@@ -231,6 +249,7 @@ export function modelOf(
   const combat: Combat | null = view.combat
     ? {
         ordinal: view.combat.ordinal,
+        blocksDeclared: view.combat.blocksDeclared,
         attackers: view.combat.attackers.map((a) => {
           // A defender gone from the game (a planeswalker that died of the hit: Forge says -1) is the one its hits
           // recorded when they landed.
@@ -247,6 +266,7 @@ export function modelOf(
 
   const content = {
     gen: snap.gen ?? 0,
+    playerState: playerState(view.players),
     viewer,
     seats: seats.map((s) => ({ ...s, commanderDamage: [...s.commanderDamage] })),
     turn: view.turn,

@@ -78,6 +78,8 @@ export const dice = {
   /** A die whose count changed hops and tumbles to its new face: how long (s) and how high. */
   tumble: 0.35,
   hop: 0.12,
+  /** A die counting what I have picked up from its pile, not the pile: gold leaf over the bone, a little brighter. */
+  picked: { tint: signal.selected, gain: 1.35 },
 } as const;
 
 /** What a card's edge burns with, by signal: the band's width in uv (a fraction of the card). */
@@ -175,7 +177,11 @@ export const highlight = {
   stack: { dim: 0.16, lift: 0.14, flat: 0.85, halo: 1 },
   /** Choosing targets: the cards I may choose. A lighter touch still: the table stays readable round them. */
   target: { dim: 0.12, lift: 0.12, flat: 0.8, halo: 1 },
-  tones: { mine: signal.option, threat: signal.dangerRim, spell: signal.giltRim },
+  /** Declaring attackers on the board: a partial focus. The table falls to its ink wash and stays readable (their
+   *  blockers are still there to weigh); what may attack keeps its colour and ember rim where it stands, what may be
+   *  attacked is ringed in gilt, and what else I could use now in the pale light. Nothing is carried forward. */
+  declare: { dim: 0.3, lift: 0.03, flat: 0.5, halo: 1 },
+  tones: { mine: signal.option, threat: signal.dangerRim, spell: signal.giltRim, act: fx.pale },
 } as const;
 
 /**
@@ -190,13 +196,13 @@ export const highlight = {
 export const dim = { full: 0.16, design: 834, dark: 0.9, shade: 0x1c0f06, knee: 0.25, crush: 0.7, drain: 0.7, wash: [1.2, 0.95, 0.62], blur: 1.1 } as const;
 
 /**
- * The clash's shade: a light scrim over the table (`clash`, the owner found a deep one far too dark), and under the
- * fighters a calm ground of the page's own tone over the clash's area (`ground`: its colour and how much it covers,
- * `feather` px of soft edge), so no pile or name behind the fight shows through. Tuned on stills: nothing behind the
- * fight competes with it, and nothing reads as a hole in the table. A fighter on the plane takes `fighters` of the lamp
- * it would have on the table beneath: the plane stands over the bright near middle, and its cards come from the leaves.
+ * An attack being declared is drawn with a spell's arc (three/fx.ts `Arc`), broader and steadier: it is the thing in
+ * hand, guided across the whole table, where a spell's aim is a note beside its card.
  */
-export const shade = { clash: 0.24, ground: { colour: 0xc9b48a, alpha: 0.86, feather: 26, pad: 14 }, fighters: 0.9 } as const;
+export const beam = { width: 0.07, jitter: 0.05 } as const;
+
+/** The light shade behind the printed battle focus. */
+export const shade = { battle: 0.34, committed: 0.62 } as const;
 
 /**
  * A camera move onto a card or an area, and back: never free navigation, always a composed view. It comes down lower

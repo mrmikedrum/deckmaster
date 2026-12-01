@@ -13,6 +13,7 @@
 // sheet or the inspector; one the gesture cannot use (nothing, a toast) is inert.
 import type { CardId, Decision } from "../protocol";
 import type { Facts } from "./facts";
+import { attackRefs } from "./intent";
 import type { Reaction } from "./kinds/kind";
 import type { Reached } from "./reach";
 import type { Draft, Gesture, Pending } from "./state";
@@ -36,7 +37,7 @@ export const withEnd = (g: Gesture, end: Pending["end"], t: Target): Gesture =>
 /** It does something the player would see as meant: sends, changes the picks, opens a sheet, the inspector or a choice. */
 export function meaningful(r: Reaction | null, draft: Draft): boolean {
   if (!r) return false;
-  return r.answer !== undefined || (r.draft !== undefined && JSON.stringify(r.draft) !== JSON.stringify(draft)) || !!r.sheet || r.inspect !== undefined || r.choose !== undefined;
+  return r.answer !== undefined || (r.draft !== undefined && JSON.stringify(r.draft) !== JSON.stringify(draft)) || !!r.sheet || r.inspect !== undefined || r.choose !== undefined || !!r.plan;
 }
 
 const refsOf = (d: Decision): readonly Record<string, unknown>[] => ("refs" in d && Array.isArray(d.refs) ? (d.refs as readonly Record<string, unknown>[]) : []);
@@ -50,7 +51,11 @@ export function standing(d: Decision, f: Facts, id: CardId): string {
     const shape = Object.entries(ref).map(([k, v]) => [k, v === id ? "*" : v]);
     return [JSON.stringify([shape, (d.options[i] ?? "").replace(own, "*"), (d.details?.[i] ?? "").replace(own, "*")])];
   });
-  return JSON.stringify([c?.name ?? id, c?.state ?? "", opts.sort()]);
+  const preview = d.kind === "play" ? d.ahead?.refs : undefined;
+  const attack = preview?.flatMap(({ card, to, defending }) =>
+    card === id || to === id ? [JSON.stringify([card === id ? "*" : card, to === id ? "*" : to, defending])] : [],
+  );
+  return JSON.stringify([c?.name ?? id, c?.state ?? "", opts.sort(), attack?.sort()]);
 }
 
 /** A reaction with each of `ids` as the card it is (`standing`) and each option as what it does: twins read the same. */
@@ -62,11 +67,17 @@ function canonical(r: Reaction | null, d: Decision, f: Facts, ids: readonly Card
     const label = (d.options[o - 1] ?? "").replace(/\b\d+\b/g, (n) => String(card(+n)));
     return JSON.stringify([ref ? Object.entries(ref).map(([k, v]) => [k, card(v)]) : null, label]);
   };
+  const pairs = attackRefs(d);
+  const pick = (o: number): unknown => {
+    if (!pairs) return opt(o);
+    const ref = pairs[o - 1];
+    return ref ? [card(ref.card), card(ref.to), ref.defending] : null;
+  };
   const sheet = r.sheet && { ...r.sheet, ...("options" in r.sheet ? { options: r.sheet.options.map(opt) } : {}), ...("card" in r.sheet ? { card: card(r.sheet.card) } : {}) };
   return JSON.stringify({
     ...r,
     answer: r.answer && "answer" in r.answer ? r.answer.answer.map(opt) : r.answer,
-    draft: r.draft && { ...r.draft, sel: r.draft.sel.map(opt), holding: card(r.draft.holding), attackTo: card(r.draft.attackTo) },
+    draft: r.draft && { ...r.draft, sel: r.draft.sel.map(pick), holding: card(r.draft.holding), held: r.draft.held.map(card), ask: r.draft.ask === null ? null : opt(r.draft.ask), then: r.draft.then && { ...r.draft.then, card: card(r.draft.then.card) } },
     sheet,
     inspect: card(r.inspect),
   });

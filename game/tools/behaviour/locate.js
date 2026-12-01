@@ -19,6 +19,11 @@ async function locate(page, what) {
 // what the page has on top at the point (the canvas, not the hand or a panel).
 function point(w) {
   const dm = window.__deckmaster, W = innerWidth, H = innerHeight;
+  if (w.card != null) {                                    // a card the printed combat focus holds up is reached on its face there
+    const battle = document.querySelector(".battle-focus:not([inert] *)");
+    const face = (battle?.querySelector("[data-battle-spread]") ?? battle)?.querySelector(`[data-combat-card="${w.card}"]`);
+    if (face) { const r = face.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + Math.min(r.height / 2, 40) }; }
+  }
   if (w.place != null) {
     const g = dm.hits().find(x => x.members.includes(w.place)), face = g && dm.scene.faces()[g.id];
     if (!g || !face) return null;
@@ -89,6 +94,8 @@ function point(w) {
     : w.stack != null ? g.kind === "stack" && g.members.includes(w.stack)
     : g.members.includes(w.card);
   const groups = dm.hits().filter(wanted).sort((a, b) => b.order - a.order);
+  const prints = [...document.querySelectorAll(".battle-focus:not([inert] *) [data-combat-card]")]
+    .map((el) => el.getBoundingClientRect());
   // Where it rests, then where it is drawn now (a card still on its way, as a fighter stepping out to the combat row):
   // Verify the point against what the scene drew.
   const boxes = dm.scene.boxes ? dm.scene.boxes() : [];
@@ -101,6 +108,7 @@ function point(w) {
     for (let i = 0; i <= 12; i++) for (let j = 0; j <= 12; j++) {
       const x = l + (r - l) * (0.05 + 0.9 * i / 12), y = t + (b - t) * (0.05 + 0.9 * j / 12);
       if (x < 2 || y < 2 || x > W - 2 || y > H - 2 || document.elementFromPoint(x, y) !== canvas) continue;
+      if (prints.some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)) continue;
       const hit = dm.scene.pick(x, y);
       if (hit && hit.id === g.id) hits.push([x, y]);
     }

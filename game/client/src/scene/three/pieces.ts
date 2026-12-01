@@ -462,7 +462,8 @@ class UnitView implements PieceView {
       this.dice = new Dice(this.host, d.seed);
       (this.heapGround?.group ?? this.diceAt).add(this.dice.group);
     }
-    this.dice?.set(counted ? v.shown : 0);
+    // (While some of it are picked up to attack, the die counts those, in gold: "three of these".)
+    this.dice?.set(counted ? d.picked || v.shown : 0, counted && d.picked > 0);
     if (this.dice) {
       // Keep three or more dice on the card stock, even when their row would be wider than the heap.
       const scale = CW / Math.max(CW, this.dice.span);

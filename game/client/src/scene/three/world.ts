@@ -31,6 +31,7 @@ export interface World {
   readonly background: Color;
   /** The lamp: the one shadow-casting light. */
   readonly lamp: SpotLight;
+  readonly fill: HemisphereLight;
   /** The table's light: 1, or dimmed under a sift. */
   tone(k: number): void;
   dispose(): void;
@@ -135,6 +136,7 @@ export function createWorld(tome: Lease, normal: Source | null): World {
     group,
     background: new Color(colour.table),
     lamp,
+    fill,
     tone: (k) => mat.color.setScalar(k),
     dispose: () => {
       geo.dispose();

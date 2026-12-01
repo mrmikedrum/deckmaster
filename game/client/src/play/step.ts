@@ -8,6 +8,7 @@ import type { Answer, Decision } from "../protocol";
 import { AUTO_PASS_MS, autoArms, autoId } from "./auto";
 import { factsOf } from "./facts";
 import type { Facts } from "./facts";
+import { arrived, attackRefs, fieldOf, sameCombat, stated, waits } from "./intent";
 import { playOptions } from "./kinds/play";
 import { kindOf } from "./kinds";
 import type { Reaction } from "./kinds/kind";
@@ -17,6 +18,7 @@ import { offTableNames } from "./needs";
 import { groupsOf, reached } from "./reach";
 import { completed, meaningful, resolve, still } from "./resolve";
 import { EMPTY_DRAFT, open, reset, seal } from "./state";
+import { playLabel } from "./text";
 import type { Reached } from "./reach";
 import type { Gesture, S } from "./state";
 import type { AnswerToken, Carried, Effect, Event, Step, StopId } from "./types";
@@ -28,22 +30,34 @@ const same = (s: S): Out => ({ state: s, effects: [] });
 const cancelAuto = (s: S): Effect[] => (s.auto ? [{ kind: "deadline", id: s.auto.id, ms: null }] : []);
 
 /** Send an answer for the current stop, unless one is in flight or the answer cannot fit the decision. */
-function send(s: S, answer: Answer, carried: Carried | null): Out {
+function send(s: S, answer: Answer, carried: Carried | null, byStated = false, stateAttack = false): Out {
   const d = s.decision;
   if (!d || !s.stop || s.inflight || !s.facts?.mayAnswer) return same(s);
   if ("answer" in answer) {
     const problem = answerProblem(d, answer.answer);
     if (problem) return { state: s, effects: [{ kind: "toast", text: problem }] };
   }
+  const f = s.facts;
   const token = (s.tokens + 1) as AnswerToken;
+  const preview = d.kind === "play" ? d.ahead : null;
+  const intent = preview && (stateAttack || s.draft.sel.length || s.draft.held.length)
+    ? { ...stated(preview.refs, s.draft, f, stateAttack), token }
+    : s.intent;
+  const after = d.kind === "attack"
+    ? s.draft.then && f.combat !== null && "answer" in answer && answer.answer.length
+      ? { ...s.draft.then, token, gen: f.gen, turn: f.turn, combat: f.combat, pairs: answer.answer.map((o) => d.refs[o - 1]!) }
+      : null
+    : s.after;
   const effects: Effect[] = [
     ...cancelAuto(s),
-    { kind: "send", token, stop: s.stop, body: answerRequest(d, answer), carried },
+    { kind: "send", token, stop: s.stop, body: answerRequest(d, answer, byStated), carried },
   ];
   return {
     state: {
       ...s,
       tokens: token,
+      intent,
+      after,
       inflight: { token, stop: s.stop },
       auto: null,
       sheet: null,
@@ -92,6 +106,7 @@ function apply(s: S, r: Reaction, before: Effect[] = []): Out {
     effects.push(...cancelAuto(next));
     next = { ...next, auto: null };
   }
+  if (r.plan) effects.push({ kind: "plan" });
   if (r.toast) effects.push({ kind: "toast", text: r.toast });
   if (r.inspect !== undefined) effects.push({ kind: "inspect", card: r.inspect });
   if (r.pending === null) next = { ...next, pending: null };
@@ -106,7 +121,7 @@ function apply(s: S, r: Reaction, before: Effect[] = []): Out {
     next = { ...next, auto: null };
   }
   if (r.answer) {
-    const sent = send(next, r.answer, r.carried ?? null);
+    const sent = send(next, r.answer, r.carried ?? null, r.stated === true, r.stateAttack === true);
     next = sent.state;
     effects.push(...sent.effects);
   }
@@ -114,7 +129,15 @@ function apply(s: S, r: Reaction, before: Effect[] = []): Out {
 }
 
 function onSnapshot(s: S, e: Extract<Event, { t: "snapshot" }>): Out {
-  if (!e.model) return { state: reset(s), effects: cancelAuto(s) };
+  if (!e.model) {
+    const next = reset(s);
+    if (!e.reconnecting || (e.continuity !== "advance" && e.continuity !== "same")) return { state: next, effects: cancelAuto(s) };
+    const refs = attackRefs(s.decision);
+    const draft = refs && s.facts && (s.draft.sel.length || s.draft.held.length)
+      ? stated(refs, s.draft, s.facts, false)
+      : s.intent;
+    return { state: { ...next, intent: draft ? { ...draft, passed: false, token: null } : null }, effects: cancelAuto(s) };
+  }
   const held = e.held === true && e.decision === null;
   const effects: Effect[] = [];
   let cur = s;
@@ -129,8 +152,14 @@ function onSnapshot(s: S, e: Extract<Event, { t: "snapshot" }>): Out {
     e.continuity === "rewind" ||
     (d?.id ?? null) !== (prev?.id ?? null) ||
     (d !== null && prev !== null && d.key !== prev.key);
-  const labelled = actorsOf(cur, facts, e.continuity === "rewind");
-  cur = { ...cur, ...labelled, choice: fresh && d?.kind === "play" ? null : labelled.choice };
+  const rewind = e.continuity === "rewind";
+  const labelled = actorsOf(cur, facts, rewind);
+  let intent = !rewind && cur.intent && waits(cur.intent, facts) ? cur.intent : null;
+  if (intent && intent.passed && !intent.disturbed && fieldOf(facts) !== intent.field) {
+    intent = { ...intent, disturbed: true };
+  }
+  const after = !rewind && cur.after && sameCombat(cur.after, facts) && facts.phase === "COMBAT_DECLARE_ATTACKERS" ? cur.after : null;
+  cur = { ...cur, ...labelled, intent, after, choice: fresh && d?.kind === "play" ? null : labelled.choice };
   if (!fresh) {
     // The answer out stays out: only the host's ledger says when it is finished (`settled`).
     let next: S = { ...cur, facts, decision: d, held };
@@ -163,8 +192,15 @@ function onSnapshot(s: S, e: Extract<Event, { t: "snapshot" }>): Out {
     pending: null,
     inflight: null,
     auto: null,
+    changed: false,
+    after: d?.kind === "attack" ? null : cur.after,
   };
-  if (d && stop) {
+  const kept = d && stop ? intended(next) : null;
+  if (kept) {
+    next = kept.state;
+    effects.push(...kept.effects);
+  }
+  if (d && stop && !next.inflight) {
     if (autoArms(d, facts)) {
       const id = autoId(stop);
       next = { ...next, auto: { id, from: e.at, ms: AUTO_PASS_MS } };
@@ -176,6 +212,44 @@ function onSnapshot(s: S, e: Extract<Event, { t: "snapshot" }>): Out {
     if (d.kind === "unknown") effects.push({ kind: "warn", text: `unknown decision kind "${d.wireKind}": shown by its labels` });
   }
   return { state: next, effects };
+}
+
+/** Restore editable picks or answer the previewed declaration. A follow-up waits for priority after a real attack. */
+function intended(s: S): Out | null {
+  const d = s.decision, f = s.facts;
+  if (!d || !f) return null;
+  let next = s;
+  const effects: Effect[] = [];
+  const it = s.intent;
+  const refs = attackRefs(d);
+  if (it && refs) {
+    const got = arrived(it, refs);
+    if (d.kind === "attack" && got.send && it.token !== null && s.stop) {
+      return same({ ...s, inflight: { token: it.token, stop: s.stop } });
+    }
+    const held = it.held.filter((id) => refs.some((r) => r.card === id));
+    const changed = it.passed && (d.kind !== "attack" || !got.send) || got.sel.length !== it.pairs.length;
+    next = { ...next, intent: null, draft: { ...next.draft, sel: got.sel, held, then: it.then }, changed };
+    if (d.kind === "attack" && got.send) return send(next, { answer: got.sel }, null, true);
+    if (d.kind === "attack" && it.passed) effects.push({ kind: "toast", text: "The table changed: check your attack" });
+  } else if (it) {
+    // An empty priority window without a preview has no attack picks to offer.
+    next = { ...next, intent: d.kind === "play" && !f.stack.length ? null : { ...it, disturbed: true } };
+  }
+
+  const after = next.after;
+  if (after && d.kind === "play") {
+    const declared = after.pairs.every((p) => f.attacks.some(({ attacker, defender, defending }) =>
+      attacker === p.card && defender && ("seat" in defender ? String(defender.seat) : defender.card) === p.to
+      && (p.defending === undefined || String(defending) === p.defending),
+    ));
+    const o = declared ? d.refs.findIndex((r, i) => i > 0 && r.card === after.card && d.options[i] === after.label) + 1 : 0;
+    if (o > 0 && after.token !== null && s.stop) return same({ ...next, inflight: { token: after.token, stop: s.stop } });
+    next = { ...next, after: null };
+    if (o > 0) return send(next, { answer: [o] }, null, true);
+    if (declared) effects.push({ kind: "toast", text: `${playLabel(after.label)} can't be played now` });
+  }
+  return next === s && !effects.length ? null : { state: next, effects };
 }
 
 function onAct(was: S, e: Extract<Event, { t: "act" }>): Out {
@@ -276,11 +350,20 @@ const SAID: Readonly<Record<Extract<Event, { t: "settled" }>["how"], ((reason: s
 };
 
 function onSettled(s: S, e: Extract<Event, { t: "settled" }>): Out {
-  if (!s.inflight || s.inflight.token !== e.token) return same(s); // not the answer out (or already freed)
-  const say = SAID[e.how];
-  // A play refused or lost plays nothing: who chose it labels nothing (live.js cleared `playChoice`).
+  const failed = e.how !== "applied";
+  const ownsIntent = e.token !== null && s.intent?.token === e.token;
+  const ownsAfter = e.token !== null && s.after?.token === e.token;
+  const matches = (s.inflight !== null && s.inflight.token === e.token);
+  if (!matches && !ownsIntent && !ownsAfter) return same(s);
+  const intent = ownsIntent ? (failed ? null : { ...s.intent!, token: null }) : s.intent;
+  const after = ownsAfter ? (failed ? null : { ...s.after!, token: null }) : s.after;
   const choice = s.choice?.token === e.token && (e.how === "refused" || e.how === "lost") ? null : s.choice;
-  return { state: { ...s, inflight: null, choice }, effects: say ? [{ kind: "toast", text: say(e.reason) }] : [] };
+  const next = { ...s, inflight: matches ? null : s.inflight, choice, intent, after };
+  if (!failed && (ownsIntent && s.decision?.kind === "attack" || ownsAfter && s.decision?.kind === "play")) {
+    return intended(next) ?? same(next);
+  }
+  const say = matches ? SAID[e.how] : null;
+  return { state: next, effects: say ? [{ kind: "toast", text: say(e.reason) }] : [] };
 }
 
 function onWorking(s: S, e: Extract<Event, { t: "working" }>): Out {

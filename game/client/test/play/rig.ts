@@ -22,6 +22,7 @@ import type {
   StopId,
   Target,
 } from "../../src/play";
+import type { CardCatalog } from "../../src/model";
 import { catalog, corpusNames, rawCorpus } from "../model/fixtures";
 
 export { corpusNames };
@@ -128,6 +129,7 @@ const POSE: ScreenPose = { rect: { x: 100, y: 500, w: 80, h: 112 } as unknown as
 export interface OpenOptions {
   readonly continuity?: Continuity;
   readonly mayAnswer?: boolean;
+  readonly catalog?: CardCatalog;
   readonly piles?: readonly (readonly number[])[];
   /** Skip the hits event (the plan has not arrived yet). */
   readonly noHits?: boolean;
@@ -175,13 +177,14 @@ export class Table {
     const r = typeof env === "string" ? raw(env) : env;
     const snap = decoded(r);
     const viewer = playerViewer(snap);
-    const m = viewer ? modelOf(snap, catalog, { ...viewer, mayAnswer: o.mayAnswer ?? true }) : null;
+    const m = viewer ? modelOf(snap, o.catalog ?? catalog, { ...viewer, mayAnswer: o.mayAnswer ?? true }) : null;
     this.model = m;
     const fx = this.feed({
       t: "snapshot",
       at: this.now,
       model: m,
       decision: m ? snap.decision : null,
+      reconnecting: snap.state === "reconnecting",
       continuity: o.continuity ?? (this.effects.length || this.commit ? "advance" : "first"),
     });
     if (!o.noHits) fx.push(...this.hits(o.piles ?? []));

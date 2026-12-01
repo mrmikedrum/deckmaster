@@ -53,33 +53,90 @@ async function step(p, ms) {
     if (Date.now() - t0 > 30000) throw new Error("card art still loading after 30 s");
   return p.evaluate(ms => window.__clock.step(ms), ms);
 }
-// A beat injects a bridge snapshot or sends a real gesture.
-async function beat(p, b) {
+// A beat injects a bridge snapshot or sends a real gesture. `mark` (an annotated clip): show where the finger is, and
+// spread a drag over frames; a drag then returns the steps still to run, one a frame.
+async function beat(p, b, mark) {
   if (b.push) await p.evaluate(snap => window.__deckmaster.script.push(snap), b.push);
-  else await gesture(p, b.gesture);
+  else return gesture(p, b.gesture, mark);
 }
+
+// ---- Annotations (a clip with `annotate`): a caption for each beat, up a little before it, and a touch mark ------------
+// For clips people watch to judge an interaction. Drawn in the page over everything, so the frames carry them.
+const LEAD_MS = 900, TAP_FRAMES = 7, DRAG_FRAMES = 12;
+const OVERLAY = () => {
+  const root = document.createElement("div");
+  root.id = "reel-notes";
+  root.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647;font:600 15px/1.25 system-ui,sans-serif";
+  root.innerHTML = '<div id="reel-caption" style="position:absolute;left:50%;top:62px;transform:translateX(-50%);max-width:70%;padding:7px 14px;border-radius:8px;background:rgba(16,12,8,.86);color:#f6ead0;box-shadow:0 2px 10px rgba(0,0,0,.5);text-align:center;display:none"></div>';
+  document.body.append(root);
+  window.__reel = {
+    caption(text) { const c = document.getElementById("reel-caption"); c.textContent = text || ""; c.style.display = text ? "block" : "none"; },
+    touch(id, x, y, down) {
+      let m = document.getElementById("reel-touch-" + id);
+      if (x == null) { if (m) m.remove(); return; }
+      if (!m) { m = document.createElement("div"); m.id = "reel-touch-" + id; root.append(m); }
+      m.style.cssText = `position:absolute;left:${x - 19}px;top:${y - 19}px;width:38px;height:38px;border-radius:50%;box-sizing:border-box;border:3px solid rgba(255,255,255,.95);background:${down ? "rgba(255,255,255,.42)" : "rgba(255,255,255,.14)"};box-shadow:0 0 0 2px rgba(0,0,0,.45),0 0 14px rgba(255,255,255,.5)`;
+    },
+  };
+};
+const noteCaption = (p, text) => p.evaluate(t => window.__reel.caption(t), text);
+const noteTouch = (p, id, at, down = true) => p.evaluate(([id, at, down]) => window.__reel.touch(id, at ? at.x : null, at ? at.y : null, down), [id, at, down]);
 
 // {drag: {hand: id, dy}}: a hand card dragged straight up; {tap: {card|plate|stack|pile|open: ...}}: a finger tap there;
 // {key: "Escape"} presses a key. {button: name} clicks a named button. An array drains a frame between gestures.
-async function gesture(p, g) {
+async function gesture(p, g, mark) {
   if (Array.isArray(g)) {
-    for (const [i, one] of g.entries()) { if (i) await p.evaluate(() => window.__clock.step(0)); await gesture(p, one); }
+    for (const [i, one] of g.entries()) { if (i) await p.evaluate(() => window.__clock.step(0)); await gesture(p, one, mark); }
     return;
   }
+  // (an annotated tap leaves its mark for a few frames: the steps returned take it away)
+  const tapped = async at => { if (!mark) return; await noteTouch(p, mark.id, at); return [...Array(TAP_FRAMES - 1).fill(async () => {}), () => noteTouch(p, mark.id, null)]; };
   if (g.key) await p.keyboard.press(g.key);
-  else if (g.button) {
+  else if (g.action != null) {
+    // The inspector's nth action on the card it shows.
+    const button = p.locator('[data-layer="inspector"] button.l-opt[data-option]').nth(g.action);
+    await button.waitFor({ state: "visible", timeout: 3000 });
+    const r = await button.boundingBox();
+    await p.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
+    return tapped({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
+  } else if (g.button) {
     const button = p.getByRole("button", { name: g.button, exact: true });
     await button.waitFor({ state: "visible", timeout: 3000 });
     const r = await button.boundingBox();
     await p.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
+    return tapped({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
   } else if (g.drag) {
     const from = await locate(p, { hand: g.drag.hand }), m = p.mouse;
     await m.move(from.x, from.y); await m.down();
     for (let i = 1; i <= 8; i++) await m.move(from.x, from.y - g.drag.dy * i / 8);
     await m.up();
+  } else if (g.face) {
+    // The printed combat focus: a tap on a face or a nameplate tab, or a face dragged onto another face or a plate.
+    const spot = async w => {
+      const face = p.locator(w.plate ? `.l-plate[data-plate="${w.plate}"]` : `[data-combat-card="${w.card}"]`).first();
+      const r = (await face.count()) ? await face.boundingBox() : null;
+      return r ? { x: r.x + r.width * (w.plate ? 0.3 : 0.5), y: r.y + Math.min(r.height / 2, 44) } : locate(p, w);
+    };
+    const from = await spot(g.face), m = p.mouse;
+    if (!g.onto) { await p.touchscreen.tap(from.x, from.y); return tapped(from); }
+    else if (mark) {
+      // Watched: the press, then the finger crossing over DRAG_FRAMES frames, then the release.
+      const to = await spot(g.onto), at = k => ({ x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k });
+      await m.move(from.x, from.y); await m.down(); await m.move(from.x + 12 * Math.sign(to.x - from.x || 1), from.y - 6);
+      await noteTouch(p, mark.id, from);
+      const ease = k => k * k * (3 - 2 * k);
+      return [...Array.from({ length: DRAG_FRAMES }, (_, i) => async () => { const q = at(ease((i + 1) / DRAG_FRAMES)); await m.move(q.x, q.y); await noteTouch(p, mark.id, q); }),
+        async () => {}, async () => {}, async () => { await m.up(); await noteTouch(p, mark.id, to, false); }, async () => {}, () => noteTouch(p, mark.id, null)];
+    } else {
+      const to = await spot(g.onto);
+      await m.move(from.x, from.y); await m.down();
+      for (let i = 1; i <= 8; i++) await m.move(from.x + (to.x - from.x) * i / 8, from.y + (to.y - from.y) * i / 8);
+      await m.up();
+    }
   } else if (g.tap) {
     const at = await locate(p, g.tap);
     await p.touchscreen.tap(at.x, at.y);
+    return tapped(at);
   } else throw new Error("unknown gesture " + JSON.stringify(g));
 }
 
@@ -87,11 +144,17 @@ async function gesture(p, g) {
 async function motion(ctx, clip, dir) {
   const { p, errors } = await open(ctx, clip), dt = 1000 / FPS, frames = Math.round(clip.ms / dt), beats = [], track = [];
   const due = clip.beats.map(b => ({ ...b, frame: Math.round(b.at / dt) }));
+  const notes = !!clip.annotate, lead = Math.round(LEAD_MS / dt), running = [];
+  if (notes) await p.evaluate(OVERLAY);
   for (let f = 0; f <= frames; f++) {
+    // Each beat's caption comes up a little before it, so the eye is there when it happens (a snapshot's too).
+    if (notes) for (const b of due.filter(b => b.caption !== false && Math.max(0, b.frame - lead) === f)) await noteCaption(p, b.caption ?? b.label);
     for (const b of due.filter(b => b.frame === f)) {
-      await beat(p, b);
+      const more = await beat(p, b, notes ? { id: beats.length } : null);
+      if (more) running.push(more);
       beats.push({ frame: f, ms: Math.round(f * dt), label: b.label });
     }
+    for (const steps of running) if (steps.length) await steps.shift()();
     await step(p, f === 0 ? 0 : dt);
     track.push({ frame: f, ms: Math.round(f * dt), ...(await p.evaluate(TRACK)) });
     await p.screenshot({ path: path.join(dir, "frames", String(f).padStart(3, "0") + ".jpg"), type: "jpeg", quality: 88 });
@@ -144,6 +207,17 @@ async function record(browser, clip, dir) {
   if (clip.audit && !MOTION_ONLY) { c = await context(SCALE); const st = await stills(c, clip, dir, m.frames); await c.close(); audits = st.audits; errors = errors.concat(st.errors); }
   fs.writeFileSync(path.join(dir, "track.json"), JSON.stringify({ clip: clip.name, about: clip.about, fps: FPS, viewport: VIEWPORT, beats: m.beats, errors, audits, frames: m.track }));
   fs.writeFileSync(path.join(dir, "beats.json"), JSON.stringify(m.beats, null, 1));
+  if (clip.annotate) {
+    // A still of each key moment: the frame each beat had settled into, just before the next beat's caption comes up.
+    fs.mkdirSync(path.join(dir, "stills"), { recursive: true });
+    const lead = Math.round(LEAD_MS / (1000 / FPS));
+    m.beats.forEach((b, i) => {
+      const next = i + 1 < m.beats.length ? m.beats[i + 1].frame - lead - 1 : m.frames;
+      const f = Math.max(b.frame + 1, Math.min(m.frames, next));
+      const name = `${String(i + 1).padStart(2, "0")}-${b.label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60)}.jpg`;
+      fs.copyFileSync(path.join(dir, "frames", String(f).padStart(3, "0") + ".jpg"), path.join(dir, "stills", name));
+    });
+  }
   if (!QUICK && HAS_FFMPEG) execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-framerate", String(FPS), "-i", path.join(dir, "frames", "%03d.jpg"), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", path.join(dir, "clip.mp4")]);
   return { frames: m.frames + 1, errors };
 }

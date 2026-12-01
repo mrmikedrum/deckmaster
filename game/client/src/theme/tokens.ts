@@ -20,6 +20,16 @@ export const signal = {
   lit: "#ffc65c",
 } as const;
 
+/** The table's Ember, from the charred root to the hot point. */
+export const ember = {
+  char: "#170904",
+  coal: "#8e1a10",
+  edge: "#c8321e",
+  flame: "#ff5a1f",
+  gold: signal.lit,
+  white: "#fffbe8",
+} as const;
+
 /** The Grimoire: the table is the open pages of a tome, each seat an illuminated page bound in oxidised bronze. */
 export const colour = {
   table: "#1a110a",
@@ -40,6 +50,7 @@ export const colour = {
   gold: "#d6b27a",
   commander: "#f1c86a",
   buff: "#72e092",
+  statBuff: "#1a6a30",
   hurt: "#ff6f6f",
   /** A card's edge on the table (three.js reads these as hex integers). */
   cardEdge: 0x2a1f14,

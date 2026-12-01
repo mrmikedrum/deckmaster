@@ -4,6 +4,7 @@
 // floating, and the stack summary (`stack`, top first, only with two or more items), which the chrome shows in the
 // context's place while the stack layer is up. (The stack's rules are the card itself, held up; a tap on it inspects.)
 import { seatName } from "./facts";
+import { respondNote } from "./intent";
 import { kindOf } from "./kinds";
 import { btn } from "./kinds/kind";
 import type { Btn, Ctx } from "./kinds/kind";
@@ -33,6 +34,7 @@ export function promptOf(s: S): PromptOf | null {
     where: where(f),
     headline: "",
     hint: null,
+    note: null,
     context: null,
     floating: floatingOf(f.floating),
     tone: "normal",
@@ -45,8 +47,10 @@ export function promptOf(s: S): PromptOf | null {
   const c = ctxOf(s);
   if (f.over) return { ...shell, headline: "Game over" };
   if (!c && s.held) return { ...shell, headline: "…", buttons: [] };
-  if (!c) return { ...shell, headline: f.active === f.me ? "…" : f.active === null ? "Waiting…" : `Waiting for ${seatName(f, f.active)}…` };
-  if (s.inflight) return { ...shell, headline: "…" };
+  // An attack stated and waiting for its decision: said, since the table shows it and nothing is asked.
+  const waiting = s.intent?.passed ? { note: `${s.intent.pairs.length ? `Attack (${s.intent.pairs.length})` : "No attack"} stated · ${respondNote(s.intent.for).replace(/^O/, "o")}` } : {};
+  if (!c) return { ...shell, ...waiting, headline: f.active === f.me ? "…" : f.active === null ? "Waiting…" : `Waiting for ${seatName(f, f.active)}…` };
+  if (s.inflight) return { ...shell, ...waiting, headline: "…" };
   const kind = kindOf(c.d);
   const words = kind.words(c);
   const alarm = f.threat || f.sweep;
@@ -69,6 +73,7 @@ export function promptOf(s: S): PromptOf | null {
     ...ask,
     headline: words.headline,
     hint: words.hint ?? null,
+    note: words.note ?? null,
     context: context(c.d, f) || null, // the chrome shows the stack summary in its place while the stack layer is up
     buttons: bs,
     countdown: s.auto ? { from: s.auto.from, ms: s.auto.ms } : null,
