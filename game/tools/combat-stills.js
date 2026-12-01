@@ -2,7 +2,7 @@
 // table at rest (turns 4, 9 and 15), the stack at rest, combat (the clash, duels in the parted middle), a seat leaving.
 // Each moment is its envelopes on the scripted transport, then the taps and keys it names, then a screenshot once the
 // table is settled.
-//   npm run build && node tools/combat-stills.js <outdir> [only,names] [--audit]
+//   npm run build && node tools/combat-stills.js <outdir> [only,names] [--audit] [--viewport WxH]
 const fs = require("fs"), path = require("path");
 const { chromium } = require("playwright");
 const { TRACK, AUDIT } = require("./scene-audit.js");
@@ -101,6 +101,35 @@ const crowdedSide = (v) =>
   mySide(v, (me) => {
     const find = (n) => me.battlefield.find((c) => c.name === n);
     me.battlefield.push(...copies(find("Illusion"), 14), ...copies(find("Illusion"), 6, { tapped: true }), ...copies(find("Elemental (Waves)"), 12), ...copies(find("Island"), 12), ...copies(find("Thopter"), 6));
+  });
+
+/** A token-heavy table: Marath's Beasts made twelve (four tapped), Atraxa's Thopters eleven, and on my side twenty
+ *  Illusions (six tapped), with twelve Incubators of mine lying among my works (three tapped). */
+const tokenHeavy = (v) => {
+  const e = rest(v);
+  const seat = (n) => e.view.players.find((p) => p.name === n);
+  const all = e.view.players.flatMap((p) => p.battlefield), tok = (n, tapped = false) => all.find((c) => c.name === n && !!c.tapped === tapped) ?? { ...all.find((c) => c.name === n), tapped };
+  const give = (who, n, k, tapped = false) => seat(who).battlefield.push(...copies(tok(n, tapped), k, { owner: who, controller: who, tapped }));
+  give("Marath", "Beast", 1);
+  give("Marath", "Beast", 2, true);
+  give("Atraxa", "Thopter", 3);
+  give("You", "Illusion", 9);
+  give("You", "Illusion", 4, true);
+  // (My works leave, so my Incubators lie as a pile of their own.)
+  const me = seat("You");
+  me.battlefield = me.battlefield.filter((c) => /Land|Creature/.test(c.type) || ["Sol Ring", "Arcane Signet"].includes(c.name));
+  give("You", "Incubator", 9);
+  give("You", "Incubator", 3, true);
+  return e;
+};
+
+/** My side as piles of copies, one pile per count, to read each die at each count: my lands, and the table's tokens
+ *  borrowed in the numbers asked for. */
+const dicePiles = (v, counts, lying = 0) =>
+  mySide(v, (me, all) => {
+    const kinds = ["Illusion", "Elemental (Waves)", "Thopter", "Beast", "Elemental (Marath)", "Cat Beast", "Construct", "Spirit"];
+    const one = (n) => all.find((c) => c.name === n && !c.tapped);
+    me.battlefield = [...me.battlefield.filter((c) => /Land/.test(c.type)), ...counts.flatMap((k, i) => copies(one(kinds[i]), k, { tapped: false })), ...(lying ? copies(one("Incubator"), lying) : [])];
   });
 
 /** A creature-light side: my lands, two Thopters, and the artifacts and enchantments that run the deck (borrowed from
@@ -261,6 +290,9 @@ const MOMENTS = {
   "turn-9": { what: "Turn 9 at rest: a mid board", env: at(9, 19) },
   "turn-15": { what: "Turn 15 at rest: the dense board", env: rest(19) },
   "my-crowded": { what: "My side crowded: twenty more Illusions, a dozen more Elementals, twelve more Islands, six Thopters", env: crowdedSide(19) },
+  "token-heavy": { what: "A token-heavy table: twelve Beasts (four tapped), eleven Thopters, twenty Illusions (six tapped), twelve Incubators lying (three tapped)", env: tokenHeavy(19) },
+  "dice-low": { what: "Copy piles showing d6 and d20 counts, including a lying pile", env: dicePiles(19, [2, 4, 6, 7, 13, 20], 6) },
+  "dice-high": { what: "Copy piles showing percentile dice and a hundreds digit, including a lying pile", env: dicePiles(19, [24, 37, 99, 104], 24) },
   "creature-light": { what: "A creature-light side of mine: taxes, locks, an engine and a planeswalker; two Thopters", env: lightSide(19) },
   "usable-in-pile": { what: "My main phase: lands and rocks I can use inside my mana pile, Insight Engine inside my works pile", env: usable(19) },
   "hand-focus": { what: "A tap on a card in my hand: the hand's focus holds it up", env: rest(19), hand: [1004] },
@@ -345,10 +377,12 @@ async function tapCard(page, card) {
 }
 
 (async () => {
-  const args = process.argv.slice(2), audit = args.includes("--audit");
+  // --viewport WxH: CSS px (the table scales with it: twice the iPad's is the same picture at twice the detail).
+  const args = process.argv.slice(2), audit = args.includes("--audit"), sized = args.indexOf("--viewport");
+  const [vw, vh] = sized < 0 ? [1210, 834] : args.splice(sized, 2)[1].split("x").map(Number);
   const [outDir = "combat-stills", onlyArg] = args.filter((arg) => arg !== "--audit");
   const audits = [];
-  const viewport = { width: 1210, height: 834 };
+  const viewport = { width: vw, height: vh };
   const only = onlyArg ? new Set(onlyArg.split(",")) : null;
   fs.mkdirSync(outDir, { recursive: true });
   const { base: url, server } = await serve();
@@ -373,7 +407,9 @@ async function tapCard(page, card) {
         await page.screenshot({ path: path.join(outDir, still) });
         const objects = (await page.evaluate(TRACK)).objects;
         const measurement = gate ? await page.evaluate(AUDIT, 4) : {};
-        audits.push({ frame: audits.length + 1, label, still, gate, objects, ...measurement });
+        // What the still cost to draw: the last frame's draw calls and triangles, the cards and sprites in their batches.
+        const render = await page.evaluate(() => (({ calls, triangles, cards, cardBatches, sprites, spriteBatches }) => ({ calls, triangles, cards, cardBatches, sprites, spriteBatches }))(window.__deckmaster.scene.stats()));
+        audits.push({ frame: audits.length + 1, label, still, gate, objects, render, ...measurement });
       };
       const first = m.steps ? [m.steps[0].env] : (m.envs ?? [m.env]);
       await page.route("**/still-scenario.json", (r) => r.fulfill({ json: { catalog: design.catalog, envelopes: first } }));

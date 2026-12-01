@@ -14,7 +14,7 @@ import {
   paintPageShade,
   paintPlate,
   paintShade,
-  paintDieFace,
+  paintDiceSheet,
   paintPrinted,
   paintSign,
   paintSlip,
@@ -81,9 +81,9 @@ export class Painter {
   fx(kind: FxSprite): Lease {
     return this.cache.lease("fx|" + kind, (c) => paintFxSprite(c, kind));
   }
-  /** A die's face: pips (a d6) or a numeral. */
-  dieFace(pips: boolean, n: number): Lease {
-    return this.cache.lease(`die|${pips}|${n}`, (c) => paintDieFace(c, { pips, n }));
+  /** The dice's faces, every die's on one sheet. */
+  diceSheet(): Lease {
+    return this.cache.lease("dice", paintDiceSheet);
   }
   shade(): Lease {
     return this.cache.lease("shade", paintShade);

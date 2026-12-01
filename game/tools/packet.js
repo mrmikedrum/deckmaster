@@ -283,7 +283,7 @@ if (require.main === module) (async () => {
       if (moving.length || paths.length) { save(`${tag}-trails.jpg`, await compose(page, { kind: "trails", vw: VW, images: { base: img(w.start) }, quads, paths, from: w.start, to: w.end })); md.push(`- **${tag}-trails.jpg**: every frame #${w.start}–#${w.end} on one picture: outlines of mats that moved, and the path of each card that moved (dot per frame)`); }
     }
     md.push("", "## Telemetry (measured from the scene, per frame)", "");
-    md.push("Beats: " + beats.map(b => `#${b.frame} ${b.label}`).join(" · "), "");
+    md.push("Beats: " + track.beats.map(b => `#${b.frame} ${b.label}`).join(" · "), "");
     for (const k of an.mats) {
       const p = an.per[k];
       md.push(`**${matName(k)}** (\`${k}\`)`);
