@@ -186,7 +186,10 @@ export function createLoop(initial: AppState, ports: LoopPorts): Loop {
     else scheduler.wakeAt(report.ambient ? Math.min(next ?? Infinity, now + AMBIENT_MS) : next);
   }
 
-  const wake = (): void => scheduler?.request();
+  const wake = (): void => {
+    idle = false;
+    scheduler?.request();
+  };
 
   return {
     start() {
