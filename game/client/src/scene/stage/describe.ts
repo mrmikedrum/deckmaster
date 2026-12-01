@@ -10,6 +10,7 @@ import type { Card, SeatId, TableModel } from "../../model";
 import type { CardId } from "../../protocol";
 import { CLASH, combatLanes, designUnit, engineCombat, mergeCombat, sheetOf } from "../../layout";
 import type { Rect, SheetFocus, TablePlan, Unit } from "../../layout";
+import { arrCardOf } from "../../layout/arrange";
 import type { BoardCues, Mark } from "../../play";
 import { canonical, faceKey, materials, shortName } from "../../theme";
 import type { FaceSpec } from "../../theme";
@@ -398,7 +399,7 @@ function unitPiece(
     .map((id) => model.cards.get(id))
     .filter((c): c is Card => !!c)
     .map((c) => ({ card: c.id, face: faceOfCard(model, c) }));
-  const { copies, tapNote } = copiesOf(model, u, small);
+  const { copies, tapNote, tapped, mixed } = copiesOf(model, u, small);
   // A pile of a creature's copies is titled by its name and count, so a count of bodies never reads as a counter's chip.
   const title = u.title ?? (u.role === "creature" && u.members.length > 1 && top ? `${shortName(top.face.name)} ${u.members.length}` : null);
   const draw: Draw = {
@@ -408,7 +409,7 @@ function unitPiece(
     token: top?.token ?? false,
     title,
     sub: title && u.kind !== "well" ? pileSub(model, u, title) : null,
-    mixed: u.mixed,
+    mixed,
     mine,
     chips,
     dressed,
@@ -416,6 +417,7 @@ function unitPiece(
     well,
     copies,
     tapNote,
+    tapped,
     label: null,
     seatColour: colourOf(model, seat),
     seed: u.members[0] ?? 0,
@@ -436,7 +438,7 @@ function unitPiece(
     look: { ...lookOf(dim, mark, input.hover === u.id, u.turn !== undefined && !u.fighting ? u.turn : u.tapped), glow: mark || draw.light === "forward" ? 1 : 0 },
     form: `unit|${u.kind}|${u.placement.posture}|${u.top}|${draw.token}|${u.title !== null}`,
     // Everything its tab says is here (the title shown, its second line, whether it is mixed): the view repaints on this.
-    mods: [face ? faceKey(face) : "", draw.title ?? "", tapNote ?? "", copies.map((c) => (c.face ? faceKey(c.face) : "") + c.tapped).join(","), draw.sub ?? "", draw.mixed, chips.map((c) => canonical(c)).join(","), mark ?? "", well ? canonical(well) : "", dressed.map((d) => faceKey(d.face)).join(","), draw.sick, draw.cue ?? "", draw.light ?? ""].join("#"),
+    mods: [face ? faceKey(face) : "", draw.title ?? "", tapNote ?? "", tapped, copies.map((c) => (c.face ? faceKey(c.face) : "") + c.tapped).join(","), draw.sub ?? "", draw.mixed, chips.map((c) => canonical(c)).join(","), mark ?? "", well ? canonical(well) : "", dressed.map((d) => faceKey(d.face)).join(","), draw.sick, draw.cue ?? "", draw.light ?? ""].join("#"),
     mark,
     small,
     draw,
@@ -467,27 +469,30 @@ export function tappedCopies(k: number, n: number, t: number): number {
 }
 
 /** The copies a unit draws, ready first, each tapped one a tapped member's face; and its tapped count where inexact. */
-function copiesOf(model: TableModel, u: Unit, small = false): { copies: { face: FaceSpec | null; tapped: boolean }[]; tapNote: string | null } {
+function copiesOf(model: TableModel, u: Unit, small = false): { copies: { face: FaceSpec | null; tapped: boolean }[]; tapNote: string | null; tapped: number; mixed: boolean } {
   const cs = u.members.map((id) => model.cards.get(id)).filter((c): c is Card => !!c);
   const n = cs.length, k = Math.max(1, Math.min(n, u.kind === "well" ? PILE_COPIES.well : PILE_COPIES.pile));
   const tapped = cs.filter((c) => c.tapped), t = tapped.length, kt = tappedCopies(k, n, t);
+  const keys = new Map(u.mixed ? cs.map((c) => [c.id, arrCardOf(c).lookKey]) : []);
+  const mixed = u.kind === "summary" || new Set(keys.values()).size > 1;
   // Put distinct faces first so the exposed edges belong to the cards the pile actually holds.
   const distinct = (cards: Card[]): Card[] => {
-    if (!u.mixed) return cards;
+    if (!mixed) return cards;
     const seen = new Set<string>();
     const first: Card[] = [], rest: Card[] = [];
     for (const c of cards) {
-      (seen.has(c.face.name) ? rest : first).push(c);
-      seen.add(c.face.name);
+      const key = keys.get(c.id)!;
+      (seen.has(key) ? rest : first).push(c);
+      seen.add(key);
     }
     return [...first, ...rest];
   };
   const ready = distinct(cs.filter((c) => !c.tapped));
   const copies = [
-    ...ready.slice(0, k - kt).map((c, i) => ({ face: u.mixed && i > 0 ? faceOfCard(model, c, null, small) : null, tapped: false })),
+    ...ready.slice(0, k - kt).map((c, i) => ({ face: mixed && i > 0 ? faceOfCard(model, c, null, small) : null, tapped: false })),
     ...distinct(tapped).slice(0, kt).map((c) => ({ face: faceOfCard(model, c, null, small), tapped: true })),
   ];
-  return { copies, tapNote: t > 0 && n > k && u.kind !== "well" ? `↷${t}` : null };
+  return { copies, tapNote: t > 0 && n > k && u.kind !== "well" ? `↷${t}` : null, tapped: t, mixed };
 }
 
 /**

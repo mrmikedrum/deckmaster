@@ -172,11 +172,16 @@ export function createScene(opts: SceneOptions): SceneHandle {
     inspect: () => stage.inspect(),
     pick: (p, skip) => {
       if (!shown) return null;
-      // Under a composed camera, a tap reaches the piece the ray through it meets (while a sift is open, only its cards).
-      if (move.active && host && renderer) {
-        const drawn = shown.drawn;
-        const only = sifting(drawn) ? (id: string) => !!drawn.get(id)?.sift : undefined;
-        return pickHit(shown.plan, drawn, renderer.pickAt(host.camera, p.x, p.y, host.size.w, host.size.h, skip, only), skip);
+      if (host && renderer) {
+        const { plan, drawn } = shown;
+        const sift = sifting(drawn);
+        const only = sift ? (id: string) => !!drawn.get(id)?.sift : undefined;
+        const { camera, size: { w, h } } = host;
+        if (move.active) return pickHit(plan, drawn, renderer.pickAt(camera, p.x, p.y, w, h, skip, only), skip);
+        if (!sift) {
+          const pile = pickHit(plan, drawn, renderer.pickAt(camera, p.x, p.y, w, h, skip, undefined, true), skip);
+          if (pile) return pile;
+        }
       }
       return pickDrawn(shown.plan, shown.drawn, p, skip);
     },

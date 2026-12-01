@@ -6,6 +6,11 @@ import { materials } from "../../theme";
 
 const { card, surface, slab } = materials;
 
+/** Geometry that can cover a card or receive a tap. */
+export const COVERS = "covers";
+/** Physical copy-pile surfaces, including the representative face. */
+export const PILE_PART = "pilePart";
+
 export interface CardGeometry {
   /** The contact shade's plane under a lying card or block. */
   readonly contact: BufferGeometry;

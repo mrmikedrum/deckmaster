@@ -195,7 +195,7 @@ function verdict({ gated, measured, fails, labelled = 0, labelsMeasured = 0 }) {
 
 async function audits(page, track, dir, out) {
   const [VW, VH] = track.viewport, md = ["", "## Layout audit (hard limits from tools/look/intent.md)", "",
-    `Viewport ${VW}×${VH}. Floors (design px, ×${designUnit(track.viewport).toFixed(3)} here): any card or pile ${FLOOR.any} px wide, an opponent's creature standing ${FLOOR.oppCreature}, my creature standing ${FLOOR.myCreature}, each face measured across its middle, unturned; every piece a ${FLOOR.tap}×${FLOOR.tap} pt patch the hit test gives it; nothing hidden; no card's name or stats strip more than ${FLOOR.nameCover}% or face more than ${FLOOR.faceCover}% covered by another piece or a panel.`, ""];
+    `Viewport ${VW}×${VH}. Floors (design px, ×${designUnit(track.viewport).toFixed(3)} here): any card or pile ${FLOOR.any} px wide, an opponent's creature standing ${FLOOR.oppCreature}, my creature standing ${FLOOR.myCreature}, each face measured across its middle, unturned; every piece a ${FLOOR.tap}×${FLOOR.tap} pt patch the hit test gives it; nothing hidden; no card's name or stats strip more than ${FLOOR.nameCover}% or face more than ${FLOOR.faceCover}% covered by heap stock, dice, another piece or a panel.`, ""];
   let fails = 0, gated = 0, measured = 0, labelled = 0, labelsMeasured = 0;
   for (const a of track.audits) {
     const fr = a.objects ? { objects: a.objects } : track.frames[a.frame], tag = `stage-${String(a.frame).padStart(3, "0")}`;
@@ -283,7 +283,7 @@ if (require.main === module) (async () => {
       if (moving.length || paths.length) { save(`${tag}-trails.jpg`, await compose(page, { kind: "trails", vw: VW, images: { base: img(w.start) }, quads, paths, from: w.start, to: w.end })); md.push(`- **${tag}-trails.jpg**: every frame #${w.start}–#${w.end} on one picture: outlines of mats that moved, and the path of each card that moved (dot per frame)`); }
     }
     md.push("", "## Telemetry (measured from the scene, per frame)", "");
-    md.push("Beats: " + beats.map(b => `#${b.frame} ${b.label}`).join(" · "), "");
+    md.push("Beats: " + track.beats.map(b => `#${b.frame} ${b.label}`).join(" · "), "");
     for (const k of an.mats) {
       const p = an.per[k];
       md.push(`**${matName(k)}** (\`${k}\`)`);

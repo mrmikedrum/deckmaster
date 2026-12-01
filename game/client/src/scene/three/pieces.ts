@@ -17,6 +17,7 @@ import {
   MeshStandardMaterial,
   PlaneGeometry,
   RepeatWrapping,
+  Vector3,
 } from "three";
 import type { Material, Object3D, Texture } from "three";
 import { CH, CW, TAP_LEAN, TH } from "../../layout/geometry";
@@ -31,7 +32,8 @@ import { SIFT_SHADE } from "../stage/describe";
 import { createCard, setLook, setSignal } from "./cards";
 import type { Signal } from "./materials";
 import { Block, Contact, blockHeight } from "./slab";
-import { DICE_AT, Dice } from "./dice";
+import { Dice } from "./dice";
+import { COVERS, PILE_PART } from "./geometry";
 import type { CardObject, CardOptions } from "./cards";
 import { burstFx, chosenFx, emberFx, moteFx, sigilFx, spellFx, standFx, wellFx } from "./fx";
 import type { StandTone } from "./fx";
@@ -39,7 +41,7 @@ import type { Effect, FxKit } from "./fx";
 import type { Host } from "./host";
 import type { Lease } from "./textures";
 
-const { slab } = materials;
+const { slab, heap } = materials;
 
 /** Stands (or is propped nearly upright): its stock runs behind it and its shadow is the lamp's, cast behind it. */
 const uprightOf = (p: Extract<Draw, { t: "unit" }>["posture"]): boolean => p === "stand" || p === "prop";
@@ -69,6 +71,28 @@ const SIZE = {
   drop: { x: 0.05, y: -0.08, z: -TH * 3, s: 0.95 },
 } as const;
 
+/** A number in 0..1 from a seed: the same seed, the same number (a pile is tossed the same way every time it is drawn). */
+function chance(seed: number): number {
+  let x = (seed | 0) ^ 0x9e3779b9;
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b);
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+  return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
+}
+/** How the `i`th card of pile `seed` strays from square: across, along and in turn, each -1..1. */
+const toss = (seed: number, i: number): { x: number; y: number; r: number } => ({
+  x: chance(seed * 31 + i * 3) * 2 - 1,
+  y: chance(seed * 31 + i * 3 + 1) * 2 - 1,
+  r: chance(seed * 31 + i * 3 + 2) * 2 - 1,
+});
+
+/**
+ * Where a pile's dice rest. Under a standing copy: on the heap's lip, in from its lit corner (`in`). On a lying pile: on
+ * its top card, their row's middle here on its face (over the art's foot, clear of its name and its stats).
+ */
+const DICE_ON = { in: 0.035, lyingZ: 0.04 } as const;
+/** A standing copy's heap lies this far over its foot's ground: over the light it stands in (fx.ts `standFx`, 0.008). */
+const HEAP_OVER = 0.0095;
+
 /** The frame's clock for the effects: seconds, and whether motion is reduced. */
 export interface Clock {
   readonly t: number;
@@ -93,11 +117,6 @@ export interface PieceView {
   dispose(): void;
 }
 
-/**
- * What stands in front of what it is drawn over, for the layout audit (view.ts `under`): cards and their edges, and the
- * labels drawn on or over them (signs, tabs, chips, plates, tags). Effects, shadows and the pages are not.
- */
-export const COVERS = "covers";
 /** Marks a label (a pile's title, a well's or a zone's sign): its lines' font sizes on its canvas, and the canvas's
  * height, so the layout audit can read its text's size on screen (view.ts `labels`). */
 export const LABEL = "label";
@@ -247,8 +266,8 @@ export const GROUND = "ground";
 
 class Ground {
   readonly group = new Group();
-  constructor(parent: Group) {
-    this.group.userData[GROUND] = true;
+  constructor(parent: Group, underScrim = true) {
+    this.group.userData[GROUND] = underScrim;
     this.group.position.set(0, -CH / 2, 0);
     parent.add(this.group);
   }
@@ -304,12 +323,25 @@ class UnitView implements PieceView {
   readonly group = new Group();
   /** What lies under the cards and turns with the pile's tap: its block and its contact shadow. */
   private readonly pile = new Group();
+  private readonly cardsAt = new Group();
+  private readonly heapGround: Ground | null;
   private block: Block | null = null;
   private contact: Contact | null = null;
   private dice: Dice | null = null;
+  /** On a lying pile's top card: its dice's frame (their up the card's face, their far side the card's top). */
+  private readonly diceAt = new Group();
+  /**
+   * The copies under (lying) or beneath the foot of (standing) the one drawn at the unit's place, lying flat and tossed,
+   * the lowest first; their frame a card lying there (x across, y up the card, z off the page).
+   */
+  private heap: CardPart[] = [];
+  private readonly heapAt = new Group();
+  private heapContact: Contact | null = null;
   /** A standing card's foot: the soft dark where it meets the page (the lamp's shadow falls behind it). */
   private foot: Contact | null = null;
   private lift = 0;
+  /** How high the heap (its block and its loose cards) rises off the page. */
+  private heapTop = 0;
   private cards: CardPart[] = [];
   private dress: CardPart[] = [];
   private dressKey = "";
@@ -334,8 +366,12 @@ class UnitView implements PieceView {
     v: ActorView,
   ) {
     const d = v.draw as Extract<Draw, { t: "unit" }>;
-    this.group.add(this.pile);
+    this.group.add(this.pile, this.cardsAt);
     this.ground = new Ground(this.group);
+    this.heapGround = uprightOf(d.posture) ? new Ground(this.group, false) : null;
+    (this.heapGround?.group ?? this.pile).add(this.heapAt);
+    this.diceAt.rotation.x = Math.PI / 2;
+    this.pile.add(this.diceAt);
     this.marks = new MarkFx(env.fx, this.ground.group, d.seed, d.unit !== "well", d.posture !== "stand");
     this.patch(v);
   }
@@ -354,18 +390,35 @@ class UnitView implements PieceView {
     const copies = Math.min(Math.max(1, d.copies.length), well ? Math.max(1, Math.min(well.shown, v.shown)) : Math.max(1, Math.min(SIZE.copies, v.shown)));
     // Each copy stands for members of the pile and wears their state (while members are still arriving, the first).
     const plan = d.copies.length ? d.copies.slice(0, copies) : [{ face: null, tapped: false }];
-    const copyKey = plan.map((c) => (c.tapped ? "t" : "r")).join("") + `|${copies}|${d.posture}|${d.mixed}`;
     const drawn = this.drawnOf(plan, d);
+    const under = this.heapOf(d, v, drawn);
+    const mixed = d.mixed;
+    const copyKey = plan.map((c) => (c.tapped ? "t" : "r")).join("") + `|${copies}|${d.posture}|${mixed}|` + under.map((c) => (c.tapped ? "t" : "r")).join("");
     const rebuilt = this.cards.length !== drawn.length || this.copyKey !== copyKey;
-    const lift = this.lift;
+    const lift = this.lift, heapTop = this.heapTop;
     if (rebuilt) {
       for (const c of this.cards) {
-        this.group.remove(c.obj.group);
+        this.cardsAt.remove(c.obj.group);
+        c.dispose();
+      }
+      for (const c of this.heap) {
+        this.heapAt.remove(c.obj.group);
         c.dispose();
       }
       this.cards = [];
       this.copyKey = copyKey;
       this.lift = 0;
+      // The copies under the one drawn at its place: tossed, each strayed and turned a little; a tapped one lies turned.
+      this.heap = under.map((cp, i) => {
+        const c = new CardPart(this.host, cp.face ?? v.face, { token: d.token });
+        const at = toss(d.seed, i + 1);
+        c.obj.group.position.set(at.x * heap.stray, at.y * heap.stray, 0);
+        c.obj.group.rotation.z = at.r * heap.turn - (cp.tapped ? Math.PI / 2 : 0);
+        c.obj.group.userData["tapped"] = cp.tapped;
+        c.obj.front.userData[PILE_PART] = "stock";
+        this.heapAt.add(c.obj.group);
+        return c;
+      });
       const mixedTap = drawn.some((c) => c.tapped) && drawn.some((c) => !c.tapped);
       const upright = uprightOf(d.posture);
       const ready = drawn.filter((c) => !c.tapped).length;
@@ -387,33 +440,44 @@ class UnitView implements PieceView {
         } else {
           // Unlike cards are a staircase: each one slab under the one over it, turned a little past it, its edge showing.
           const st = SIZE.copyStep;
-          c.obj.group.position.set(st.x * i, st.y * i, upright ? -slab.depth * i : slab.depth * (ready - 1 - i));
+          c.obj.group.position.set(st.x * i, st.y * i, upright ? -slab.depth * i : slab.depth * (Math.max(ready - 1, 0) - i));
           c.obj.group.rotation.z = slab.stairTurn * i;
         }
         c.obj.group.userData["tapped"] = cp.tapped && (mixedTap || !!well);
         this.cards.push(c);
-        this.group.add(c.obj.group);
+        this.cardsAt.add(c.obj.group);
       });
     } else {
       this.cards.forEach((c, i) => c.face(drawn[i]?.face ?? v.face));
+      this.heap.forEach((c, i) => c.face(under[i]?.face ?? v.face));
     }
     this.presence(v, d);
     this.light(d, v.mark);
     this.dressing(d);
     const wellChanged = this.wellLook(d, rebuilt);
-    const geometryChanged = rebuilt || this.lift !== lift || wellChanged;
+    const geometryChanged = rebuilt || this.lift !== lift || this.heapTop !== heapTop || wellChanged;
     const turned = !!v.face?.tapped;
-    // A block of identical cards says how many with dice on the vellum at its foot, never a tab or a chip on a card.
-    const counted = !well && !d.mixed && v.shown > 1;
+    // A pile of identical cards says how many with dice resting on it, never a tab or a chip on a card.
+    const counted = !well && !mixed && v.shown > 1;
+    const front = this.front();
+    if (front) front.userData[PILE_PART] = counted ? "face" : null;
     if (counted && !this.dice) {
       this.dice = new Dice(this.host, d.seed);
-      this.dice.group.position.set(DICE_AT.x, 0, DICE_AT.z);
-      this.ground.group.add(this.dice.group);
+      (this.heapGround?.group ?? this.diceAt).add(this.dice.group);
     }
     this.dice?.set(counted ? v.shown : 0);
+    if (this.dice) {
+      // Keep three or more dice on the card stock, even when their row would be wider than the heap.
+      const scale = CW / Math.max(CW, this.dice.span);
+      this.dice.group.scale.setScalar(scale);
+      if (uprightOf(d.posture)) this.dice.group.position.z = heap.lip - DICE_ON.in - this.dice.depth * scale / 2;
+      else {
+        this.dice.group.position.set(-this.dice.span * scale / 2, 0, DICE_ON.lyingZ);
+        this.diceAt.position.z = TH / 2 + this.lift;
+      }
+    }
     // The tab can give way to the count chip when its projected bounds crowd another label or face.
     const chip = v.shown > 1 && !well && !counted;
-    const mixed = d.mixed && d.copies.some((c) => c.face && c.face.name !== v.face?.name);
     const label = d.label ?? (mixed ? { name: "Mixed", px: LABEL_PX.floor, slide: 0 } : null);
     const signKey = d.title && label && chip ? JSON.stringify([d.title, d.tapNote, label, turned]) : "";
     const signChanged = signKey !== this.signKey;
@@ -494,15 +558,37 @@ class UnitView implements PieceView {
   }
 
   /**
-   * The cards a unit draws whole: a well's short stack; a staircase of unlike cards; of identical cards only the top one
+   * The cards a unit draws whole: a well's short stack; a staircase of mixed cards; of identical cards only the top one
    * (and a tapped copy behind it), the rest being the block under it.
    */
   private drawnOf(plan: readonly { face: FaceSpec | null; tapped: boolean }[], d: Extract<Draw, { t: "unit" }>): readonly { face: FaceSpec | null; tapped: boolean }[] {
     if (d.well) return plan;
     if (d.mixed) return plan.slice(0, slab.stairShow);
     const top = plan.find((c) => !c.tapped) ?? plan[0];
-    const spent = plan.find((c) => c.tapped);
+    // (Lying, its tapped copies are in the heap under it, turned; standing, one stands turned behind the front copy.)
+    const spent = uprightOf(d.posture) ? plan.find((c) => c.tapped) : undefined;
     return [top, top !== spent ? spent : undefined].filter((c): c is { face: FaceSpec | null; tapped: boolean } => !!c);
+  }
+
+  /**
+   * The copies of a pile of identical cards that lie tossed under the one drawn at its place, the lowest first: up to
+   * `heap.loose` of them drawn whole (the rest are the block under them), its tapped members' share of them turned (at
+   * least one where any is tapped, and one ready where any is ready), the tapped ones lowest. A pile tapped whole turns
+   * as one (`look`), so none of its cards is turned on its own.
+   */
+  private heapOf(d: Extract<Draw, { t: "unit" }>, v: ActorView, drawn: readonly { face: FaceSpec | null; tapped: boolean }[]): readonly { face: FaceSpec | null; tapped: boolean }[] {
+    if (d.well || d.mixed || v.shown < 2) return [];
+    const n = v.shown, t = Math.min(d.tapped, n);
+    let spent = t >= n ? 0 : Math.max(0, t - drawn.filter((c) => c.tapped).length);
+    let ready = Math.max(0, n - drawn.length - spent);
+    const m = Math.min(heap.loose, ready + spent);
+    if (ready + spent > m) {
+      const share = Math.min(ready ? m - 1 : m, Math.max(spent ? 1 : 0, Math.round((m * spent) / (ready + spent))));
+      spent = share;
+      ready = m - share;
+    }
+    const turned = d.copies.find((c) => c.tapped)?.face ?? null;
+    return [...Array.from({ length: spent }, () => ({ face: turned, tapped: true })), ...Array.from({ length: ready }, () => ({ face: null, tapped: false }))];
   }
 
   /**
@@ -511,18 +597,32 @@ class UnitView implements PieceView {
    */
   private presence(v: ActorView, d: Extract<Draw, { t: "unit" }>): void {
     const upright = uprightOf(d.posture);
-    const rest = Math.max(0, v.shown - this.cards.length);
-    const h = d.well || d.mixed ? blockHeight(rest, slab.depth) : blockHeight(rest);
+    const loose = this.heap.length, heaped = upright && loose > 0;
+    const rest = Math.max(0, v.shown - this.cards.length - loose);
+    const h = d.well || d.mixed ? blockHeight(rest, slab.depth) : blockHeight(rest, slab.step, heaped ? heap.cap : slab.cap);
     const ready = this.cards.filter((c) => c.obj.group.userData["tapped"] !== true).length;
     const base = TH / 2 - slab.depth;
-    if (h > 0 && !this.block) {
-      this.block = new Block(this.host, d.token);
-      this.pile.add(this.block.mesh);
-    }
+    if (h > 0 && !this.block) this.block = new Block(this.host, d.token);
+    // (A standing copy's heap lies on the page beneath its foot, its block with it.)
+    if (this.block && this.block.mesh.parent !== (heaped ? this.heapAt : this.pile)) (heaped ? this.heapAt : this.pile).add(this.block.mesh);
     this.block?.set(rest, h);
-    // Standing, the block stands behind the hindmost card; lying, under the lowest, and everything rides up on it.
-    if (this.block) this.block.mesh.position.z = upright ? base - slab.depth * Math.max(0, ready - 1) : base + h;
-    const lift = upright ? 0 : h;
+    if (this.block) {
+      const copyStock = !d.well && !d.mixed;
+      this.block.front.userData[COVERS] = copyStock;
+      this.block.front.userData[PILE_PART] = copyStock ? "stock" : null;
+    }
+    // Standing on no heap (mixed cards), the block stands behind the hindmost card; else it lies under the lowest card,
+    // and everything over it rides up on it.
+    if (this.block) this.block.mesh.position.z = upright && !heaped ? base - slab.depth * Math.max(0, ready - 1) : base + h;
+    this.heap.forEach((c, i) => (c.obj.group.position.z = base + h + slab.depth * (i + 1)));
+    if (heaped && !this.heapContact) {
+      this.heapContact = new Contact(this.host);
+      this.heapContact.mesh.position.z = base - 0.002;
+      this.heapAt.add(this.heapContact.mesh);
+    }
+    if (this.heapContact) this.heapContact.mesh.visible = heaped;
+    this.heapTop = h + slab.depth * loose;
+    const lift = upright ? 0 : this.heapTop;
     if (lift !== this.lift) {
       for (const c of this.cards) c.obj.group.position.z += lift - this.lift;
       this.lift = lift;
@@ -540,6 +640,19 @@ class UnitView implements PieceView {
       this.ground.group.add(this.foot.mesh);
     }
   }
+
+  /**
+   * How far a standing copy's heap lies out to its lit side: `heap.out`, less where that would put its corner (and its
+   * dice) off the screen's edge; there it is drawn in toward its card, never across to the side its stats are on.
+   */
+  private heapOut(): number {
+    const cam = this.env.host.camera, g = this.ground.group;
+    if (!this.heap.length || !cam) return heap.out;
+    const at = (x: number): number => this.reach.set(x, 0, heap.lip).applyMatrix4(g.matrixWorld).project(cam).x;
+    const corner = at(-(CW / 2 + heap.out)), per = (at(0) - corner) / (CW / 2 + heap.out);
+    return per > 1e-6 && corner < heap.edge - 1 ? Math.max(-0.1, heap.out - (heap.edge - 1 - corner) / per) : heap.out;
+  }
+  private readonly reach = new Vector3();
 
   /**
    * A pile's title on a tab standing up from its top card's top edge, as the ledger placed it (stage labels.ts): one
@@ -567,7 +680,7 @@ class UnitView implements PieceView {
     }
     this.dressKey = key;
     for (const c of this.dress) {
-      this.group.remove(c.obj.group);
+      this.cardsAt.remove(c.obj.group);
       c.dispose();
     }
     const z = SIZE.dressing;
@@ -576,7 +689,7 @@ class UnitView implements PieceView {
       c.obj.group.scale.setScalar(z.s);
       c.obj.group.position.set(z.x + k * z.dx, z.y + k * z.dy, z.z + k * z.dz);
       c.obj.group.rotation.z = z.turn;
-      this.group.add(c.obj.group);
+      this.cardsAt.add(c.obj.group);
       return c;
     });
   }
@@ -648,6 +761,7 @@ class UnitView implements PieceView {
       // Shaded by what the card is (tapped), never by how far it has turned: a tap may turn it only a notch.
       c.look(d.well ? 0 : own ? 1 : s.tap, s.fade, signal, s.glow, spent || own || (!d.well && !!v.face?.tapped), flat);
     }
+    for (const c of this.heap) c.look(0, s.fade, null, 0, c.obj.group.userData["tapped"] === true || !!v.face?.tapped, flat);
     for (const c of this.dress) c.look(0, s.fade, null, 0, false, flat);
     const compact = this.chips[d.chips.length];
     if (compact?.mesh.userData[LABEL]) {
@@ -667,8 +781,29 @@ class UnitView implements PieceView {
     this.stand?.effect.tick(clock.t, level * lit, clock.still);
     this.mote?.effect.tick(clock.t, level, clock.still);
     this.dice?.tick(clock.t, clock.still);
-    // On the vellum: a standing card's foot (where its ground is) stands a little off the page.
-    if (this.dice) this.dice.group.position.y = uprightOf(d.posture) ? -STAND_OFF / Math.max(1e-3, s.s) : 0;
+    this.dice?.tone(1 - 0.75 * s.fade);
+    // (Dice turn toward my seat: `dice.aim` of the way to the camera from the pile, less the pile's own turn.)
+    const eye = this.env.host.camera?.position;
+    const pileTurn = uprightOf(d.posture) ? s.ry : s.ry - s.tap * (Math.PI / 2);
+    if (this.dice && eye) this.dice.aim(materials.dice.aim * Math.atan2(eye.x - s.pos.x, eye.z - s.pos.z) - pileTurn);
+    if (this.heapGround) {
+      this.heapGround.follow(s.rx);
+      // On the vellum: a standing card's foot (where its ground is) stands a little off the page. Its heap lies there,
+      // out to the lit side and forward of the foot; tapped whole, it turns as one about the corner its dice rest by.
+      // (Just over the pool of light the copy stands in, which lies on the page: the heap is on it, not in it.)
+      const page = Math.max(HEAP_OVER, -STAND_OFF / Math.max(1e-3, s.s) + slab.depth), k = Math.min(1, Math.max(0, s.tap));
+      const across = CW + (CH - CW) * k, along = CH + (CW - CH) * k, left = -(CW / 2 + this.heapOut());
+      // Lift along the page normal, keeping the heap, dice and effects on the page.
+      const rise = this.heap.length ? page + this.heapTop + (TH / 2) * Math.abs(Math.sin(s.rx)) : 0;
+      this.cardsAt.position.set(0, rise * Math.cos(s.rx), -rise * Math.sin(s.rx));
+      this.heapAt.position.set(left + across / 2, page, heap.lip - along / 2);
+      this.heapAt.rotation.set(-Math.PI / 2, 0, (chance(d.seed) * 2 - 1) * heap.yaw - k * (Math.PI / 2));
+      if (this.dice) {
+        this.dice.group.position.x = left + DICE_ON.in;
+        this.dice.group.position.y = page + this.heapTop;
+      }
+    }
+    this.heapContact?.fade(1 - 0.5 * s.fade);
     this.well?.effect.tick(clock.t, level, clock.still);
     // The block and the contact shadow turn with the pile; the cast shadow is the lamp's own.
     this.pile.rotation.z = d.well ? 0 : -s.tap * (Math.PI / 2);
@@ -684,7 +819,9 @@ class UnitView implements PieceView {
 
   dispose(): void {
     for (const c of this.cards) c.dispose();
+    for (const c of this.heap) c.dispose();
     for (const c of this.dress) c.dispose();
+    this.heapContact?.dispose();
     this.sign?.dispose();
     this.wellSign?.dispose();
     for (const a of this.wellAlts) a.dispose();

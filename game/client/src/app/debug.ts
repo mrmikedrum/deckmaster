@@ -172,9 +172,9 @@ export function installDebug(loop: Loop, renderer: PageRenderer, extras: DebugEx
         const sc = renderer.scene, h = host();
         return plain(sc?.renderer && h ? sc.renderer.labels(h.camera, h.size.w, h.size.h) : []);
       },
-      under: (x: number, y: number, skip: readonly string[] = []) => {
+      under: (x: number, y: number, skip: readonly string[] = [], face?: string) => {
         const sc = renderer.scene, h = host();
-        return sc?.renderer && h ? sc.renderer.under(h.camera, x, y, h.size.w, h.size.h, new Set(skip)) : null;
+        return sc?.renderer && h ? sc.renderer.under(h.camera, x, y, h.size.w, h.size.h, new Set(skip), face) : null;
       },
     },
     art: {

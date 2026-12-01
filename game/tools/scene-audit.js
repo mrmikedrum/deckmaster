@@ -45,25 +45,35 @@ const AUDIT = step => {
     const g = dm.scene.pick(x, y, up); if (!g) continue;
     if (!owned.has(g.id)) owned.set(g.id, new Set()); owned.get(g.id).add(j * cols + i);
   } };
-  const seen = (x, y, skip) => { const el = document.elementFromPoint(x, y); return el !== cv ? panel(el) : dm.scene.under(x, y, skip); };
+  const seen = (x, y, skip, face) => { const el = document.elementFromPoint(x, y); return el !== cv ? panel(el) : dm.scene.under(x, y, skip, face); };
   const inQuad = (q, x, y) => { let s = 0; for (let n = 0; n < 4; n++) { const a = q[n], b = q[(n + 1) % 4], c = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]); if (c !== 0) { if (s && Math.sign(c) !== s) return false; s = Math.sign(c); } } return true; };
   const lerp = (q, u, v) => { const a = [q[0][0] + (q[1][0] - q[0][0]) * u, q[0][1] + (q[1][1] - q[0][1]) * u], b = [q[3][0] + (q[2][0] - q[3][0]) * u, q[3][1] + (q[2][1] - q[3][1]) * u]; return [a[0] + (b[0] - a[0]) * v, a[1] + (b[1] - a[1]) * v]; };
   const strip = (q, v0, v1) => [lerp(q, 0, v0), lerp(q, 1, v0), lerp(q, 1, v1), lerp(q, 0, v1)];
   const coverOf = (k, q, skip) => {
-    const tally = qq => {
-      const xs = qq.map(p => p[0]), ys = qq.map(p => p[1]), out = { n: 0, by: {} };
+    // A pile's dice can sit in front of the blank side of a stats strip. Protect the half with the figures, while
+    // counting the dice's full silhouette against the whole-face limit. Heap stock can cut the strip across its width.
+    const figures = [lerp(q, 0.5, 0), lerp(q, 1, 0), lerp(q, 1, 1 / 6), lerp(q, 0.5, 1 / 6)];
+    const tally = (qq, foot = false) => {
+      const xs = qq.map(p => p[0]), ys = qq.map(p => p[1]), out = { n: 0, by: {}, figures: 0, dice: 0 };
       for (let j = Math.max(0, Math.floor(Math.min(...ys) / step)); j <= Math.min(rows - 1, Math.floor(Math.max(...ys) / step)); j++)
         for (let i = Math.max(0, Math.floor(Math.min(...xs) / step)); i <= Math.min(cols - 1, Math.floor(Math.max(...xs) / step)); i++) {
           const x = i * step + step / 2, y = j * step + step / 2;
           if (!inQuad(qq, x, y)) continue;
-          out.n++; const w = seen(x, y, skip); if (w && w !== k) out.by[w] = (out.by[w] || 0) + 1;
+          out.n++;
+          const w = seen(x, y, skip, k);
+          if (foot && inQuad(figures, x, y)) {
+            out.figures++;
+            if (w === "its own dice") out.dice++;
+          }
+          if (w && w !== k && (!foot || w !== "its own dice")) out.by[w] = (out.by[w] || 0) + 1;
         }
       return out;
     };
-    const f = tally(q), nm = tally(strip(q, 5 / 6, 1)), ft = tally(strip(q, 0, 1 / 6));
+    const f = tally(q), nm = tally(strip(q, 5 / 6, 1)), ft = tally(strip(q, 0, 1 / 6), true);
     const pct = t => (t.n ? Math.round(100 * Object.values(t.by).reduce((a, b) => a + b, 0) / t.n) : 0);
     const top = t => Object.entries(t.by).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([w]) => w);
-    return { face: pct(f), name: pct(nm), foot: pct(ft), by: [...new Set([...top(nm), ...top(ft), ...top(f)])] };
+    const dice = ft.figures ? Math.round(100 * ft.dice / ft.figures) : 0;
+    return { face: pct(f), name: pct(nm), foot: Math.max(pct(ft), dice), by: [...new Set([...top(nm), ...top(ft), ...(dice ? ["its own dice"] : []), ...top(f)])] };
   };
   const square = set => {   // the largest square of cells the piece owns, in px
     let best = 0; const dp = new Map();

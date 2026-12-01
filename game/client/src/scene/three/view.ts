@@ -15,7 +15,8 @@ import type { Host } from "./host";
 import { ABOVE } from "./focus-pass";
 import { CARD } from "./cards";
 import type { CardState } from "./cards";
-import { COVERS, GROUND, GhostPiece, LABEL, SIGN_ALTS, artWanted, createPiece, placeGroup } from "./pieces";
+import { COVERS, PILE_PART } from "./geometry";
+import { GROUND, GhostPiece, LABEL, SIGN_ALTS, artWanted, createPiece, placeGroup } from "./pieces";
 import type { LabelTag, SignAlts } from "./pieces";
 import { CW } from "../../layout/geometry";
 import { LABEL_PX } from "../stage/labels";
@@ -145,6 +146,8 @@ export class StageRenderer {
   private labelHeight = 0;
   /** Art that arrived since the last draw: the pieces whose faces want it repaint (a flying card repaints every frame). */
   private arrived = new Set<string>();
+  /** The visible ray targets of the last frame, collected once when a tap or an audit needs them. */
+  private rayCache: { meshes: Mesh[]; owner: Map<Object3D, string>; pileBounds: Box3[] } | null = null;
 
   constructor(
     private readonly host: Host,
@@ -172,6 +175,7 @@ export class StageRenderer {
   }
 
   draw(view: StageView): void {
+    this.rayCache = null;
     const clock: Clock = { t: view.now / 1000, still: view.still };
     const seen = new Set<string>();
     const { camera, size } = this.host;
@@ -369,6 +373,7 @@ export class StageRenderer {
 
   /** Let go of every object (a rebuilt context, a fault): the next draw builds them again. */
   clear(): void {
+    this.rayCache = null;
     for (const [id, e] of [...this.pieces]) this.drop(id, e);
     for (const p of this.ghosts.values()) {
       this.root.remove(p.group);
@@ -672,27 +677,19 @@ export class StageRenderer {
    * label a ray from the eye meets, where what is drawn without a depth test (the plates) is over what is drawn before
    * it. Pieces in `skip` are looked through (a focus set aside). The layout audit's cover; not per frame in the app.
    */
-  under(camera: Camera, x: number, y: number, w: number, h: number, skip: ReadonlySet<string> = new Set()): string | null {
-    const owner = new Map<Object3D, string>();
-    for (const [id, e] of this.pieces) if (e.view) owner.set(e.view.group, id);
-    for (const [id, g] of this.ghosts) owner.set(g.group, id);
-    const ray = new Raycaster();
-    ray.layers.enableAll(); // what stands above the stack's scrim is still on the table
-    ray.setFromCamera(new Vector2((x / w) * 2 - 1, -(y / h) * 2 + 1), camera);
-    this.root.updateWorldMatrix(true, true);
+  under(camera: Camera, x: number, y: number, w: number, h: number, skip: ReadonlySet<string> = new Set(), face?: string): string | null {
+    const { meshes, owner } = this.rayTargets();
+    const ray = this.rayAt(camera, x, y, w, h);
     let near: { id: string; order: number } | null = null, flat: { id: string; order: number } | null = null;
-    for (const hit of ray.intersectObject(this.root, true)) {
+    for (const hit of ray.intersectObjects(meshes, false)) {
       const m = hit.object as Mesh;
-      if (!m.isMesh || !m.userData[COVERS]) continue;
       const mat = ([] as Material[]).concat(m.material)[0];
       if (!mat || (mat.transparent && mat.opacity < 0.1)) continue;
-      let shown = true, id: string | undefined;
-      for (let o: Object3D | null = m; o; o = o.parent) {
-        if (!o.visible) shown = false;
-        id ??= owner.get(o);
-      }
-      if (!shown || id === undefined || skip.has(id)) continue;
-      const it = { id, order: m.renderOrder };
+      const id = owner.get(m)!;
+      if (skip.has(id)) continue;
+      const part = m.userData[PILE_PART];
+      const cover = face === id && part === "stock" ? "its own heap" : face === id && part === "die" ? "its own dice" : id;
+      const it = { id: cover, order: m.renderOrder };
       if (mat.depthTest === false) {
         if (!flat || it.order > flat.order) flat = it;
       } else near ??= it;
@@ -702,11 +699,35 @@ export class StageRenderer {
     return (flat ?? near)?.id ?? null;
   }
 
+  private rayTargets(): NonNullable<StageRenderer["rayCache"]> {
+    if (this.rayCache) return this.rayCache;
+    this.root.updateWorldMatrix(true, true);
+    const meshes: Mesh[] = [], owner = new Map<Object3D, string>(), pileBounds: Box3[] = [], part = new Box3();
+    const collect = (id: string, group: Group): void => {
+      const box = new Box3();
+      group.traverseVisible((o) => {
+        const mesh = o as Mesh;
+        if (!mesh.isMesh || !mesh.userData[COVERS]) return;
+        meshes.push(mesh);
+        owner.set(mesh, id);
+        if (!mesh.userData[PILE_PART]) return;
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        const local = mesh.geometry.boundingBox;
+        if (local) box.union(part.copy(local).applyMatrix4(mesh.matrixWorld));
+      });
+      if (!box.isEmpty()) pileBounds.push(box);
+    };
+    for (const [id, e] of this.pieces) if (e.view) collect(id, e.view.group);
+    for (const [id, g] of this.ghosts) collect(id, g.group);
+    return this.rayCache = { meshes, owner, pileBounds };
+  }
+
   /**
    * What a ray from the eye through (x, y) CSS px meets first as drawn: a card, edge or label of a piece (its id and the
    * point), where what stands above the scrim is drawn over everything else (the focus pass); else the table's plane (no
    * piece). Pieces in `skip` are looked through, and with `only`, every piece it refuses (an open sift: only its cards).
-   * Picking under a composed camera reads it (stage `pickHit`).
+   * With `pileOnly`, only a foremost hit on a copy pile counts. This fills in the stock beyond the layout's regions
+   * under the table camera. Under a composed camera, the ray owns the entire pick (stage `pickHit`).
    */
   pickAt(
     camera: Camera,
@@ -716,25 +737,21 @@ export class StageRenderer {
     h: number,
     skip: ReadonlySet<string> = new Set(),
     only?: (id: string) => boolean,
+    pileOnly = false,
   ): { id: string | null; point: Vector3 } | null {
-    const owner = new Map<Object3D, string>();
-    for (const [id, e] of this.pieces) if (e.view) owner.set(e.view.group, id);
     const ray = this.rayAt(camera, x, y, w, h);
-    this.root.updateWorldMatrix(true, true);
-    let near: { id: string; point: Vector3 } | null = null;
-    for (const hit of ray.intersectObject(this.root, true)) {
-      if (!hit.object.userData[COVERS]) continue;
-      let shown = true,
-        id: string | undefined;
-      for (let o: Object3D | null = hit.object; o; o = o.parent) {
-        if (!o.visible) shown = false;
-        id ??= owner.get(o);
-      }
-      if (!shown || id === undefined || skip.has(id) || (only && !only(id))) continue;
+    const { meshes, owner, pileBounds } = this.rayTargets();
+    if (pileOnly && !pileBounds.some((box) => ray.ray.intersectsBox(box))) return null;
+    let near: { id: string; point: Vector3; pile: boolean } | null = null;
+    for (const hit of ray.intersectObjects(meshes, false)) {
+      const id = owner.get(hit.object)!;
+      if (!this.pieces.has(id) || skip.has(id) || (only && !only(id))) continue;
       // Above the scrim it is drawn over whatever is nearer: the first such hit wins outright.
-      if (this.pieces.get(id)?.above) return { id, point: hit.point };
-      near ??= { id, point: hit.point };
+      const at = { id, point: hit.point, pile: !!hit.object.userData[PILE_PART] };
+      if (hit.object.layers.isEnabled(ABOVE)) return !pileOnly || at.pile ? at : null;
+      near ??= at;
     }
+    if (pileOnly) return near?.pile ? near : null;
     if (near) return near;
     const d = ray.ray.direction, o = ray.ray.origin;
     if (Math.abs(d.y) < 1e-6) return null;

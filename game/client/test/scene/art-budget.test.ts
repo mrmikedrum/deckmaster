@@ -92,6 +92,7 @@ function unit(id: string, art: string): ActorView {
       well: null,
       copies: [],
       tapNote: null,
+      tapped: 0,
       label: null,
       seatColour: "#000",
       seed: 1,
