@@ -38,7 +38,8 @@ class CombatTable:
                 try:
                     reply = self.run(who, "view")
                 except engine.EngineError as error:
-                    if "PhaseHandler.getTurn()" not in str(error):
+                    # Polls can meet a seat before Forge starts or while its live view is changing.
+                    if "PhaseHandler.getTurn()" not in str(error) and str(error) != "java.util.ConcurrentModificationException":
                         raise
                     continue
                 decision = reply.get("decision")
@@ -100,10 +101,18 @@ class CombatTable:
 
 @contextmanager
 def scenario(names=SEATS):
-    with socket.socket() as port:
-        port.bind(("127.0.0.1", 0))
-        available = port.getsockname()[1]
-    table = CombatTable(available, names)
+    engine.request({"cmd": "sessions"})
+    for attempt in range(3):
+        with socket.socket() as port:
+            port.bind(("127.0.0.1", 0))
+            available = port.getsockname()[1]
+        try:
+            table = CombatTable(available, names)
+        except engine.EngineError as error:
+            if "Address already in use" not in str(error) or attempt == 2:
+                raise
+        else:
+            break
     try:
         yield table
     finally:

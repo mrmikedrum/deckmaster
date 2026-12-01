@@ -429,6 +429,7 @@ const MOMENTS = {
     env: fight({ active: "You", attackers: [], phase: "COMBAT_DECLARE_ATTACKERS", tap: false, decision: whatIfAttack }),
     previews: { "": previewReply(whatIfAttack.refs.map((_, i) => i + 1)), ...attackPicks },
     taps: [1089, 1057, 1027],
+    acts: [{ plate: "Marath" }],
   },
   "forecast-incomplete-menace": {
     what: "One creature assigned to a menace attacker",
