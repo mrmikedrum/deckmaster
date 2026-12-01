@@ -37,6 +37,7 @@ export interface ItemFact extends StackItem {
 
 export interface Facts {
   readonly rev: string;
+  readonly playerState: string;
   readonly gen: number;
   /** The perspective seat: whose plays, marks and threats. */
   readonly me: SeatId;
@@ -123,6 +124,7 @@ export function factsOf(m: TableModel): Facts {
   const pool = m.seat(me)?.manaPool ?? {};
   return {
     rev: m.rev,
+    playerState: m.playerState,
     gen: m.gen,
     me,
     mayAnswer: m.viewer.mayAnswer,

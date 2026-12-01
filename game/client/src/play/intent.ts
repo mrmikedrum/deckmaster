@@ -50,12 +50,11 @@ export const respondNote = (kind: Stated["for"]): string => `Opponents may respo
 export const attackRefs = (d: Decision | null): readonly AttackRef[] | undefined =>
   d?.kind === "attack" ? d.refs : d?.kind === "play" ? d.ahead?.refs : undefined;
 
-/** Every permanent's state matters, including potential blockers that do not appear in the attack options. */
+/** Forge’s player and zone state matters, including potential blockers outside the attack options. */
 export function fieldOf(f: Facts): string {
   return JSON.stringify([
-    Object.entries(f.cards).flatMap(([id, c]) => c.zone === "battlefield" ? [[id, c.state, c.attachedTo]] : []),
+    f.playerState,
     f.stack.map(({ id, targets, abilityTargets }) => [id, targets, abilityTargets]),
-    f.seats.filter((s) => !s.out).map((s) => s.id),
   ]);
 }
 

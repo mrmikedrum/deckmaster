@@ -3,6 +3,8 @@
 // planeswalkers); its decision is replaced by the stop the engine merges: a play decision at beginning of combat that
 // previews the attack (`ahead`), with Jace Beleren (819) to activate and Karn's Bastion (30) to tap for mana.
 import { describe, expect, it } from "vitest";
+import { decodeCatalog } from "../../src/model";
+import { catalog } from "../model/fixtures";
 import type { CardId } from "../../src/protocol";
 import { Table, ofKind, withDecision } from "./rig";
 
@@ -251,6 +253,41 @@ describe("combat intent regressions", () => {
       v["phase"] = phase;
       v["combat"] = { ordinal: 1, attackers: [{ id: 871, defender: "Dack" }], blockers: [] };
     });
+
+  it.each([
+    ["life", 9],
+    ["poison", 8],
+    ["commanderDamage", { 871: 20 }],
+    ["monarch", true],
+    ["manaPool", { R: 1 }],
+    ["handCount", 0],
+    ["library", 1],
+  ])("requires confirmation after a defender's %s changes", (key, value) => {
+    const t = new Table();
+    stateAttack(t);
+    t.settled("applied");
+    t.forget();
+    t.open(attack(PAIRS, (v) => {
+      const defender = (v["players"] as Raw[]).find((p) => p["name"] === "Dack")!;
+      defender[key] = value;
+    }));
+    expect(t.sends()).toEqual([]);
+    expect(t.buttons()).toContain("Attack (1)");
+  });
+
+  it("still sends the stated attack when only a Forest's catalog art and print change", () => {
+    const forest = catalog.get("Forest")!;
+    const revised = decodeCatalog({ Forest: { ...forest, faces: [{ ...forest.faces[0], art: "cache/art/another-forest.jpg", img: "cache/card/another-forest.jpg" }] } }, catalog);
+    const t = new Table();
+    stateAttack(t);
+    t.settled("applied");
+    t.forget();
+    const waiting = begin();
+    waiting["decision"] = null;
+    t.open(waiting, { catalog: revised });
+    t.open(attack(), { catalog: revised });
+    expect(body(t)).toEqual([{ answer: [3], stated: true }]);
+  });
 
   it("checks opposing blockers even when they are not attack targets", () => {
     const t = new Table();
