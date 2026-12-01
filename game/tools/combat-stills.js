@@ -703,7 +703,10 @@ if (require.main === module) (async () => {
         await settle(page);
       }
       if (m.review) {
-        await page.locator(".l-sift, [data-battle-spread]").waitFor({ state: "visible" });
+        const caption = page.locator(".l-sift, [data-battle-spread] header");
+        await caption.waitFor({ state: "visible" });
+        const box = await caption.boundingBox();
+        if (!box || box.y < 0 || box.y + box.height > viewport.height) throw new Error(`${name}: caption lies outside the viewport`);
         await page.waitForTimeout(380);
       }
       // The battle focus: taps on printed faces and nameplates, in order.

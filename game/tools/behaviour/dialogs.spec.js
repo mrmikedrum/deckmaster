@@ -10,6 +10,7 @@ test("the sift caption keeps the close stud inside its button", async ({ table }
   await table.open("main");
   await table.tap(await locate(table.page, { pile: "ana" }));
   const close = table.page.locator(".l-sift").getByRole("button", { name: "Put back" });
+  await expect(close).toBeInViewport();
   await expect(close).toHaveCSS("position", "relative");
   expect(await close.evaluate(button => button.offsetWidth)).toBe(44);
   await table.press("Put back");
