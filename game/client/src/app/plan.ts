@@ -117,7 +117,7 @@ export function replan(s: AppState, cues: BoardCues, settling = false): Replanne
       }),
     );
     const pileOffered = new Set(decision.options);
-    const copyKeys = setOpen && plan.decision.choosing ? copyStandings(s.play, decision.options) : null;
+    const copyKeys = setOpen ? copyStandings(s.play, decision.options) : null;
     const choices = { ...plan.decision, pileOffered, ...(copyKeys ? { copyKeys } : {}) };
     return { state: { ...s, plan: { ...plan, decision: choices }, planKey: key, layoutMemory: plan.memory, reserve: plan.reserve }, error: null };
   } catch (e) {

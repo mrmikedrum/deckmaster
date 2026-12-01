@@ -89,7 +89,7 @@ export function pileUnits(cards: readonly ArrCard[], ctx: SheetCtx): SheetUnit[]
   let previousKey = "";
   for (const c of cards) {
     const offered = ctx.offered.has(c.id);
-    const choice = offered && ctx.choosing ? (ctx.copyKeys?.get(c.id) ?? c.id) : "";
+    const choice = offered ? (ctx.copyKeys?.get(c.id) ?? (ctx.choosing ? c.id : "")) : "";
     const key = JSON.stringify([c.lookKey, c.owner, c.controller, c.attachedTo, c.tapped, offered, choice]);
     const ids = ctx.ordered && previousKey !== key ? undefined : stacks.get(key);
     previousKey = key;
