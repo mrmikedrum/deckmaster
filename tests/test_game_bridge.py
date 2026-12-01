@@ -119,7 +119,8 @@ class CardImageTest(unittest.TestCase):
                 first = clients.submit(server.get, "/api/cards?n=Forest")
                 self.assertTrue(started.wait(2))
                 second = clients.submit(server.get, "/api/cards?n=Forest&n=Island")
-                for client, expected in [(first, {"Forest": forest}), (second, {"Forest": forest, "Island": island})]:
+                pending = {"faces": [dict(forest["faces"][0], printPending=True)]}
+                for client, expected in [(first, {"Forest": pending}), (second, {"Forest": pending, "Island": island})]:
                     status, _, data = client.result(timeout=2)
                     self.assertEqual((status, json.loads(data)), (200, expected))
                 self.assertEqual(lookup.call_count, 1)
@@ -183,7 +184,7 @@ class CardImageTest(unittest.TestCase):
         t = table()
         seats = [{"commanders": ["Forest"], "main": []}]
 
-        def lookup(names):
+        def lookup(names, needed):
             if game.SCRYFALL_RETRY_AT == 0:
                 game.SCRYFALL_RETRY_AT = self.now + 2
                 return {}
@@ -201,6 +202,91 @@ class CardImageTest(unittest.TestCase):
         for status in ("over", "error", "interrupted"):
             t.snapshot["state"] = status
             self.assertEqual(list(game.table_batches(t, t.generation, seats)), [])
+
+    def test_finished_warmer_only_runs_fallback_for_foreground_waiter(self):
+        collecting, release = threading.Event(), threading.Event()
+        active = threading.Event()
+        active.set()
+
+        def collection(request):
+            collecting.set()
+            if not release.wait(5):
+                raise AssertionError("test never released the collection request")
+            return {"data": []}
+
+        names = ["Forest", "Island"]
+        with mock.patch.object(game, "api_json", side_effect=collection), \
+                mock.patch.object(game, "get", return_value={"data": [{"name": "Forest"}]}) as search, \
+                ThreadPoolExecutor(2) as pool:
+            warm = pool.submit(game.lookup_cards, names, active.is_set)
+            try:
+                self.assertTrue(collecting.wait(2))
+                front = pool.submit(game.lookup_cards, ["Forest"])
+                self.assertTrue(game.CARD_LOOKUPS["Forest"][1].wait(2))
+                active.clear()
+            finally:
+                release.set()
+            self.assertEqual(warm.result(timeout=2), {"Forest": {"name": "Forest"}})
+            self.assertEqual(front.result(timeout=2), {"Forest": {"name": "Forest"}})
+            self.assertEqual(search.call_count, 1)
+            self.assertIn("Forest", search.call_args.args[0])
+
+    def test_fill_status_counts_prints_completed_by_another_warmer(self):
+        key = "a" * 64 + ".jpg"
+        for directory in ("art", "card", "card-large"):
+            game.write_cache_file(self.cache / directory / key, b"image")
+        deck = mock.Mock()
+        deck.list.commanders, deck.list.main = ["Forest"], []
+
+        def fixtures():
+            with game.CARD_LOCK:
+                game.CARDS["Forest"] = {"faces": [{"img": f"cache/card-large/{key}"}]}
+            return 0
+
+        with mock.patch.object(game.decks, "all_decks", return_value=[deck]), \
+                mock.patch.object(game, "warm_cards", return_value=["Forest"]), \
+                mock.patch.object(game, "fill_fixture_cache", side_effect=fixtures):
+            self.assertEqual(game.fill_owned_cache(), 0)
+
+    def test_art_only_legacy_face_advertises_pending_work(self):
+        game.CARDS["Forest"] = {"faces": [{"name": "Forest", "art": "cache/art/forest.jpg", "img": None}]}
+        with mock.patch.object(game, "queue_prints") as queue, Server(self.cache / "dist", None) as server:
+            status, _, data = server.get("/api/cards?n=Forest")
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(data)["Forest"]["faces"][0], dict(game.CARDS["Forest"]["faces"][0], printPending=True))
+            queue.assert_called_once_with(["Forest"])
+
+    def test_reusing_an_orphan_renews_its_grace_before_publication(self):
+        path = self.cache / "art" / ("a" * 64 + ".jpg")
+        game.write_cache_file(path, b"image")
+        reused = time.time()
+        original = reused - game.IMAGE_GRACE + 10
+        os.utime(path, (original, original))
+        with mock.patch.object(game, "get") as download:
+            game.fetch_image("https://example.test/art", path)
+            download.assert_not_called()
+        game.prune_images(reused - game.IMAGE_GRACE + 11)
+        self.assertTrue(path.is_file())
+
+    def test_prune_keeps_a_repair_after_the_in_memory_card_is_replaced(self):
+        repair = self.cache / "art" / ("a" * 64 + ".jpg")
+        replacement = self.cache / "art" / ("b" * 64 + ".jpg")
+        game.write_cache_file(repair, b"repair")
+        game.write_cache_file(replacement, b"replacement")
+        repaired_face = {"name": "Forest", "art": f"cache/art/{repair.name}"}
+        game.write_cache_file(self.cache / "art-repairs.json",
+                              json.dumps({"Forest": {"faces": [repaired_face]}}).encode())
+        game.load_cards()
+        self.assertEqual(game.CARDS["Forest"]["faces"], [repaired_face])
+        with game.CARD_LOCK:
+            game.CARDS["Forest"] = {"faces": [{"name": "Forest", "art": f"cache/art/{replacement.name}"}]}
+            game.save_cards()
+            game.prune_images(time.time() + 1)
+        game.CARDS.clear()
+        game.load_cards()
+        self.assertEqual(game.CARDS["Forest"]["faces"], [repaired_face])
+        self.assertEqual(repair.read_bytes(), b"repair")
+        self.assertTrue(replacement.is_file())
 
     def test_prune_keeps_referenced_sizes_and_fixture_files(self):
         keep, orphan = "a" * 64 + ".jpg", "b" * 64 + ".jpg"

@@ -72,6 +72,28 @@ describe("a decision whose cards have no data yet", () => {
     expect([...r.state.model!.cards.values()].find((card) => card.name === name)?.face.catalogued).toBe(true);
   });
 
+  it("refreshes a catalogued art-only face after its print repair without another snapshot", () => {
+    const r = cold();
+    const name = "Gideon Jura";
+    const art = "cache/art/gideon.jpg";
+    const img = "cache/card-large/gideon.jpg";
+    const calls = r.transport.cardRequests.length;
+    r.now = 100;
+    r.transport.catalog({ ...catalogJson, [name]: {
+      name, faces: [{ name, art, img: null, printPending: true }],
+    } });
+    r.frame(100);
+    expect(r.state.catalog.get(name)?.faces[0]).toMatchObject({ art, img: null });
+    r.frame(60_099);
+    expect(r.transport.cardRequests.length).toBe(calls);
+    r.frame(60_100);
+    expect(r.transport.cardRequests.slice(calls).flat()).toContain(name);
+    r.now = 60_101;
+    r.transport.catalog({ [name]: { name, faces: [{ name, art, img }] } });
+    r.frame(r.now);
+    expect([...r.state.model!.cards.values()].find((card) => card.name === name)?.face.img).toBe(img);
+  });
+
   it("is offered when its data arrives, with auto-pass counted from then", () => {
     const r = cold();
     r.now = 400;
