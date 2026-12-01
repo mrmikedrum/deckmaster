@@ -120,8 +120,7 @@ export const camera = { near: 1, far: 120 } as const;
  * shade back and to the right across the page; its cone and distance make a pool that falls off toward the far corners.
  * The table's texture paints no lamplight of its own (the lamp does it). A warm fill from the room, and a faint
  * reflection of it for the card stock's sheen. Soft shadow maps, drawn again only while something moves. The shadow
- * map looks at the table alone (`focus`, a share of the lamp's cone), so its texels are fine enough to hold a die's
- * shadow and a heap's.
+ * map looks at the table alone, turned to its axes (`covers`), so its texels are as fine as the table's size allows.
  */
 export const lights = {
   lamp: {
@@ -132,7 +131,11 @@ export const lights = {
     decay: 2,
     at: { x: -11, y: 23, z: 6 },
     aim: { x: 0.5, y: 0, z: -3 },
-    shadow: { size: 2048, radius: 3.5, near: 14, far: 48, bias: -0.00008, normalBias: 0.003, focus: 0.58 },
+    shadow: {
+      size: 2048, radius: 2.5, near: 14, far: 48, bias: -0.00008, normalBias: 0.003,
+      /** What the shadow map must hold, world units: the four seats' outer piles, a card flying from my hand, their shadows. */
+      covers: { x: [-12.4, 12.6], y: [0, 2.2], z: [-13.6, 8.4] },
+    },
   },
   fill: { sky: 0xffe4c0, ground: 0x2a1a0e, intensity: 0.32 },
   room: { intensity: 0.08, blur: 0.04 },

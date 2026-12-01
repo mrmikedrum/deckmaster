@@ -692,7 +692,7 @@ and soft `PCFShadowMap`), the composer (same DPR as the renderer up to 2×, with
 the projector; a test holds them equal), the base world (the tome, one warm spot lamp whose shadow map falls on the tome,
 the pages and the cards, a hemisphere fill and a faint room reflection), the shared geometry, and the `Painter` facade.
 The table is physical: cards are lit card stock at their true thickness (0.3 mm; a pile's height is its count), with a
-faint paper grain; the lamp's shadow map alone seats dice, heaps and standing cards (a single lying card, too thin for
+faint paper grain; the lamp's shadow map, fitted to the table's bounds (a test holds every fixture piece inside it), alone seats dice, heaps and standing cards (a single lying card, too thin for
 it, keeps a painted contact shade); the tome's texture paints no lamplight of its own. A card
 lifted off the table (the combat gathering) takes the lamp as it would on the table there, and its mirror of
 the lamp fades as it rises (`liftExposure`), so nothing lifted toward the lamp blows out; a behaviour spec holds a
