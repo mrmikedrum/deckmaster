@@ -126,6 +126,30 @@ export interface CombatFighter {
   readonly mark: string | null;
   readonly fallen: boolean;
   readonly damage: number;
+  /** Battle focus: tapped (it cannot block), a planeswalker, and the zone it left the battlefield for mid-combat. */
+  readonly tapped: boolean;
+  readonly walker: boolean;
+  readonly gone: string | null;
+}
+
+/** Something on the stack during a combat, as the battle focus shows it. */
+export interface BattleSpell {
+  readonly id: string;
+  readonly card: CardId | null;
+  readonly name: string;
+  readonly image: string | null;
+  readonly mine: boolean;
+  /** A spell's own card, or an ability of a card on the table. */
+  readonly spell: boolean;
+  readonly targets: readonly { readonly card?: CardId; readonly seat?: string }[];
+}
+
+/** A seat's creatures and planeswalkers on the battlefield that are not in the fight. */
+export interface BattleSide {
+  readonly seat: string;
+  readonly order: number;
+  readonly mine: boolean;
+  readonly others: readonly CombatFighter[];
 }
 
 export interface CombatPairing {
@@ -164,8 +188,18 @@ export interface CombatPrototypeView {
   readonly key: string;
   readonly sourceOrder: number;
   readonly choosing: "attack" | "block" | null;
-  /** While I declare attackers: the player new attackers go at. */
+  /** While I declare attackers: the player new attackers go at, or the planeswalker (its controller in `aim`). */
   readonly aim: string | null;
+  readonly aimCard: CardId | null;
+  /** How far the combat has got: attackers declared (or being declared), blocks in, damage dealt. */
+  readonly stage: "attackers" | "blockers" | "damage";
+  readonly sides: readonly BattleSide[];
+  /** The stack, top first. */
+  readonly stack: readonly BattleSpell[];
+  /** My creatures attacking another defender than the one a page shows, by defender's seat. */
+  readonly me: string | null;
+  /** The mark language asked for (`?marks`), while it is being chosen. */
+  readonly marks: string | null;
   readonly bench: readonly CombatFighter[];
 }
 

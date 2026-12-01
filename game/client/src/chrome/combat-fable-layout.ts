@@ -1,9 +1,13 @@
-// The fable combat focus, laid out: pure geometry from the combat view and the room it has. Position says who is doing
-// what: my creatures on the bottom and an opponent's on top, so my attack flows up and an attack on me flows down; a
-// fight between two opponents flows sideways, from the attacker's side of the top row toward the defender's.
-// Every flow is the same picture in (cross, flow) coordinates, mapped onto the screen at the end.
+// The battle focus, laid out: pure geometry from the combat view and the room it has. Position says who is doing what:
+// my creatures on the bottom and an opponent's on top, so my attack flows up and an attack on me flows down; a fight
+// between two opponents flows sideways, from the attacker's side of the top row toward the defender's.
+//
+// One geometry holds through a combat's states, so nothing jumps: their line and my line with the marks' gap between
+// them, my reserve (my other creatures, as heads) under my line, their creatures out of the fight in the wing on the
+// right, where the stack also stands. What moves, once each: a creature of mine steps up from the reserve when it
+// attacks or blocks, and their blockers walk out of their line to face the attackers they block.
 import type { CardId } from "../protocol";
-import type { CombatFighter, CombatFront, CombatPairing, CombatPrototypeView } from "./view";
+import type { BattleSpell, CombatFighter, CombatFront, CombatPairing, CombatPrototypeView } from "./view";
 
 export interface Pt {
   readonly x: number;
@@ -30,36 +34,59 @@ export interface FableFight {
 export interface FableCard {
   readonly id: CardId;
   readonly fighter: CombatFighter;
-  readonly role: "attacker" | "blocker" | "walker" | "bench";
+  /**
+   * attacker, blocker: in the lines, engaged. walker: a planeswalker attacked (or one I may attack). stand: one of
+   * theirs that may yet block, standing in their line. bench: one of mine out of the fight, a head in my reserve.
+   * aside: one of theirs out of the fight, small in the wing.
+   */
+  readonly role: "attacker" | "blocker" | "walker" | "stand" | "bench" | "aside";
   readonly box: Box;
-  /** Identical unblocked tokens standing behind this one. */
+  /** Identical tokens standing behind this one. */
   readonly count: number;
+  /** A creature of mine attacking a defender on another page: whose. */
+  readonly away?: string;
+  /** The next card overlaps its right side: its figures keep to the left. */
+  readonly lapped?: boolean;
 }
 
-export interface FableArrow {
+/** An attack's mark: from an attacker toward what it meets. */
+export interface Strike {
   readonly key: string;
-  /** The arrows of one attacker are drawn as one shape. */
+  /** The marks of one attacker are drawn as one. */
   readonly group: string;
-  /** A branch off another arrow of its group: it has no root of its own. */
+  /** A branch off another mark of its group: it has no root of its own. */
   readonly branch?: boolean;
-  /** strike: declared. dealt: Forge reported its damage. ghost: possible trample, nothing dealt yet. */
-  readonly tone: "strike" | "dealt" | "ghost";
+  /**
+   * raised: declared, nothing yet stands against it (my attack before blocks). set: it runs to what it meets.
+   * possible: trample that may yet go through. dealt: Forge reported its damage.
+   */
+  readonly state: "raised" | "set" | "possible" | "dealt";
   readonly pts: readonly Pt[];
   readonly width: number;
   readonly heads: 1 | 2;
-  readonly medal?: { readonly at: Pt; readonly n: number; readonly dealt: boolean; readonly r: number };
+  /** The power it carries, or the damage it dealt. */
+  readonly figure?: { readonly at: Pt; readonly n: number; readonly dealt: boolean; readonly r: number };
+  /** It is stopped here by a blocker. */
   readonly shield?: { readonly at: Pt; readonly size: number };
   readonly label?: { readonly at: Pt; readonly text: string; readonly along: boolean };
+  /** The planeswalker it is aimed at, while that planeswalker does not yet stand opposite it. */
+  readonly aimed?: CombatFighter;
 }
 
 export interface FableLayout {
   readonly flow: Flow;
   readonly cardW: number;
   readonly cards: readonly FableCard[];
-  readonly arrows: readonly FableArrow[];
+  readonly strikes: readonly Strike[];
   readonly dividers: readonly (readonly [Pt, Pt])[];
   /** Where the flow ends for each fight shown: under a defender's plate, or over mine. */
   readonly ends: readonly { readonly seat: string; readonly at: Pt }[];
+  /** The stack in the wing, top first. */
+  readonly stack: readonly { readonly spell: BattleSpell; readonly box: Box }[];
+  /** The bottom of everything of mine (the reserve): the total over my plate starts under it. */
+  readonly floor: number;
+  /** The wing's sign: what stands in it. */
+  readonly sign: { readonly text: string; readonly at: Pt } | null;
 }
 
 export interface FableRoom {
@@ -111,6 +138,8 @@ interface Grp {
   readonly walker: CombatFighter | null;
 }
 
+const twin = (a: CombatFighter): string => JSON.stringify([a.name, a.image, a.stats, a.keywords, a.tapped]);
+
 /** Identical unblocked tokens share a printed face and a count once the fight is crowded; anything blocked, marked,
  *  damaged or named keeps its own column. */
 function columnsOf(front: CombatFront, merge: boolean, resolved: boolean): Col[] {
@@ -119,9 +148,9 @@ function columnsOf(front: CombatFront, merge: boolean, resolved: boolean): Col[]
   for (const pair of front.pairings) {
     const a = pair.attacker;
     const plain = merge && !resolved && !pair.blocked && a.token && !a.mark && !a.damage && !a.fallen;
-    const key = plain ? JSON.stringify([a.name, a.image, a.stats, a.keywords]) : null;
+    const key = plain ? twin(a) : null;
     const at = key === null ? undefined : twins.get(key);
-    const power = Math.max(0, a.power ?? 0);
+    const power = a.gone ? 0 : Math.max(0, a.power ?? 0);
     if (at !== undefined) {
       const c = out[at]!;
       out[at] = { ...c, count: c.count + 1, power: c.power + power };
@@ -133,14 +162,16 @@ function columnsOf(front: CombatFront, merge: boolean, resolved: boolean): Col[]
   return out;
 }
 
-const groupsOf = (fight: FableFight, merge: boolean, resolved: boolean): Grp[] =>
+/** `walkers`: the planeswalker attacked stands opposite its unblocked attackers (once blocks are in; before that it
+ *  stands in its controller's line with their other cards). */
+const groupsOf = (fight: FableFight, merge: boolean, resolved: boolean, walkers: boolean): Grp[] =>
   fight.fronts.map((front) => {
     const cols = columnsOf(front, merge, resolved);
-    // An unblocked attacker lands on the planeswalker it attacks: those columns go last, the walker under them.
     return {
       front,
-      cols: front.targetCard ? [...cols.filter((c) => c.pair.blocked), ...cols.filter((c) => !c.pair.blocked)] : cols,
-      walker: front.targetCard,
+      // An unblocked attacker lands on the planeswalker it attacks: those columns go last, the walker opposite them.
+      cols: front.targetCard && walkers ? [...cols.filter((c) => c.pair.blocked), ...cols.filter((c) => !c.pair.blocked)] : cols,
+      walker: walkers ? front.targetCard : null,
     };
   });
 
@@ -151,16 +182,17 @@ interface Metrics {
   readonly w: number;
   readonly g: number;
   readonly gg: number;
-  /** The gap between the ranks, where the arrows live. */
+  /** The gap between the lines, where the marks live. */
   readonly G: number;
   readonly lane: number;
   readonly s: number;
-  readonly defRank: boolean;
   readonly resolved: boolean;
+  /** Nothing is opposite yet (my attack before blocks): the marks are raised, not run. */
+  readonly raised: boolean;
 }
 
 const hasLane = (p: CombatPairing, resolved: boolean): boolean =>
-  p.blocked && (resolved ? p.dealt > 0 : p.attacker.keywords.includes("Trample"));
+  p.blocked && !p.attacker.gone && (resolved ? p.dealt > 0 : p.attacker.keywords.includes("Trample"));
 
 interface PlacedCol {
   readonly col: Col;
@@ -189,7 +221,7 @@ function placeLine(groups: readonly Grp[], m: Metrics): { extent: number; groups
       if (i) c += m.g;
       const k = Math.max(1, col.pair.blockers.length);
       const span = k * m.cc + (k - 1) * m.g;
-      const lane = hasLane(col.pair, m.resolved) ? m.lane + m.g * 0.5 : 0;
+      const lane = !m.raised && hasLane(col.pair, m.resolved) ? m.lane + m.g * 0.5 : 0;
       const c0 = c;
       cols.push({
         col,
@@ -216,11 +248,11 @@ function placeLine(groups: readonly Grp[], m: Metrics): { extent: number; groups
   return { extent: c, groups: out };
 }
 
-const flowLength = (m: Metrics): number => (m.defRank ? 2 * m.cf + m.G : m.cf + m.G);
+const flowLength = (m: Metrics): number => 2 * m.cf + m.G;
 
 interface Sink {
   cards: FableCard[];
-  arrows: FableArrow[];
+  strikes: Strike[];
   dividers: (readonly [Pt, Pt])[];
 }
 
@@ -237,11 +269,11 @@ function emit(line: { groups: PlacedGrp[] }, m: Metrics, flow: Flow, origin: Pt,
     const a = pt(c - m.cc / 2, f0), b = pt(c + m.cc / 2, f0 + m.cf);
     return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
   };
-  const root = m.cf + 3, rank = m.cf + m.G, s = m.s, sh = s * 1.12, r = Math.max(13, s * 0.66);
+  const root = m.cf + 2, rank = m.cf + m.G, s = m.s, sh = s * 1.1, r = Math.max(12, s * 0.62);
   line.groups.forEach((pg, gi) => {
     if (gi) {
       const mid = (line.groups[gi - 1]!.c1 + pg.c0) / 2;
-      out.dividers.push([pt(mid, 0), pt(mid, F)]);
+      out.dividers.push([pt(mid, m.cf * 0.1), pt(mid, m.raised ? m.cf : F - m.cf * 0.1)]);
     }
     if (pg.grp.walker && pg.walkerC !== null)
       out.cards.push({ id: pg.grp.walker.id, fighter: pg.grp.walker, role: "walker", box: box(pg.walkerC, rank), count: 1 });
@@ -249,48 +281,60 @@ function emit(line: { groups: PlacedGrp[] }, m: Metrics, flow: Flow, origin: Pt,
       const p = pc.col.pair, a = p.attacker, key = `a${a.id}`;
       const heads = a.keywords.includes("Double strike") ? 2 : 1;
       const strike = a.keywords.find((k) => k === "Double strike" || k === "First strike");
-      const tag = strike ? { label: { at: pt(pc.ca + s * 0.5 + 7, m.cf + Math.min(18, m.G * 0.2)), text: strike, along: false } } : {};
+      const tag = strike ? { label: { at: pt(pc.ca + s * 0.5 + 9, m.cf + Math.min(16, m.G * 0.22)), text: strike, along: false } } : {};
       out.cards.push({ id: a.id, fighter: a, role: "attacker", box: box(pc.ca, 0), count: pc.col.count });
       p.blockers.forEach((b, j) => out.cards.push({ id: b.id, fighter: b, role: "blocker", box: box(pc.cbs[j]!, rank), count: 1 }));
+      // A creature that has left the fight strikes nothing: its place is kept, its mark is not.
+      if (a.gone) continue;
+      if (m.raised) {
+        // Declared and unopposed so far: a raised point over the attacker, its power on it, and the planeswalker it
+        // is aimed at when it is not at the player.
+        out.strikes.push({
+          key, group: key, state: "raised", heads, width: s, ...tag,
+          pts: [pt(pc.ca, root), pt(pc.ca, m.cf + Math.min(m.G - 8, s * 2.9))],
+          figure: { at: pt(pc.ca, m.cf + r * 1.25), n: pc.col.power, dealt: false, r },
+          ...(pg.grp.front.targetCard ? { aimed: pg.grp.front.targetCard } : {}),
+        });
+        continue;
+      }
       if (!p.blocked) {
         const dealt = m.resolved && p.dealt > 0;
         const n = dealt ? p.dealt : pc.col.power;
-        const tone = dealt ? "dealt" : "strike";
+        const state = dealt ? "dealt" : "set";
         if (pg.walkerC !== null) {
-          // Onto the planeswalker it attacks: straight down when it stands over it, else by a yoke through the gap.
+          // Onto the planeswalker it attacks: straight when it stands opposite, else by a yoke through the gap.
           const straight = Math.abs(pc.ca - pg.walkerC) < 1, mid = m.cf + m.G * 0.56;
-          out.arrows.push({
-            key, group: key, tone, heads, width: s, ...tag,
-            pts: straight ? [pt(pc.ca, root), pt(pc.ca, rank - 4)] : [pt(pc.ca, root), pt(pc.ca, mid), pt(pg.walkerC, mid), pt(pg.walkerC, rank - 4)],
-            medal: { at: pt(pc.ca, m.cf + (straight ? m.G * 0.36 : m.G * 0.27)), n, dealt, r },
+          out.strikes.push({
+            key, group: key, state, heads, width: s, ...tag,
+            pts: straight ? [pt(pc.ca, root), pt(pc.ca, rank - 3)] : [pt(pc.ca, root), pt(pc.ca, mid), pt(pg.walkerC, mid), pt(pg.walkerC, rank - 3)],
+            figure: { at: pt(pc.ca, m.cf + (straight ? m.G * 0.36 : m.G * 0.27)), n, dealt, r },
           });
         } else
-          out.arrows.push({
-            key, group: key, tone, heads, width: s, ...tag,
-            pts: [pt(pc.ca, root), pt(pc.ca, F - 4)],
-            medal: { at: pt(pc.ca, m.defRank ? rank + m.cf * 0.36 : m.cf + m.G * 0.46), n, dealt, r },
+          out.strikes.push({
+            key, group: key, state, heads, width: s, ...tag,
+            pts: [pt(pc.ca, root), pt(pc.ca, F - 3)],
+            figure: { at: pt(pc.ca, rank + m.cf * 0.4), n, dealt, r },
           });
         continue;
       }
-      // Blocked: the arrow meets each blocker at a shield. A blocker that has left still leaves its shield.
-      const tip = rank - sh - 3, shield = rank - sh / 2 - 1, yoke = m.cf + m.G * 0.36;
+      // Blocked: the mark meets each blocker at a shield. A blocker that has left still leaves its shield.
+      const tip = rank - sh - 2, shield = rank - sh / 2, yoke = m.cf + m.G * 0.34;
       const targets = pc.cbs.length ? pc.cbs : [pc.ca];
       targets.forEach((cb, j) =>
-        out.arrows.push({
-          key: `${key}b${j}`, group: key, tone: "strike", heads, width: s, ...(j === 0 ? tag : {}), ...(j ? { branch: true } : {}),
+        out.strikes.push({
+          key: `${key}b${j}`, group: key, state: "set", heads, width: s, ...(j === 0 ? tag : {}), ...(j ? { branch: true } : {}),
           pts: Math.abs(cb - pc.ca) < 1 ? [pt(pc.ca, root), pt(cb, tip)] : [pt(pc.ca, root), pt(pc.ca, yoke), pt(cb, yoke), pt(cb, tip)],
           shield: { at: pt(cb, shield), size: sh },
         }),
       );
       if (pc.cl !== null) {
-        // Past the blockers, down a lane of its own: dashed and named while it is only possible, solid with Forge's
-        // figure once damage is dealt.
-        const dealt = m.resolved, bend = m.cf + m.G * (targets.length > 1 ? 0.36 : 0.3), end = m.defRank ? F - 4 : rank;
-        out.arrows.push({
-          key: `${key}t`, group: key, branch: true, tone: dealt ? "dealt" : "ghost", heads: 1, width: Math.max(15, s * 0.78),
-          pts: [pt(pc.ca, bend), pt(pc.cl, bend), pt(pc.cl, end)],
+        // Past the blockers, down a lane of its own: only possible until Forge reports what went through.
+        const dealt = m.resolved, bend = m.cf + m.G * (targets.length > 1 ? 0.34 : 0.3);
+        out.strikes.push({
+          key: `${key}t`, group: key, branch: true, state: dealt ? "dealt" : "possible", heads: 1, width: Math.max(13, s * 0.78),
+          pts: [pt(pc.ca, bend), pt(pc.cl, bend), pt(pc.cl, F - 3)],
           ...(dealt
-            ? { medal: { at: pt(pc.cl, rank + m.cf * 0.46), n: p.dealt, dealt: true, r: r * 0.92 } }
+            ? { figure: { at: pt(pc.cl, rank + m.cf * 0.46), n: p.dealt, dealt: true, r: r * 0.92 } }
             : { label: { at: pt(pc.cl, rank + m.cf * 0.46), text: "Trample", along: true } }),
         });
       }
@@ -298,12 +342,10 @@ function emit(line: { groups: PlacedGrp[] }, m: Metrics, flow: Flow, origin: Pt,
   });
 }
 
-const metrics = (w: number, vertical: boolean, G: number, dense: boolean, defRank: boolean, resolved: boolean, u: number): Metrics => {
-  const h = w * RATIO, g = (dense ? 11 : 15) * u;
-  return { w, cc: vertical ? w : h, cf: vertical ? h : w, g, gg: g * 2.6, G, lane: w * 0.36, s: Math.max(17, Math.min(30 * u, w * 0.2)), defRank, resolved };
+const metrics = (w: number, vertical: boolean, G: number, dense: boolean, resolved: boolean, raised: boolean, u: number): Metrics => {
+  const h = w * RATIO, g = (dense ? 10 : 14) * u;
+  return { w, cc: vertical ? w : h, cf: vertical ? h : w, g, gg: g * 2.4, G, lane: w * 0.36, s: Math.max(15, Math.min(26 * u, w * 0.19)), resolved, raised };
 };
-
-const gapFor = (w: number, u: number): number => Math.max(64 * u, Math.min(98 * u, w * 0.66));
 
 /** Left-to-right spans kept in order, each as near its wanted middle as the others and the room allow. */
 function spread(wanted: readonly number[], widths: readonly number[], lo: number, hi: number, gap: number): number[] {
@@ -313,25 +355,70 @@ function spread(wanted: readonly number[], widths: readonly number[], lo: number
   return x;
 }
 
-/** The fights shown together (several only when I attack several players), in the room. */
-export function layoutFable(view: CombatPrototypeView, fights: readonly FableFight[], room: FableRoom): FableLayout {
-  const { vw, vh, u } = room;
+/** Cards in a row of one size, overlapping when they would not fit: identical tokens share a face and a count. */
+function row(fighters: readonly CombatFighter[], merge: boolean): { fighter: CombatFighter; count: number }[] {
+  const out: { fighter: CombatFighter; count: number }[] = [];
+  const twins = new Map<string, number>();
+  for (const f of fighters) {
+    const key = merge && f.token ? twin(f) + (f.mark ?? "") : null;
+    const at = key === null ? undefined : twins.get(key);
+    if (at !== undefined) out[at] = { ...out[at]!, count: out[at]!.count + 1 };
+    else {
+      if (key !== null) twins.set(key, out.length);
+      out.push({ fighter: f, count: 1 });
+    }
+  }
+  return out;
+}
+
+/** The wing on the right: their creatures out of the fight, small at its top, and the stack standing in its middle. */
+const WING = 146, WING_GAP = 14;
+
+export interface FablePage {
+  /** The fights shown together (several only when my attack on several players fits side by side). */
+  readonly fights: readonly FableFight[];
+  /** The opponent whose side the page shows: the defender of my attack, the attacker of an attack on me. Null for a
+   *  fight between opponents, and for my attack shown side by side. */
+  readonly seat: string | null;
+}
+
+/** A page of the battle, in the room. */
+export function layoutFable(view: CombatPrototypeView, page: FablePage, room: FableRoom): FableLayout {
+  const { vw, vh, u } = room, fights = page.fights;
   const flow = fights[0] ? flowOf(view, fights[0]) : "up";
-  const out: Sink = { cards: [], arrows: [], dividers: [] };
+  const out: Sink = { cards: [], strikes: [], dividers: [] };
   const ends: { seat: string; at: Pt }[] = [];
-  const bottom = vh - 228 * u, wMax = 152 * u, wMin = 56 * u;
+  const bottom = vh - 228 * u, wMax = 150 * u, wMin = 54 * u;
   const columns = fights.reduce((n, f) => n + f.fronts.reduce((k, fr) => k + fr.pairings.length, 0), 0);
-  const walkers = fights.some((f) => f.fronts.some((fr) => fr.targetCard));
-  const defRank = view.choosing !== "attack" || walkers;
-  const benchOf = (h: number): number => (view.bench.length && flow !== "left" && flow !== "right" ? h * 0.5 + 12 * u : 0);
-  let cardW = wMax;
+  const resolved = view.resolved;
+  // The wing: the stack stands in it, level with the gap between the lines.
+  const wingX = vw - (24 + WING) * u, wingW = WING * u;
+  const stackOf = (mid: number): FableLayout["stack"] => {
+    const h = wingW * RATIO, step = 26 * u, n = view.stack.length;
+    const y0 = Math.max(118 * u, Math.min(bottom - h - (n - 1) * step, mid - h / 2));
+    // (top first: the top stands in front, lowest, the ones under it showing their heads above)
+    return view.stack.map((spell, i) => ({ spell, box: { x: wingX, y: y0 + (n - 1 - i) * step, w: wingW, h } }));
+  };
+  let sign: FableLayout["sign"] = null;
+  /** Theirs out of the fight: heads two abreast down the wing, under a sign saying why they stand apart. */
+  const aside = (seat: string | null, skip: ReadonlySet<CardId>, top: number, height: number, word: string): void => {
+    const side = view.sides.find((x) => x.seat === seat);
+    const all = (side?.others ?? []).filter((f) => !skip.has(f.id));
+    if (!all.length || height < 70 * u) return;
+    const gap = 6 * u, w = (wingW - gap) / 2, h = w * 0.62, signH = 26 * u;
+    // (a few rows at most: the sign says how many there are, and the table behind still shows them all)
+    const rows = Math.max(1, Math.min(4, Math.floor((height - signH) / (h + gap))));
+    const list = row(all, true).slice(0, rows * 2);
+    sign = { text: `${all.length} ${word}`, at: { x: wingX + wingW / 2, y: top + signH / 2 } };
+    list.forEach((x, i) => out.cards.push({ id: x.fighter.id, fighter: x.fighter, role: "aside", box: { x: wingX + (i % 2) * (w + gap), y: top + signH + 4 * u + Math.floor(i / 2) * (h + gap), w, h }, count: x.count }));
+  };
 
   if (flow === "left" || flow === "right") {
     // Between opponents: pairs read sideways, stacked in files. The most room for the cards wins; fewer files on a tie.
-    const top = 108 * u, lo = 26 * u, hi = vw - 26 * u, fight = fights[0]!;
-    const dense = columns > 6, groups = groupsOf(fight, dense, view.resolved);
+    const top = 108 * u, lo = 26 * u, hi = wingX - WING_GAP * u, fight = fights[0]!;
+    const dense = columns > 6, groups = groupsOf(fight, dense, resolved, true);
     const flat = groups.flatMap((grp) => grp.cols.map((col) => ({ grp, col })));
-    const weigh = (c: Col): number => Math.max(1, c.pair.blockers.length) + (hasLane(c.pair, view.resolved) ? 0.3 : 0);
+    const weigh = (c: Col): number => Math.max(1, c.pair.blockers.length) + (hasLane(c.pair, resolved) ? 0.3 : 0);
     const total = flat.reduce((n, x) => n + weigh(x.col), 0);
     const filesOf = (count: number): Grp[][] => {
       const files: Grp[][] = [];
@@ -352,11 +439,12 @@ export function layoutFable(view: CombatPrototypeView, fights: readonly FableFig
       }
       return files;
     };
+    const fileGap = 64 * u;
     let best: { w: number; files: Grp[][]; m: Metrics } | null = null;
     for (let count = 1; count <= Math.min(4, flat.length || 1); count++) {
-      const files = filesOf(count), fileGap = 72 * u;
+      const files = filesOf(count);
       for (let w = wMax; w >= wMin; w -= 2) {
-        const m = metrics(w, false, gapFor(w, u), dense, true, view.resolved, u);
+        const m = metrics(w, false, Math.max(58 * u, Math.min(78 * u, w * 0.52)), dense, resolved, false, u);
         const tall = Math.max(...files.map((f) => placeLine(f, m).extent));
         if (tall <= bottom - top && files.length * flowLength(m) + (files.length - 1) * fileGap <= hi - lo) {
           if (!best || w > best.w + 1) best = { w, files, m };
@@ -364,11 +452,12 @@ export function layoutFable(view: CombatPrototypeView, fights: readonly FableFig
         }
       }
     }
+    let cardW = 0;
     if (best) {
-      const { m, files } = best, F = flowLength(m), fileGap = 72 * u;
+      const { m, files } = best, F = flowLength(m);
       cardW = best.w;
       const wide = files.length * F + (files.length - 1) * fileGap;
-      const x0 = Math.max(lo, Math.min(hi - wide, vw / 2 - wide / 2));
+      const x0 = Math.max(lo, Math.min(hi - wide, (lo + hi) / 2 - wide / 2));
       files.forEach((file, i) => {
         const line = placeLine(file, m);
         // Files fill from the attacker's side, so the first is nearest the attacker.
@@ -379,64 +468,97 @@ export function layoutFable(view: CombatPrototypeView, fights: readonly FableFig
       });
       ends.push({ seat: fight.seat, at: { x: flow === "right" ? x0 + wide : x0, y: top } });
     }
-    return { flow, cardW, cards: out.cards, arrows: out.arrows, dividers: out.dividers, ends };
+    return { flow, cardW, cards: out.cards, strikes: out.strikes, dividers: out.dividers, ends, stack: stackOf((top + bottom) / 2), floor: bottom, sign };
   }
 
-  // Up or down: one line of columns per fight. The top row keeps clear of the corner chips unless the line needs the
-  // whole width, when it starts beneath them.
-  const under = { top: 112 * u, lo: 24 * u, hi: vw - 24 * u };
-  const rooms = flow === "down" ? (room.seals ? [under] : [{ top: 66 * u, lo: 166 * u, hi: vw - 88 * u }, under]) : [{ ...under, top: 108 * u }];
-  const dense = columns > 6, fightGap = 46 * u;
-  const lines = fights.map((f) => groupsOf(f, dense, view.resolved));
-  let pick: { w: number; m: Metrics; room: (typeof rooms)[number] } | null = null;
+  // Up or down. The lines keep clear of the corner chips unless they need the whole width, when they start beneath
+  // them; they keep clear of the wing always.
+  const hi = wingX - WING_GAP * u;
+  const under = { top: 112 * u, lo: 24 * u };
+  const rooms = flow === "down" ? (room.seals ? [under] : [{ top: 66 * u, lo: 166 * u }, under]) : [{ ...under, top: 108 * u }];
+  // Before blocks are in, my attack faces their line as it stands: everyone of theirs who may yet block, and the
+  // planeswalkers there (attacked, or mine to attack). After, their blockers stand opposite what they block.
+  const raised = flow === "up" && view.stage === "attackers";
+  const them = view.sides.find((s) => s.seat === page.seat);
+  const attacked = fights.flatMap((f) => f.fronts.flatMap((fr) => (fr.targetCard ? [fr.targetCard] : [])));
+  const standing = raised && page.seat !== null
+    ? row([...attacked, ...(them?.others ?? []).filter((f) => (f.walker ? view.choosing === "attack" : !f.tapped))], true)
+    : [];
+  const stood = new Set(standing.map((x) => x.fighter.id));
+  const dense = columns > 6, fightGap = 44 * u;
+  const lines = fights.map((f) => groupsOf(f, dense, resolved, !raised));
+  let pick: { w: number; m: Metrics; top: number; lo: number } | null = null;
   for (const rm of rooms) {
     for (let w = wMax; w >= wMin; w -= 1) {
-      const h = w * RATIO;
-      let G = gapFor(w, u);
-      // (declaring attackers: no rank faces mine yet, so the arrows take the room up to the plates)
-      if (!defRank) G = Math.max(G, Math.min(210 * u, bottom - rm.top - h - benchOf(h)));
-      const m = metrics(w, true, G, dense, defRank, view.resolved, u);
+      const h = w * RATIO, G = Math.max(58 * u, Math.min(74 * u, w * 0.54));
+      const m = metrics(w, true, G, dense, resolved, raised, u);
       const wide = lines.reduce((n, l) => n + placeLine(l, m).extent, 0) + (lines.length - 1) * fightGap;
-      if (wide <= rm.hi - rm.lo && flowLength(m) + benchOf(h) <= bottom - rm.top) {
-        if (!pick || w > pick.w) pick = { w, m, room: rm };
+      // (their line as it stands may overlap, each card keeping a finger's width; the reserve's room is kept whether
+      // or not anyone is in it, so the lines never move for it)
+      const stand = standing.length ? w + (standing.length - 1) * 46 * u : 0;
+      if (Math.max(wide, stand) <= hi - rm.lo && flowLength(m) + h * 0.38 + 10 * u <= bottom - rm.top) {
+        if (!pick || w > pick.w) pick = { w, m, top: rm.top, lo: rm.lo };
         break;
       }
     }
   }
-  if (!pick) return { flow, cardW: 0, cards: [], arrows: [], dividers: [], ends };
-  cardW = pick.w;
-  const rm = pick.room, h = cardW * RATIO, bench = benchOf(h);
-  // Slack along the flow goes to the gap first (longer arrows), then the picture sits against the hand's edge when it
-  // has a bench, against the plates otherwise.
-  const slack = bottom - rm.top - (flowLength(pick.m) + bench);
-  const m = { ...pick.m, G: pick.m.G + Math.min(slack, (dense ? 44 : 22) * u) };
-  const F = flowLength(m);
-  const y0 = bench ? bottom - bench - F : rm.top + Math.max(0, bottom - rm.top - F) * (flow === "down" ? 0.12 : 0.3);
+  if (!pick) return { flow, cardW: 0, cards: [], strikes: [], dividers: [], ends, stack: stackOf((112 * u + bottom) / 2), floor: bottom, sign };
+  const m = pick.m, cardW = pick.w, h = cardW * RATIO, F = flowLength(m), lo = pick.lo;
+  const benchH = h * 0.38;
+  const y0 = bottom - benchH - 10 * u - F;
   const placed = lines.map((l) => placeLine(l, m));
+  const centre = (seat: string | null, i = 0, n = 1): number => room.plateX(seat) ?? (lo + ((hi - lo) * (i + 1)) / (n + 1));
   // My attack sits under the plate of whoever it is at; an attack on me sits over my own plate, where it ends.
-  const wanted = fights.map((f, i) => room.plateX(f.seat) ?? (vw * (i + 1)) / (fights.length + 1));
-  const xs = spread(wanted, placed.map((p) => p.extent), rm.lo, rm.hi, fightGap);
+  // (A single attack of mine fills from the left, so an attacker never moves as others join it.)
+  const xs = flow === "up" && fights.length < 2
+    ? placed.map(() => lo)
+    : spread(fights.map((f, i) => centre(f.seat, i, fights.length)), placed.map((p) => p.extent), lo, hi, fightGap);
   placed.forEach((line, i) => {
     emit(line, m, flow, { x: xs[i]!, y: y0 }, out);
     ends.push({ seat: fights[i]!.seat, at: { x: xs[i]! + line.extent / 2, y: flow === "down" ? y0 + F : y0 } });
   });
-  if (bench) {
-    // My creatures the decision still offers: a back row peeking up behind my rank, each a tap or a drag away.
-    const n = view.bench.length, lo = 24 * u, hi = vw - 24 * u, gap = 9 * u;
-    const bw = Math.min(cardW, (hi - lo - (n - 1) * gap) / n);
-    const step = bw >= 62 * u ? bw + gap : (hi - lo - 62 * u) / Math.max(1, n - 1);
-    const w = Math.max(bw, 62 * u), wide = step * (n - 1) + w;
-    const x0 = Math.max(lo, Math.min(hi - wide, vw / 2 - wide / 2));
-    view.bench.forEach((f, i) => out.cards.push({ id: f.id, fighter: f, role: "bench", box: { x: x0 + i * step, y: y0 + F + 12 * u, w, h: bench - 12 * u }, count: 1 }));
+  if (standing.length) {
+    // Their line as it stands, under their plate: overlapping when there are more than fit.
+    const n = standing.length, step = n > 1 ? Math.min(cardW + m.g, (hi - lo - cardW) / (n - 1)) : 0;
+    const wide = step * (n - 1) + cardW, x0 = lo;
+    standing.forEach((x, i) => out.cards.push({ id: x.fighter.id, fighter: x.fighter, role: x.fighter.walker ? "walker" : "stand", box: { x: x0 + i * step, y: y0, w: cardW, h }, count: x.count, ...(step < cardW && i < n - 1 ? { lapped: true } : {}) }));
+    if (!fights.length) ends.push({ seat: page.seat!, at: { x: x0 + wide / 2, y: y0 } });
   }
-  return { flow, cardW, cards: out.cards, arrows: out.arrows, dividers: out.dividers, ends };
+  // My reserve: my creatures out of this fight, as heads under my line. While I declare attackers it also holds the
+  // ones I have sent at someone on another page.
+  const mine = view.sides.find((s) => s.mine);
+  const here = new Set(out.cards.map((c) => c.id));
+  const elsewhere = view.choosing === "attack"
+    ? fableFights(view).filter((f) => !fights.some((x) => x.seat === f.seat)).flatMap((f) => f.fronts.flatMap((fr) => fr.pairings.map((p) => ({ fighter: p.attacker, away: f.name }))))
+    : [];
+  const others = (mine?.others ?? []).filter((f) => !f.walker && !here.has(f.id));
+  const reserve = [...elsewhere.map((e) => ({ ...e, count: 1 })), ...row(others, others.length + elsewhere.length > 7).map((x) => ({ ...x, away: undefined }))];
+  if (reserve.length) {
+    const n = reserve.length, gap = 8 * u;
+    const bw = Math.min(cardW, (hi - lo - (n - 1) * gap) / n);
+    const w = Math.max(bw, 76 * u), step = bw >= 76 * u ? bw + gap : (hi - lo - w) / Math.max(1, n - 1);
+    const wide = step * (n - 1) + w;
+    const x0 = flow === "down" ? Math.max(lo, Math.min(hi - wide, centre(view.me) - wide / 2)) : lo;
+    reserve.forEach((r, i) => out.cards.push({ id: r.fighter.id, fighter: r.fighter, role: "bench", box: { x: x0 + i * step, y: y0 + F + 10 * u, w, h: benchH }, count: r.count, ...(r.away ? { away: r.away } : {}), ...(step < w && i < n - 1 ? { lapped: true } : {}) }));
+  }
+  // Theirs out of the fight, in the wing's top.
+  const gapMid = y0 + m.cf + m.G / 2;
+  const stack = stackOf(gapMid);
+  const stackTop = stack.length ? Math.min(...stack.map((s) => s.box.y)) : bottom;
+  aside(page.seat, stood, 116 * u, stackTop - 126 * u, raised ? "tapped" : flow === "down" ? "not attacking" : "not blocking");
+  return { flow, cardW, cards: out.cards, strikes: out.strikes, dividers: out.dividers, ends, stack, floor: bottom, sign };
 }
 
-/** The pages of a combat: one per defending player, except that my attack on several players shows them side by side
- *  under their plates when the cards stay legible. */
-export function fablePages(view: CombatPrototypeView, fights: readonly FableFight[], room: FableRoom): string[][] {
-  if (fights.length < 2) return fights.map((f) => [f.seat]);
-  if (view.outgoing && layoutFable(view, fights, room).cardW >= 122 * room.u) return [fights.map((f) => f.seat)];
+/** The pages of a combat: one per opponent. While I declare attackers every opponent has a page (their side is what I
+ *  am reading); after that, one per defending player, except that my attack on several shows side by side when the
+ *  cards stay legible and blocks are in. */
+export function fablePages(view: CombatPrototypeView, fights: readonly FableFight[], seats: readonly string[], room: FableRoom): FablePage[] {
+  const pageOf = (f: FableFight): FablePage => ({ fights: [f], seat: flowOf(view, f) === "up" ? f.seat : flowOf(view, f) === "down" ? view.sourceSeat : null });
+  if (view.choosing === "attack")
+    return seats.filter((s) => s !== view.me).map((seat) => ({ fights: fights.filter((f) => f.seat === seat), seat }));
+  if (fights.length < 2) return fights.map(pageOf);
+  const together: FablePage = { fights, seat: null };
+  if (view.outgoing && view.stage !== "attackers" && layoutFable(view, together, room).cardW >= 118 * room.u) return [together];
   // A fight at me comes first.
-  return [...fights].sort((a, b) => Number(b.mine) - Number(a.mine)).map((f) => [f.seat]);
+  return [...fights].sort((a, b) => Number(b.mine) - Number(a.mine)).map(pageOf);
 }

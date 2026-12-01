@@ -115,7 +115,7 @@ async function main(): Promise<void> {
   const query = new URLSearchParams(globalThis.location?.search ?? "");
   const combatDesign = query.has("combat") ? combatDesignOf(query.get("combat")) : DEFAULT_COMBAT_DESIGN;
   const combatArrows = combatArrowsOf(query.get("arrows"));
-  loop = createLoop(initialState({ combatArrows, clientBuild, lastGame: lastGame(), reducedMotion: reduced.read(), zoomTrial: query.has("zoom"), ...(combatDesign ? { combatDesign } : {}) }), {
+  loop = createLoop(initialState({ combatArrows, combatMarks: query.get("marks"), clientBuild, lastGame: lastGame(), reducedMotion: reduced.read(), zoomTrial: query.has("zoom"), ...(combatDesign ? { combatDesign } : {}) }), {
     transport,
     // A scripted page reports to no bridge.
     log: script ? null : clientLogSender(),

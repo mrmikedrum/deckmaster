@@ -86,6 +86,8 @@ export interface TableInput {
   readonly combatForm?: CombatForm;
   /** Keep fighters on their leaves for a printed-card combat focus. */
   readonly combatAtHome?: boolean;
+  /** That focus also stands the stack in itself: the table does not hold a spell up under it. */
+  readonly combatHosts?: boolean;
   /** Attackers that have had a blocker this combat (the app remembers them): one whose blockers left stays blocked. */
   readonly blocked?: ReadonlySet<CardId>;
   /** The clash's attackers in the order it first stood them: no column jumps during a combat. */
@@ -152,6 +154,7 @@ export interface TablePlan {
   /** The combat shown, or null. */
   readonly combat: CombatPairs | null;
   readonly combatAtHome?: boolean;
+  readonly combatHosts?: boolean;
   /** Attackers blocked at some point this combat (the app's memory): a lane never runs from one to its defender. */
   readonly blocked: ReadonlySet<CardId>;
   /** How it is shown: the clash's columns, wings and area, or the table form's wings (for the plates' tallies). */
@@ -332,7 +335,7 @@ export function planTable(input: TableInput): TablePlan {
     .join("\n");
   const screen = `${quads(hits.groups.map((g) => g.quad))}\n${quads(hits.groups.flatMap((g) => (g.face ? [g.face] : [])))}\n${quads(stack.map((x) => x.quad))}\n${quads(stackUp.map((x) => x.quad))}`;
   const gathered = c.gathered ? JSON.stringify([c.gathered.form, c.gathered.step, c.gathered.extent, c.gathered.duels, c.gathered.moreAt, c.gathered.wings.map((w) => [w.attacker, w.defender, w.plaque, w.w, w.unblocked, w.walker, w.tallyAt, w.columns.map((col) => [col.unit, col.attackers, col.blockers, col.x, col.w, col.clasp, col.slot, col.power, col.blocked])]), c.gathered.more]) : "";
-  return { rev: fnv(`${placement}\n${hits.rev}\n${screen}\n${gathered}\n${part}`), viewport: vp, projector, reserve, seats, memory, hits, stack, stackUp, violations: v, combat, ...(input.combatAtHome ? { combatAtHome: true } : {}), blocked: input.blocked ?? new Set(), gathering: c.gathered, fieldTop: fieldTop + myDrop(part), leaves, ...(me ? { mine: me } : {}), part, crowded, decision: decisionOf(input) };
+  return { rev: fnv(`${placement}\n${hits.rev}\n${screen}\n${gathered}\n${part}`), viewport: vp, projector, reserve, seats, memory, hits, stack, stackUp, violations: v, combat, ...(input.combatAtHome ? { combatAtHome: true } : {}), ...(input.combatHosts ? { combatHosts: true } : {}), blocked: input.blocked ?? new Set(), gathering: c.gathered, fieldTop: fieldTop + myDrop(part), leaves, ...(me ? { mine: me } : {}), part, crowded, decision: decisionOf(input) };
 }
 
 /** What the decision up offers, and whether it is choosing cards: priority's plays are usable, not chosen. */

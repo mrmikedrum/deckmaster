@@ -165,12 +165,15 @@ export function chromeView(s: AppState, scene: SceneReport | null = null, measur
   // A sheet's caption shows while the table shows the sheet: a spell that took the table since hides it with its cards.
   const sheet = sheetFocusOf(tableTop(f));
   const watch = narrative.watching(n, model, settlingOf(s));
-  const combatPrototype = model && s.combatDesign && tableTop(f)?.layer === "clash"
-    ? combatPrototypeOf(model, s.plan?.combat ?? null, board.marks.cards, s.combatDesign, controls.mayAnswer && s.session.decision?.kind === "block", s.combatArrows, controls.mayAnswer ? s.session.decision : null, board.marks.seats)
+  // The battle focus hosts the stack: a spell cast in combat stands in it, so it stays up under the stack's layer.
+  const tableLayer = tableTop(f)?.layer;
+  const battleUp = tableLayer === "clash" || (s.combatDesign === "fable" && tableLayer === "stack" && isOpen(f, "clash"));
+  const combatPrototype = model && s.combatDesign && battleUp
+    ? combatPrototypeOf(model, s.plan?.combat ?? null, board.marks.cards, s.combatDesign, controls.mayAnswer && s.session.decision?.kind === "block", s.combatArrows, controls.mayAnswer ? s.session.decision : null, board.marks.seats, s.combatMarks)
     : null;
   // With the fable direction, any focus dims the opponents with no part in it: for the stack, whoever controls or is
   // aimed at by what is on it stays lit.
-  const stackSeats = model && s.combatDesign === "fable" && tableTop(f)?.layer === "stack"
+  const stackSeats = model && s.combatDesign === "fable" && tableTop(f)?.layer === "stack" && !combatPrototype
     ? new Set(model.stack.flatMap((it) => [it.controller, ...it.targets.map((t) => ("seat" in t ? t.seat : (model.cards.get(t.card)?.controller ?? null)))]).filter((x) => x !== null).map(String))
     : null;
   return {

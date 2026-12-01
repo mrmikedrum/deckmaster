@@ -25,7 +25,7 @@ test.describe("attack", () => {
     await table.press("Attack (1)");
     expect((await table.answered(1))[0].answer).toEqual([7]);
   });
-  test("tapping another player's plate re-aims the picks, and later picks go to that player", async ({ table }) => {
+  test("tapping another player's plate aims the picks that follow; the picks so far stay where they were aimed", async ({ table }) => {
     const s = snapshot("attack");
     await table.open(s);
     await table.tapCard(idOf(s, ATTACKERS[0])); await table.tapCard(idOf(s, ATTACKERS[1]));
@@ -33,7 +33,7 @@ test.describe("attack", () => {
     await table.tapCard(idOf(s, ATTACKERS[2]));
     expect(table.answers()).toEqual([]);
     await table.press("Attack (3)");
-    expect((await table.answered(1))[0].answer).toEqual([2, 5, 8]);
+    expect((await table.answered(1))[0].answer).toEqual([1, 4, 8]);
   });
   test("\"Everyone attacks\" picks every creature at the current target; it is gone once all are picked", async ({ table }) => {
     const s = snapshot("attack");

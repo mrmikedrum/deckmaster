@@ -30,6 +30,7 @@ export interface TableInputOptions {
   /** How the combat is shown (the app's: the clash set aside is the table form); absent, the form it takes by itself. */
   readonly combatForm?: CombatForm;
   readonly combatAtHome?: boolean;
+  readonly combatHosts?: boolean;
   /** Attackers that have had a blocker this combat (the app remembers them). */
   readonly blocked?: ReadonlySet<CardId>;
   /** The clash's attackers in the order it first stood them (the app keeps it for the combat). */
@@ -84,6 +85,7 @@ export function tableInputOf(model: TableModel, o: TableInputOptions): TableInpu
     combat,
     ...(o.combatForm ? { combatForm: o.combatForm } : {}),
     ...(o.combatAtHome ? { combatAtHome: true } : {}),
+    ...(o.combatHosts ? { combatHosts: true } : {}),
     // Forge's verdict on each attacker (it holds when the blockers leave), and any the app adds.
     ...(blocked.size ? { blocked } : {}),
     ...(o.order?.length ? { order: o.order } : {}),

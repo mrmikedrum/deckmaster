@@ -1,4 +1,4 @@
-// Behaviour to pin, items 4 and 5: `attack` (tap to toggle, tap a plate to retarget, drag onto a player, "Everyone
+// Behaviour to pin, items 4 and 5: `attack` (tap to toggle, tap a plate to aim what follows, drag onto a player, "Everyone
 // attacks") and `block` (one legal pairing picks itself, otherwise hold the blocker and tap the attacker, illegal pairs
 // toast). Corpus 037 (one attacker, six defenders) and 033 (blockers that can each block only Gideon); the multi-creature
 // attack and the blockers with choices are those envelopes with their decisions extended (said per test).
@@ -58,7 +58,7 @@ describe("attack", () => {
     expect(t.answers()).toEqual([[]]);
   });
 
-  it("tapping another player's plate re-aims the picks, and later picks go to that player (037 extended)", () => {
+  it("tapping another player's plate aims the picks that follow; the picks so far stay where they were aimed", () => {
     const t = new Table();
     t.open(twoAttackers());
     t.tapCard(871);
@@ -66,7 +66,25 @@ describe("attack", () => {
     expect(t.p.board.marks.seats.get("Dack" as never)).toBe("selected");
     t.tapCard(829);
     t.press("Attack (2)");
-    expect(t.answers()).toEqual([[3, 9]]);
+    expect(t.answers()).toEqual([[1, 9]]);
+  });
+
+  it("tapping a creature that attacks someone else turns it to the current defender; again takes it back", () => {
+    const t = new Table();
+    t.open(twoAttackers());
+    t.tapCard(871);
+    t.tapSeat("Dack");
+    t.tapCard(871);
+    expect(t.buttons()).toContain("Attack (1)");
+    t.press("Attack (1)");
+    expect(t.answers()).toEqual([[3]]);
+    const u = new Table();
+    u.open(twoAttackers());
+    u.tapCard(871);
+    u.tapSeat("Dack");
+    u.tapCard(871);
+    u.tapCard(871);
+    expect(u.buttons()).toContain("No attack");
   });
 
   it("tapping a planeswalker makes it the defender (corpus 037: Chandra)", () => {

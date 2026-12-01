@@ -150,7 +150,8 @@ export function Plates({ plates, open, inert, send, fight, onTab }: { plates: re
                 if (cmd.dataset["cmd"]) return send({ a: "tap", on: { card: Number(cmd.dataset["cmd"]) as CardId } });
               }
               // A fight on another tab: bring it up.
-              if (tab?.switchable && onTab) return onTab(p.seat);
+              // (not while a decision offers this player: then the tap is its answer)
+              if (tab?.switchable && onTab && p.ring === null) return onTab(p.seat);
               send(p.out ? { t: "seat", seat: p.seat } : { a: "tap", on: { group: p.group as never, members: [] } });
             }}
           >

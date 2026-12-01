@@ -76,7 +76,9 @@ export function describe(input: DescribeInput): Description {
 
   // The table follows its topmost open layer, even under a chrome layer (a sheet over the stack keeps it dimmed).
   const table = tableFocus(focus);
-  const stackUp = table?.layer === "stack" && model.stack.length > 0;
+  // The printed battle focus stands the stack in itself: under it the table holds no spell up and draws no stack.
+  const hosted = !!plan.combatHosts && table?.layer === "stack" && (focus.table ?? []).some((l) => l.layer === "clash");
+  const stackUp = table?.layer === "stack" && model.stack.length > 0 && !hosted;
   const softSeat = model.active !== null && model.active !== me ? model.active : null;
   // A sheet up: a pile opened, or a seat's spread ("See X's board").
   const sheet: SheetFocus | null =
@@ -89,7 +91,7 @@ export function describe(input: DescribeInput): Description {
   };
   // The clash: its fighters stand on a plane over one light shade, on a calm ground; nothing else dims per piece.
   const clash = plan.gathering?.focus ? plan.gathering : null;
-  const printedCombat = plan.combatAtHome && table?.layer === "clash";
+  const printedCombat = (plan.combatAtHome && table?.layer === "clash") || hosted;
   // `tapped`: turned for tapped (a quarter), or by how much (an arranged unit's turn: a quarter, a notch).
   const lookOf = (fade: number, mark: Mark | null, hovered: boolean, tapped: boolean | number): Look => ({
     ...LOOK,
@@ -170,7 +172,7 @@ export function describe(input: DescribeInput): Description {
   }
 
   // The stack, top first: as layout set it aside, or large in the middle while it is the table's focus.
-  plan.stack.forEach((entry, i) => {
+  (hosted ? [] : plan.stack).forEach((entry, i) => {
     const item = model.stack.find((s) => String(s.id) === entry.key);
     if (!item) return;
     const src = item.source === null ? undefined : model.cards.get(item.source);

@@ -93,6 +93,8 @@ export interface AppState {
   readonly focus: FocusState;
   readonly combatDesign: CombatDesign | null;
   readonly combatArrows: CombatArrows;
+  /** The battle focus's mark language while it is being chosen (`?marks`). */
+  readonly combatMarks: string | null;
   readonly viewport: ViewportState;
   /** The hit group under a mouse pointer on the canvas (a `pick`'s id), or null: paint only, the plan never changes. */
   readonly hover: string | null;
@@ -177,6 +179,7 @@ export interface InitialOptions {
   readonly zoomTrial?: boolean;
   readonly combatDesign?: CombatDesign;
   readonly combatArrows?: CombatArrows;
+  readonly combatMarks?: string | null;
 }
 
 export function initialState(o: InitialOptions): AppState {
@@ -197,6 +200,7 @@ export function initialState(o: InitialOptions): AppState {
     focus: NO_FOCUS_STATE,
     combatDesign: o.combatDesign ?? null,
     combatArrows: o.combatArrows ?? "today",
+    combatMarks: o.combatMarks ?? null,
     viewport,
     hover: null,
     zoom: { trial: o.zoomTrial ?? false, on: null, drawn: false },

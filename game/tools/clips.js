@@ -36,7 +36,7 @@ const tap = target => ({ tap: target });
 const key = key => ({ key });
 const board = (plate, name) => [tap({ plate }), { button: `See ${name}'s board` }];
 
-const { MOMENTS, design } = require("./combat-stills.js");
+const { MOMENTS, design, BATTLE } = require("./combat-stills.js");
 const rankDeclaration = (name, start, declared, blocked) => ({
   name, manual: true, ms: 4000, about: "Attackers declared, then blockers enter their paths.",
   first: start,
@@ -60,22 +60,37 @@ const fable = (name, ms, about, start, beats) => {
   const made = beats.map(([at, label, b]) => ({ at, label, ...(typeof b === "string" ? { push: { ...moment(b), v: ++v } } : b) }));
   return { name, manual: true, ms, about, first, catalog: catalogFor([first, ...made.flatMap((b) => (b.push ? [b.push] : []))], design.catalog), beats: made };
 };
+/** A battle clip: its first envelope, then beats of [at, label, an envelope | a gesture]. */
+const battle = (name, ms, about, first, beats) => {
+  const made = beats.map(([at, label, b]) => ({ at, label, ...(b.view ? { push: b } : b) }));
+  return { name, manual: true, ms, about, first, catalog: catalogFor([first, ...made.flatMap((b) => (b.push ? [b.push] : []))], design.catalog), beats: made };
+};
+const press = (button) => ({ gesture: { button } });
+const at = (key, v) => ({ ...moment(key), v });
 const FABLE = [
-  fable("fable-attacked", 4600, "Atraxa attacks me with six, then my four blocks are declared: the arrows stop at the shields.", "before-combat", [
-    [400, "Attackers declared", "attacked-by-six"], [2400, "Blockers declared", "blocks-declared"]]),
-  fable("fable-declare-attackers", 5600, "My attack decision: three creatures tapped at Marath, Atraxa's tab tapped to turn them on her, then All attack.", "declare-attackers", [
-    [600, "Meloku", face(1089)], [1150, "Master of Waves", face(1057)], [1700, "Faerie Mastermind", face(1027)],
-    [2700, "Atraxa's tab", tab("Atraxa")], [3900, "All attack", { gesture: { button: "All attack" } }]]),
-  fable("fable-declare-split", 5200, "My attack decision: three creatures tapped at Marath, then two dragged onto Dack's nameplate.", "declare-attackers", [
-    [600, "Meloku", face(1089)], [1150, "Master of Waves", face(1057)], [1700, "Faerie Mastermind", face(1027)],
-    [2700, "Whirler Rogue onto Dack", face(1090, { plate: "Dack" })], [3800, "Mulldrifter onto Dack", face(1141, { plate: "Dack" })]]),
-  fable("fable-declare-blocks", 6400, "My block decision: Master of Waves then Mulldrifter tapped onto Atraxa (a double block), Meloku dragged onto Steel Overseer.", "declare-blocks", [
-    [600, "Master of Waves", face(1057)], [1200, "on Atraxa", face(1019)], [2200, "Mulldrifter", face(1141)], [2800, "on Atraxa", face(1019)],
-    [4100, "Meloku dragged onto Steel Overseer", face(1089, { card: 1041 })]]),
-  fable("fable-tabs", 6400, "I attack three opponents with four each: each nameplate is a tab with its fight's total; a tap switches.", "before-combat", [
+  battle("battle-attack", 15400, "One combat in one focus: I pick four attackers at Marath and declare; the focus holds while Marath decides; two blockers walk out; I cast Snap from my hand on a blocker, it resolves; damage.", BATTLE.plan, [
+    [700, "Meloku", face(1089)], [1250, "Master of Waves", face(1057)], [1800, "Faerie Mastermind", face(1027)], [2350, "Whirler Rogue", face(1090)],
+    [3500, "Attack (4)", press("Attack (4)")], [3900, "Declared: waiting for Marath", BATTLE.wait],
+    [5900, "Blockers declared", BATTLE.blocks],
+    [7700, "Snap, from my hand", { gesture: { drag: { hand: 1004, dy: 320 } } }], [8100, "Choose its target", BATTLE.target],
+    [9300, "Herd Baloth", face(1064)], [9700, "Snap on the stack", BATTLE.trick],
+    [11500, "Resolve", press("Resolve")], [11900, "Herd Baloth returns to its owner's hand", BATTLE.resolved],
+    [13200, "Pass", press("Pass")], [13600, "Combat damage", BATTLE.damage]]),
+  battle("battle-walker", 9000, "I look at Atraxa's side, send two at her planeswalker and two at her, and declare; her block comes in and one mark lands on the planeswalker.", BATTLE.plan, [
+    [700, "Atraxa's side", tab("Atraxa")], [1700, "Tezzeret", face(1073)], [2300, "Meloku", face(1089)], [2850, "Faerie Mastermind", face(1027)],
+    [3700, "Atraxa herself", tab("Atraxa")], [4300, "Master of Waves", face(1057)], [4850, "Whirler Rogue", face(1090)],
+    [5800, "Attack (4)", press("Attack (4)")], [6200, "Declared", { ...MOMENTS["walker-2-wait"].envs[1], v: 21 }],
+    [7600, "Atraxa blocks", { ...MOMENTS["walker-3-blocks"].envs[2], v: 22 }]]),
+  battle("battle-attacked", 9800, "Atraxa attacks me with six; I block in the focus, a double block on Atraxa among them; the blocks are declared; damage.", { ...moment("before-combat"), v: 20 }, [
+    [500, "Atraxa attacks", at("attacked-by-six", 21)], [2200, "My block decision", at("declare-blocks", 22)],
+    [3000, "Master of Waves", face(1057)], [3500, "on Atraxa", face(1019)], [4300, "Mulldrifter", face(1141)], [4800, "on Atraxa too", face(1019)],
+    [5700, "Meloku onto Steel Overseer", face(1089, { card: 1041 })],
+    [6900, "Block (3)", press("Block (3)")], [7300, "Blocks declared", at("double-block", 23)]]),
+  battle("battle-opponents", 6400, "Marath attacks Dack: I watch it sideways, Dack's blocks come in, and I respond with Snap.", { ...moment("before-combat"), v: 20 }, [
+    [500, "Marath attacks Dack", at("opponents-attack", 21)], [2400, "Dack blocks", at("opponents-duels", 22)],
+    [4300, "Snap on Marath", { ...MOMENTS["opponents-trick"].envs[2], v: 23 }]]),
+  fable("battle-tabs", 6400, "I attack three opponents with four each: each nameplate is a tab with its fight's total; a tap switches.", "before-combat", [
     [400, "Attackers declared", "my-three-defenders"], [2000, "Atraxa's tab", tab("Atraxa")], [3500, "Dack's tab", tab("Dack")], [5000, "Marath's tab", tab("Marath")]]),
-  fable("fable-opponents", 4600, "Marath attacks Dack: a fight between opponents reads sideways, from the attacker's side toward the defender's.", "before-combat", [
-    [400, "Attackers declared", "opponents-attack"], [2400, "Blockers declared", "opponents-duels"]]),
 ];
 
 module.exports = [
