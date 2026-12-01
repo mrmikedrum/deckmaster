@@ -90,7 +90,8 @@ export function plateSpots(root: ParentNode): PlateSpots {
 
 function Card({ c, expand }: { c: FableCard; expand?: () => void }): JSX.Element {
   const f = c.fighter,
-    b = c.box;
+    b = c.box,
+    count = c.copies.length;
   return (
     <div
       class={[
@@ -100,7 +101,7 @@ function Card({ c, expand }: { c: FableCard; expand?: () => void }): JSX.Element
         f.walker ? "is-walker" : "",
         f.tapped && (c.role === "aside" || c.role === "bench") ? "tapped" : "",
         f.mark ? `mark-${f.mark}` : "",
-        c.copies.length > 1 ? "stacked" : "",
+        count > 1 ? "stacked" : "",
         c.away ? "away" : "",
       ]
         .filter(Boolean)
@@ -108,20 +109,40 @@ function Card({ c, expand }: { c: FableCard; expand?: () => void }): JSX.Element
       data-combat-card={f.id}
       style={`left:${b.x.toFixed(1)}px;top:${b.y.toFixed(1)}px;width:${b.w.toFixed(1)}px;height:${b.h.toFixed(1)}px;--w:${b.w.toFixed(1)}px`}
     >
-      {f.image ? <img src={f.image} alt={f.name} draggable={false} /> : <span class="name">{f.name}</span>}
+      <div class="fable-print">
+        {f.image ? <img src={f.image} alt={f.name} draggable={false} /> : <span class="name">{f.name}</span>}
+      </div>
       {f.stats !== null ? (
         <b class="pt" key={f.stats}>
           {f.stats}
         </b>
       ) : null}
-      {c.copies.length > 1 && expand ? (
-        <button
-          class="count"
-          type="button"
-          aria-label={`Expand ${c.copies.length} copies of ${f.name}`}
-          onClick={expand}
-        >
-          ×{c.copies.length}
+      {count > 1 && expand ? (
+        <button class="copy-die" type="button" aria-label={`Expand ${count} copies of ${f.name}`} onClick={expand}>
+          <svg viewBox="0 0 38 38" aria-hidden="true">
+            <g stroke="var(--card-edge)" stroke-width="0.85" stroke-linejoin="round">
+              <path d="M2 21 9 29 30 24 31 31 11 36 4 32Z" fill="var(--bone-3)" />
+              <path d="M30 24 35 10 37 17 36 24 31 31Z" fill="var(--bone-dim)" />
+              <path d="M3 8 25 3 35 10 30 24 9 29 2 21Z" fill="var(--bone)" />
+            </g>
+            <path d="M4 10 25 5 33 10" fill="none" stroke="var(--text)" opacity="0.7" />
+            <path
+              d="M14 32 18 29 22 30 18 33Z M14 32 22 30 M33 24 35 19 34 25 32 28Z"
+              fill="none"
+              stroke="var(--ink-2)"
+              stroke-width="0.9"
+              opacity="0.8"
+            />
+            <text
+              x="18"
+              y="22"
+              transform="rotate(-12 18 17)"
+              textLength={count > 99 ? 21 : undefined}
+              lengthAdjust="spacingAndGlyphs"
+            >
+              {count}
+            </text>
+          </svg>
         </button>
       ) : null}
       {f.damage || (f.fallen && f.gone !== "away") ? (

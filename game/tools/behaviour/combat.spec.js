@@ -7,6 +7,16 @@ const ATTACKERS = ["Meloku the Clouded Mirror", "Master of Waves", "Faerie Maste
 const idOf = (s, n) => find(s, "You", n).id;
 
 test.describe("attack", () => {
+  test("the copy die shows the count and opens the individual cards", async ({ table }) => {
+    await table.open("attack");
+    const die = table.page.getByRole("button", { name: "Expand 2 copies of Beast" });
+    await expect(die).toHaveText("2");
+    await die.tap();
+    const spread = table.page.getByRole("region", { name: "Beast" });
+    await expect(spread.locator("[data-combat-card]")).toHaveCount(2);
+    await expect(table.button("No attack")).toBeVisible();
+  });
+
   test("tap creatures to toggle them; Attack (n) sends the picked options in order", async ({ table }) => {
     const s = snapshot("attack");
     await table.open(s);
