@@ -132,8 +132,8 @@ test.describe("attack", () => {
     expect(await table.page.locator(".l-note").innerText()).toBe("Opponents may respond before you declare attackers");
     await table.press("Attack (1)");
     expect((await table.answered(1))[0]).toMatchObject({ answer: [1], stated: true });
-    await table.push(s);                                               // the engine asks for attackers
-    await table.step(2000);
+    await table.push(s, { gen: table.snapshot.gen });                  // the engine asks for attackers
+    await table.step(2500);
     expect((await table.answered(2))[1]).toMatchObject({ answer: [1], stated: true });
   });
   test("a drag the browser cancels picks nothing", async ({ table }) => {
@@ -330,7 +330,7 @@ test("a combat target on another opponent's page is chosen with the focus open",
   expect((await table.answered(1))[0].answer).toEqual([1]);
 });
 
-test("a blank tap in a combat spread leaves the draft and spread alone", async ({ table }) => {
+test("a blank tap in a plan's spread leaves the picks and the spread alone", async ({ table }) => {
   const s = snapshot("attack");
   const chosen = idOf(s, ATTACKERS[0]);
   const d = withDecision(s, s.decision, (v) => {
@@ -340,19 +340,21 @@ test("a blank tap in a combat spread leaves the draft and spread alone", async (
     })));
   });
   await table.open(d);
+  await table.tapCard(chosen); await table.tapPlate("ana");
+  await table.press("Plan");
   await table.page.getByRole("button", { name: /^More of theirs,/ }).click();
-  const blank = await table.page.evaluate((id) => {
+  const blank = await table.page.evaluate(() => {
     const cards = [...document.querySelectorAll("[data-battle-spread] [data-combat-card]")].map((el) => el.getBoundingClientRect());
     const covers = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
     for (let y = 8; y < innerHeight; y += 4) for (let x = 8; x < innerWidth; x += 4) {
       if (document.elementFromPoint(x, y)?.id !== "stage" || cards.some((r) => covers(r, x, y))) continue;
-      if (window.__deckmaster.scene.pick(x, y)?.members.includes(id)) return { x, y };
+      if (window.__deckmaster.scene.pick(x, y)) return { x, y };
     }
     return null;
-  }, chosen);
+  });
   expect(blank).not.toBeNull();
   await table.tap(blank);
-  expect(await table.buttons()).toContain("No attack");
+  expect(await table.buttons()).toContain("Attack (1)");
   await expect(table.page.getByRole("button", { name: "Back to combat" })).toBeVisible();
 });
 
@@ -381,29 +383,29 @@ test("tapping overlapping stack prints reads the top spell", async ({ table }) =
   await expect(table.page.locator(".inspector")).toContainText("Snap");
 });
 
-test("a split attack holds its chosen page through submission and confirmation", async ({ table }) => {
+test("a split attack stays on the board through submission and confirmation: no focus until blocks", async ({ table }) => {
   const s = snapshot("attack");
   await table.open(s);
   const first = idOf(s, ATTACKERS[0]), last = idOf(s, ATTACKERS[1]);
-  await table.tapCard(first);
-  await table.tapPlate("cy");
-  await table.tapCard(last);
+  await table.tapCard(first); await table.tapPlate("ana");
+  await table.tapCard(last); await table.tapPlate("cy");
   const battle = table.page.locator(".battle-focus");
-  await expect(battle).toHaveAttribute("data-fable-page", "Dack");
   table.hold = true;
   await table.press("Attack (2)");
-  expect(await table.answered(1)).toHaveLength(1);
-  await expect(battle).toHaveAttribute("data-fable-page", "Dack");
-  await expect(battle.locator(`.attacker[data-combat-card="${last}"]`)).toBeVisible();
+  expect((await table.answered(1))[0].answer).toEqual([1, 6]);
+  await expect(battle).toHaveCount(0);
   await table.release();
-  await expect(battle).toHaveAttribute("data-fable-page", "Dack");
-  await expect(battle.locator(`.attacker[data-combat-card="${last}"]`)).toBeVisible();
-  await table.push(withDecision(s, null, (v) => {
-    v.combat = { ordinal: 1, attackers: [{ id: first, defender: "Marath" }, { id: last, defender: "Dack" }], blockers: [] };
+  const declared = (blockers) => withDecision(s, null, (v) => {
+    v.combat = { ordinal: 1, attackers: [{ id: first, defender: "Marath" }, { id: last, defender: "Dack" }], blockers };
     v.priority = "Dack";
-  }), { gen: table.snapshot.gen });
-  await expect(battle).toHaveAttribute("data-fable-page", "Dack");
-  await expect(battle.locator(`.attacker[data-combat-card="${last}"]`)).toBeVisible();
+    if (blockers.length) v.phase = "COMBAT_DECLARE_BLOCKERS";
+  });
+  await table.push(declared([]), { gen: table.snapshot.gen });
+  await expect(battle).toHaveCount(0);
+  // blocks are in: the focus opens on the outcome
+  await table.push(declared([{ id: find(s, "Marath", "Herd Baloth").id, blocking: first }]), { gen: table.snapshot.gen });
+  await expect(battle).toHaveCount(1);
+  await expect(battle.locator(`.attacker[data-combat-card="${first}"]`)).toBeVisible();
 });
 
 test("chosen blockers stay in the fight while their answer is pending", async ({ table }) => {

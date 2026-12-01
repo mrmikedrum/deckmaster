@@ -15,7 +15,7 @@ test.describe("the pass button", () => {
     ["attackers aimed at me", s => withDecision(s, { ...PASS }, v => {
       v.active = "Marath"; v.phase = "COMBAT_DECLARE_ATTACKERS";
       v.combat = { attackers: [{ id: find(s, "Marath", "Herd Baloth").id, defender: "You" }], blockers: [] };
-    }), "To blocks"],
+    }), "Declare blockers"],
     ["an opponent's spell on the stack", s => withDecision(s, { ...PASS }, v => { v.active = "Dack"; opponentSpell(v, "Swords to Plowshares", [find(s, "Marath", "Herd Baloth").id]); }), "OK"],
   ];
   for (const [name, make, label] of cases) {
