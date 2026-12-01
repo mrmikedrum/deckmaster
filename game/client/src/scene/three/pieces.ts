@@ -780,9 +780,9 @@ class UnitView implements PieceView {
     this.mote?.effect.tick(clock.t, level, clock.still);
     this.dice?.tick(clock.t, clock.still);
     this.dice?.tone(1 - 0.75 * s.fade);
-    // (Dice turn to my seat: the way to the camera from the pile, less the pile's own turn.)
+    // (Dice turn toward my seat: `dice.aim` of the way to the camera from the pile, less the pile's own turn.)
     const eye = this.env.host.camera?.position;
-    if (this.dice && eye) this.dice.aim(Math.atan2(eye.x - s.pos.x, eye.z - s.pos.z) - s.ry);
+    if (this.dice && eye) this.dice.aim(materials.dice.aim * Math.atan2(eye.x - s.pos.x, eye.z - s.pos.z) - s.ry);
     if (uprightOf(d.posture)) {
       // On the vellum: a standing card's foot (where its ground is) stands a little off the page. Its heap lies there,
       // out to the lit side and forward of the foot; tapped whole, it turns as one about the corner its dice rest by.

@@ -85,6 +85,12 @@ export const dice = {
    *  dice read off a slanted face keep nearly square to my seat). */
   gap: 1.06,
   yaw: { d6: 0.14, d10: 0.05, d20: 0.05 },
+  /**
+   * How far a die turns from square to the table toward my seat (1: all the way). Turned all the way, a d20's count
+   * faces me squarely anywhere on the table, but at the table's sides its numeral then leans on screen, where the
+   * table's own lines lean the other way; part of the way keeps the numeral near upright and the face near square.
+   */
+  aim: 0.6,
   /** A die whose count changed hops and tumbles to its new face: how long (s) and how high. */
   tumble: 0.35,
   hop: 0.12,
