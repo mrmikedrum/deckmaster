@@ -7,7 +7,11 @@ test("tapping the exposed lip of a Thopter heap reaches its copy group", async (
   await page.route("**/copy-piles.json", (r) => r.fulfill({ json: copyPileFixture() }));
   await page.goto("/?script=copy-piles.json");
   await page.waitForFunction(() => window.__deckmaster?.seats().length > 0);
-  await expect.poll(() => page.evaluate(() => window.__deckmaster.settled()), { timeout: 30_000 }).toBe(true);
+  await page.evaluate(() => window.__deckmaster.ready);
+  await expect.poll(() => page.evaluate(() => {
+    const dm = window.__deckmaster;
+    return !!dm.scene.inspect()?.pieces.length && dm.settled();
+  }), { timeout: 30_000 }).toBe(true);
   const hit = await page.evaluate(() => {
     const dm = window.__deckmaster, { pick, under } = dm.scene;
     const group = pick(695, 542);
