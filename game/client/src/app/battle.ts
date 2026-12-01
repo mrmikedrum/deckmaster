@@ -21,6 +21,7 @@ interface BattleMemory {
   seen: Map<CardId, CombatFighter>;
   /** The order I picked my attackers in: they stand in it once declared. */
   draft: CardId[];
+  choices?: { decision: Decision["id"]; order: CardId[] };
 }
 const fresh = (key: string): BattleMemory => ({
   key,
@@ -196,6 +197,11 @@ export function battleViewOf(
       unblocked: front.unblocked + (blocked || attacker.gone ? 0 : Math.max(0, attacker.power ?? 0)),
     });
   }
+  const choiceDecision = kind && (decision?.kind === "attack" || decision?.kind === "block") ? decision : null;
+  if (choiceDecision && memory.choices?.decision !== choiceDecision.id) {
+    const ids = [...new Set(choiceDecision.refs.map((ref) => ref.card))];
+    memory.choices = { decision: choiceDecision.id, order: ids.sort((a, b) => (importance.get(b) ?? 0) - (importance.get(a) ?? 0) || a - b) };
+  }
   const choosing = kind;
   const declaring = choosing === "attack";
   if (!fronts.size && !declaring) return null;
@@ -264,6 +270,9 @@ export function battleViewOf(
     aimCard,
     key: memory.key,
     choosing,
+    ...(choiceDecision && memory.choices ? {
+      choiceCards: memory.choices.order.flatMap((id) => fighter(id) ?? []),
+    } : {}),
     targeting: decision?.kind === "targets",
     attackableSeats,
     stackSeats,

@@ -504,7 +504,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
             {battle && battleState && battleLayout ? (
               <div inert={base}>
                 <CombatFable key={battle.key} view={battle} page={battleState.page} layout={battleLayout} copyDice={copyDice}
-                  room={room} plates={battlePlates} boardCard={ports.boardCard} send={send} />
+                  room={room} plates={battlePlates} send={send} />
               </div>
             ) : null}
             {view.waiting === null ? (

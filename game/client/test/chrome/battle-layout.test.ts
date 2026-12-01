@@ -115,6 +115,33 @@ function crosses(l: FableLayout): boolean {
 }
 
 describe("the battle focus's layout", () => {
+  it("keeps the eligible row in place when one copy is assigned from its group", () => {
+    const token = { copy: true, name: "Illusion" };
+    const a = fighter(token), b = fighter(token), named = fighter();
+    const options = { choosing: "attack", choiceCards: [a, b, named], stage: "attackers" } as const;
+    const before = lay(view("You", [front("Marath", [])], options));
+    const after = lay(view("You", [front("Marath", [pairOf(a)])], options));
+    expect(boxOf(after, named)).toEqual(boxOf(before, named));
+    expect(boxOf(after, b)).toEqual(boxOf(before, a));
+    expect(after.cards.find((c) => c.id === a.id)?.role).toBe("attacker");
+    expect(after.cards.find((c) => c.id === b.id)?.role).toBe("ready");
+    expect(after.strikes[0]?.pts[0]?.x).toBeCloseTo(middle(boxOf(after, a)).x);
+    expect(crosses(after)).toBe(false);
+  });
+
+  it("connects a double block to the two stable choice slots", () => {
+    const first = fighter(), second = fighter(), unused = fighter(), attacker = fighter();
+    const options = { choosing: "block", choiceCards: [first, unused, second] } as const;
+    const before = lay(view("Marath", [front("You", [pairOf(attacker)])], options));
+    const after = lay(view("Marath", [front("You", [pairOf(attacker, [first, second])])], options));
+    for (const card of [first, second, unused]) expect(boxOf(after, card)).toEqual(boxOf(before, card));
+    for (const card of [first, second]) {
+      const strike = after.strikes.find((s) => s.blocker === card.id);
+      expect(strike?.shield?.at.x).toBeCloseTo(middle(boxOf(after, card)).x);
+    }
+    expect(crosses(after)).toBe(false);
+  });
+
   it("keeps a walker clear of a blocker between two unblocked attackers", () => {
     const walker = fighter({ walker: true }),
       blocker = fighter();

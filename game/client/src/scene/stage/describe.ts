@@ -56,7 +56,7 @@ export function describe(input: DescribeInput, labels = new LabelLayout(input.pl
   const sweepers = model.stack.filter((it) => sweepHarms(entryText(it, model), it.controller) !== null);
   const ownTarget = (id: CardId): boolean => !!input.highlight?.cards.has(id) && model.cards.get(id)?.controller === me;
   const markOf = (id: CardId): Mark | undefined => {
-    if (battle) return cues.combatOptions?.has(id) ? "option" : ownTarget(id) ? cues.marks.cards.get(id) : undefined;
+    if (battle) return ownTarget(id) ? cues.marks.cards.get(id) : undefined;
     const m = cues.marks.cards.get(id);
     if (m || !sweepers.length) return m;
     const c = model.cards.get(id);
@@ -233,7 +233,7 @@ export function describe(input: DescribeInput, labels = new LabelLayout(input.pl
   const { highlight, look } = highlightOf(input, pieces, home, aims, stackUp, me);
   const above = new Set(highlight.keys());
   if (battle) {
-    for (const [card, id] of home) if (cues.combatOptions?.has(card) || ownTarget(card)) above.add(id);
+    for (const [card, id] of home) if (ownTarget(card)) above.add(id);
   }
   return {
     pieces,
@@ -380,8 +380,7 @@ function unitPiece(
   const { model, plan } = input;
   const members = [...u.members, ...u.dressing];
   // The moment's light: what it leaves out goes a little darker (never darker than a dim already is).
-  const decisionLight = u.members.some((id) => input.cues.combatOptions?.has(id) && markOf(id) === "option");
-  const dim = decisionLight ? 0 : u.light === "down" && !u.fighting ? Math.max(fade, DIM.down) : fade;
+  const dim = u.light === "down" && !u.fighting ? Math.max(fade, DIM.down) : fade;
   const news = !!input.news?.some((id) => u.members.includes(id) || u.dressing.includes(id));
   const top = model.cards.get(u.top);
   const mark = strongest(u.members.map(markOf));

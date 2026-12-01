@@ -36,16 +36,8 @@
     object-fit: cover;
     object-position: top;
   }
-  .fable-card.fable-step {
-    animation-name: fable-step;
-  }
-  @keyframes fable-step {
-    from {
-      transform: translate(var(--step-x), var(--step-y)) scale(var(--step-scale));
-    }
-    to {
-      transform: none;
-    }
+  .fable-card.ready > img {
+    filter: saturate(0.55) brightness(0.86);
   }
   .fable-card .name,
   .fable-spell .name {

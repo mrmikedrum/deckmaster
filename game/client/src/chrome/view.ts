@@ -174,6 +174,8 @@ export interface BattleView {
    *  decision of mine it is up for, and my creatures that decision still offers. */
   readonly key: string;
   readonly choosing: "attack" | "block" | null;
+  /** All eligible picks, in a stable order through this decision. */
+  readonly choiceCards?: readonly CombatFighter[];
   readonly targeting: boolean;
   readonly attackableSeats: ReadonlySet<string>;
   readonly stackSeats: ReadonlySet<string>;
@@ -434,8 +436,6 @@ export interface ChromePorts {
   readonly measure?: (text: string, font: string) => number;
   /** A rendered row of the table's dice for a combat copy group. */
   readonly diceImage?: (count: number) => string | undefined;
-  /** Centre and width of a combat pick on the last drawn table. */
-  readonly boardCard?: (id: CardId) => { readonly x: number; readonly y: number; readonly w: number } | undefined;
 }
 
 /** What a commit reports: the app's RenderReport. */

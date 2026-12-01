@@ -35,9 +35,10 @@ export interface FableCard {
   /**
    * attacker, blocker: in the lines, engaged. walker: a planeswalker attacked (or one I may attack). stand: one of
    * theirs that may yet block, standing in their line.
+   * ready: an eligible creature of mine without an assignment.
    * aside: one of theirs out of the fight, small in the wing.
    */
-  readonly role: "attacker" | "blocker" | "walker" | "stand" | "aside";
+  readonly role: "attacker" | "blocker" | "walker" | "stand" | "ready" | "aside";
   readonly box: Box;
   /** Identical tokens standing behind this one. */
   readonly copies: readonly CombatFighter[];
@@ -60,7 +61,8 @@ export interface Strike {
   readonly heads: 1 | 2;
   /** The power it carries, or the damage it dealt. */
   readonly figure?: { readonly at: Pt; readonly n: number; readonly dealt: boolean; readonly r: number };
-  /** It is stopped here by a blocker. */
+  /** The blocker at the end of this strike, when it has one. */
+  readonly blocker?: CardId;
   readonly shield?: { readonly at: Pt; readonly size: number };
   readonly label?: { readonly at: Pt; readonly text: string; readonly along: boolean };
   /** The planeswalker it is aimed at, while that planeswalker does not yet stand opposite it. */
@@ -348,6 +350,7 @@ function emit(line: { groups: PlacedGrp[] }, m: Metrics, flow: Flow, origin: Pt,
             Math.abs(cb - pc.ca) < 1
               ? [pt(pc.ca, root), pt(cb, tip)]
               : [pt(pc.ca, root), pt(pc.ca, yoke), pt(cb, yoke), pt(cb, tip)],
+          ...(p.blockers[j] ? { blocker: p.blockers[j].id } : {}),
           shield: { at: pt(cb, shield), size: sh },
         }),
       );
@@ -425,6 +428,73 @@ export interface FablePage {
   readonly seat: string | null;
 }
 
+/** Keep an eligible group in the same slot throughout the decision. Assignments change its mark and links. */
+function layChoices(
+  out: Sink, view: BattleView, slots: readonly CopyGroup[], cap: number, boxAt: (slot: number) => Box,
+): CombatFighter[] {
+  const picked = new Set(view.fronts.flatMap((front) => front.pairings.flatMap((pair) =>
+    view.outgoing ? [pair.attacker.id] : pair.blockers.map((b) => b.id))));
+  const role = view.outgoing ? "attacker" : "blocker";
+  const own = out.cards.filter((c) => c.role === role);
+  const overflow: CombatFighter[] = [];
+  const moved = new Map<CardId, Pt>();
+  const hidden = new Set<CardId>();
+  const waiting: FableCard[] = [];
+  const free: number[] = slots.some((slot) => slot.copies.length > 1) ? [Math.min(cap, slots.length)] : [];
+  const place = (card: FableCard, i: number) => {
+    const box = boxAt(i);
+    moved.set(card.id, { x: box.x + box.w / 2 - card.box.x - card.box.w / 2, y: box.y - card.box.y });
+    out.cards[out.cards.indexOf(card)] = { ...card, box };
+  };
+  for (const [i, slot] of slots.entries()) {
+    const ids = new Set(slot.copies.map((c) => c.id));
+    const assigned = own.filter((c) => ids.has(c.id));
+    const available = slot.copies.filter((c) => !picked.has(c.id));
+    if (i >= cap) {
+      waiting.push(...assigned);
+      overflow.push(...available);
+      continue;
+    }
+    if (available[0]) {
+      const fighter = available[0];
+      out.cards.push({ id: fighter.id, fighter, box: boxAt(i), role: "ready", copies: available });
+      waiting.push(...assigned);
+    } else if (assigned[0]) {
+      place(assigned[0], i);
+      waiting.push(...assigned.slice(1));
+    } else free.push(i);
+  }
+  for (const [i, card] of waiting.entries()) {
+    if (free[i] !== undefined) place(card, free[i]!);
+    else {
+      hidden.add(card.id);
+      overflow.push(...card.copies);
+    }
+  }
+  out.cards = out.cards.filter((c) => c.role !== role || !hidden.has(c.id));
+  out.strikes = out.strikes.flatMap((strike) => {
+    const id = (view.outgoing ? Number(strike.group.slice(1)) : strike.blocker) as CardId | undefined;
+    if (id === undefined) return [strike];
+    if (hidden.has(id)) return [];
+    const delta = moved.get(id);
+    if (!delta) return [strike];
+    const shift = (p: Pt): Pt => ({ x: p.x + delta.x, y: p.y + delta.y });
+    if (view.outgoing) return [{
+      ...strike,
+      pts: strike.pts.map(shift),
+      ...(strike.figure ? { figure: { ...strike.figure, at: shift(strike.figure.at) } } : {}),
+      ...(strike.label ? { label: { ...strike.label, at: shift(strike.label.at) } } : {}),
+    }];
+    const end = shift(strike.pts.at(-1)!);
+    return [{
+      ...strike,
+      pts: [strike.pts[0]!, end],
+      ...(strike.shield ? { shield: { ...strike.shield, at: shift(strike.shield.at) } } : {}),
+    }];
+  });
+  return overflow;
+}
+
 /** A page of the battle, in the room. */
 export function layoutFable(view: BattleView, page: FablePage, room: FableRoom): FableLayout {
   const { vw, vh, u } = room,
@@ -432,7 +502,7 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
   const flow = view.outgoing ? "up" : "down";
   const out: Sink = { cards: [], strikes: [] };
   const piles: BattlePile[] = [];
-  const choosingOnTable = view.choosing || (view.targeting && view.sides.some((s) => s.mine && s.others.some((f) => f.mark)));
+  const choosingOnTable = !view.choiceCards && (view.choosing || (view.targeting && view.sides.some((s) => s.mine && s.others.some((f) => f.mark))));
   const bottom = choosingOnTable ? Math.min(vh * 0.49, vh - 254 * u) : vh - 315 * u,
     wMax = 150 * u,
     wMin = 54 * u;
@@ -484,6 +554,13 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
   const columns = resolvedGroups.flatMap((g) => g.cols);
   const walkers = resolvedGroups.flatMap((g) => g.walker ?? []);
   const cap = Math.max(1, Math.min(LIMIT, Math.floor((hi - under.lo) / (125 * u))));
+  const slots = row(view.choiceCards?.map((f) => ({ ...f, mark: null })) ?? []);
+  const spacing = 14 * u;
+  // Leave one slot for a copy that steps out of a group that remains in the line.
+  const ownSlots = Math.max(1, Math.min(cap, slots.length) + Number(slots.some((slot) => slot.copies.length > 1)));
+  const slotW = Math.min(125 * u, (hi - under.lo - (ownSlots - 1) * spacing) / ownSlots);
+  const slotH = slotW * RATIO;
+  const clearance = (h: number): number => slots.length ? Math.max(0, slotH - h) : 0;
   const shown = visible(columns, (c) => c.pair.attacker, cap);
   const allBlocks = columns.flatMap((c) => c.pair.blockers);
   // A blocker whose attacker folded goes into the other side's pile too.
@@ -514,7 +591,7 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
       const m = metrics(w, G, dense, resolved, raised, u);
       const wide = lines.reduce((n, l) => n + placeLine(l, m).extent, 0);
       const stand = standVisible.size * (w + m.g) - m.g;
-      if (Math.max(wide, stand) <= hi - rm.lo && flowLength(m) <= bottom - rm.top) {
+      if (Math.max(wide, stand) <= hi - rm.lo && flowLength(m) + clearance(m.cf) <= bottom - rm.top) {
         if (!pick || w > pick.w) pick = { w, m, top: rm.top, lo: rm.lo };
         break;
       }
@@ -526,7 +603,7 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
     h = cardW * RATIO,
     F = flowLength(m),
     lo = pick.lo;
-  const y0 = bottom - F;
+  const y0 = bottom - F - clearance(h);
   const line = placeLine(lines[0]!, m);
   const centre = (seat: string | null): number => room.plateX(seat) ?? (lo + hi) / 2;
   const x0 = flow === "up" ? lo : Math.max(lo, Math.min(hi - line.extent, centre(view.me) - line.extent / 2));
@@ -543,6 +620,9 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
       }),
     );
 
+  const choicesOver = slots.length ? layChoices(out, view, slots, cap, (i) => ({
+    x: under.lo + i * (slotW + spacing), y: bottom - slotH, w: slotW, h: slotH,
+  })) : [];
   const stack = stackOf();
   const stackTop = stack.length ? Math.min(...stack.map((s) => s.box.y)) : y0 + m.cf + m.G + 48 * u;
   const asideAll = row((them?.others ?? []).filter((f) => !stood.has(f.id)));
@@ -569,7 +649,7 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
     );
   const extraAttackers = columns.filter((c) => !shown.has(c)).flatMap((c) => c.copies);
   const extraBlockers = allBlocks.filter((b) => !blockers.has(b));
-  const extraMine = flow === "up" ? extraAttackers : extraBlockers;
+  const extraMine = [...(flow === "up" ? extraAttackers : extraBlockers), ...choicesOver];
   const extraTheirs = [
     ...(flow === "up" ? extraBlockers : extraAttackers),
     ...standing.filter((x) => !standVisible.has(x)).flatMap((x) => x.copies),

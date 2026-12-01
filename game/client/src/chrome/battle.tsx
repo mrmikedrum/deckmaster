@@ -11,7 +11,7 @@ import { MarkDefs, Marks } from "./battle-marks";
 import { Icon } from "./plates";
 import type { PlateFight } from "./plates";
 import type { Send } from "./send";
-import type { BattleView, ChromePorts, CombatFighter } from "./view";
+import type { BattleView, CombatFighter } from "./view";
 import "./battle.css";
 
 /** What a seat's nameplate is in the combat shown: the tab of a fight, the attacker, or out of it. */
@@ -89,10 +89,9 @@ export function plateSpots(root: ParentNode): PlateSpots {
   return out;
 }
 
-function Card({ c, die, origin, expand }: {
+function Card({ c, die, expand }: {
   c: FableCard;
   die?: string | undefined;
-  origin?: ReturnType<NonNullable<ChromePorts["boardCard"]>>;
   expand?: () => void;
 }): JSX.Element {
   const f = c.fighter,
@@ -107,14 +106,11 @@ function Card({ c, die, origin, expand }: {
         f.walker ? "is-walker" : "",
         f.tapped && c.role === "aside" ? "tapped" : "",
         f.mark ? `mark-${f.mark}` : "",
-        origin ? "fable-step" : "",
       ]
         .filter(Boolean)
         .join(" ")}
       data-combat-card={f.id}
-      style={`left:${b.x.toFixed(1)}px;top:${b.y.toFixed(1)}px;width:${b.w.toFixed(1)}px;height:${b.h.toFixed(1)}px;--w:${b.w.toFixed(1)}px${
-        origin ? `;--step-x:${origin.x - b.x - b.w / 2}px;--step-y:${origin.y - b.y - b.h / 2}px;--step-scale:${origin.w / b.w}` : ""
-      }`}
+      style={`left:${b.x.toFixed(1)}px;top:${b.y.toFixed(1)}px;width:${b.w.toFixed(1)}px;height:${b.h.toFixed(1)}px;--w:${b.w.toFixed(1)}px`}
     >
       {f.image ? <img src={f.image} alt={f.name} draggable={false} /> : <span class="name">{f.name}</span>}
       {f.stats !== null ? (
@@ -168,7 +164,6 @@ export function CombatFable({
   copyDice,
   room,
   plates,
-  boardCard,
   send,
 }: {
   view: BattleView;
@@ -177,7 +172,6 @@ export function CombatFable({
   copyDice: ReadonlyMap<number, string>;
   room: Omit<FableRoom, "plateX">;
   plates: PlateSpots;
-  boardCard: ChromePorts["boardCard"];
   send: Send;
 }): JSX.Element | null {
   const { u, vw, vh } = room;
@@ -225,7 +219,6 @@ export function CombatFable({
     >
       {layout.cards.map((c) => (
         <Card key={`c${c.id}`} c={c} die={copyDice.get(c.copies.length)}
-          origin={c.role === (view.outgoing ? "attacker" : "blocker") ? boardCard?.(c.id) : undefined}
           expand={() => show(`copies:${c.id}`)} />
       ))}
       {[...layout.stack].reverse().map(({ spell, box }) => (
