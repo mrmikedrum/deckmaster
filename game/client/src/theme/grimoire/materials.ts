@@ -88,7 +88,7 @@ export const dice = {
   tumble: 0.35,
   hop: 0.12,
   /** The contact shade under a die: how large (of its width) and how dark. */
-  shade: { grow: 1.9, opacity: 0.5 },
+  shade: { grow: 1.3, opacity: 0.45 },
 } as const;
 
 /** What a card's edge burns with, by signal: the band's width in uv (a fraction of the card). */

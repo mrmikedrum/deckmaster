@@ -444,8 +444,9 @@ visible, pickable card).
 `caption` is null, and the facts feed the plate's icons, the plate focus and the attention cues. In a focus each
 group gets one caption box (designer §7.2: one line, at least 88 px, above the group's far-left corner, never wider
 than the group), worded by narrative. A stack's **count marker** is a place on the surface at the stack's foot,
-right-hand corner, toward the anchor edge, in the strip every stack row reserves (§5.2); the theme draws dice there
-now ("copy counts only", owner) and may draw something else later.
+right-hand corner, toward the anchor edge, in the strip every stack row reserves (§5.2). The theme uses the strip for
+the lip of a standing stack's heap (its copies lying tossed beneath its foot) with its dice on the lip's lit corner
+("copy counts only", owner), and may draw something else later.
 
 **Attention: never hide what matters.** A card hidden from view (under a stack's top, inside a fan past its shown
 edges, in a summary) that the policy's `matters` says matters produces an `Attention` on the unit hiding it. The
