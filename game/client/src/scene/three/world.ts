@@ -39,11 +39,18 @@ export interface World {
 /**
  * What a screen shows of the world under the lamp, as points to fit the shadow map to: the corners of the view on the
  * page and at `shadow.covers.screen` above it (a card let go anywhere on screen flies no higher). Whatever is on screen
- * and no higher lies between them.
+ * and no higher lies between them. Null where a corner looks over the horizon (a tall, narrow screen): the view has no
+ * far edge on the page, so no points bound it.
  */
-export function screenReach(camera: CameraSpec, viewport: Viewport): V3[] {
-  const proj = pinhole(camera, viewport), { w, h } = viewport;
-  return [0, lights.lamp.shadow.covers.screen].flatMap((y) => [proj.onTable(0, 0, y), proj.onTable(w, 0, y), proj.onTable(0, h, y), proj.onTable(w, h, y)]);
+export function screenReach(camera: CameraSpec, viewport: Viewport): V3[] | null {
+  const proj = pinhole(camera, viewport), { w, h } = viewport, out: V3[] = [];
+  for (const y of [0, lights.lamp.shadow.covers.screen]) for (const [sx, sy] of [[0, 0], [w, 0], [0, h], [w, h]] as const) {
+    // (A ray that misses the level comes back as a point elsewhere: it does not project to where it was asked for.)
+    const p = proj.onTable(sx, sy, y), back = proj.project(p);
+    if (Math.hypot(back.x - sx, back.y - sy) > 1) return null;
+    out.push(p);
+  }
+  return out;
 }
 
 /**
@@ -51,9 +58,10 @@ export function screenReach(camera: CameraSpec, viewport: Viewport): V3[] {
  * camera is turned to the table's own axes (its up is the table's far side) and looks only at the window of the cone
  * that holds the table (`shadow.covers`: every seat's outer piles and where their shadows land) and what this screen
  * shows (`screen`, from `screenReach`: a card let go anywhere on it, and its shadow). Nothing outside the cone needs the
- * map: the lamp does not reach it. A wider screen shows more of the world, so its map is a little coarser.
+ * map: the lamp does not reach it. A wider screen shows more of the world, so its map is a little coarser; a screen
+ * with no bound (`screen` null) takes the lamp's whole cone.
  */
-export function fitLampShadow(lamp: SpotLight, screen: readonly V3[] = []): void {
+export function fitLampShadow(lamp: SpotLight, screen: readonly V3[] | null = []): void {
   const l = lights.lamp, c = l.shadow.covers, cam = lamp.shadow.camera, t = Math.tan(l.angle), v = new Vector3();
   cam.up.set(0, 0, -1);
   cam.position.copy(lamp.position);
@@ -70,7 +78,8 @@ export function fitLampShadow(lamp: SpotLight, screen: readonly V3[] = []): void
     y1 = Math.max(y1, ny);
   };
   for (const x of c.x) for (const y of c.y) for (const z of c.z) take(x, y, z);
-  for (const p of screen) take(p.x, p.y, p.z);
+  for (const p of screen ?? []) take(p.x, p.y, p.z);
+  if (!screen) [x0, y0, x1, y1] = [-1, -1, 1, 1];
   cam.setViewOffset(1, 1, (x0 + 1) / 2, (1 - y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2);
 }
 

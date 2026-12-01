@@ -40,9 +40,9 @@ const L = materials.lights.lamp;
 const GAIN = { x: 1.25, y: 1.15 } as const;
 
 /** Where the lamp's map, fitted to a screen, puts a point (-1..1 inside it, depth included), and across its cone (1 at the cone's edge). */
-function lampViews(viewport: Viewport | null, fit = true): { map: (p: V3) => Vector3; cone: (p: V3) => number } {
+function lampViews(viewport: Viewport | null, fit = true, screen?: readonly V3[]): { map: (p: V3) => Vector3; cone: (p: V3) => number } {
   const lamp = createLamp();
-  if (viewport) fitLampShadow(lamp, screenReach(CAMERA, viewport));
+  if (viewport) fitLampShadow(lamp, screen ?? screenReach(CAMERA, viewport));
   if (!fit) lamp.shadow.camera.clearViewOffset();
   lamp.updateMatrixWorld();
   lamp.target.updateMatrixWorld();
@@ -71,9 +71,9 @@ function reach(pos: V3, s: number): V3[] {
   return out;
 }
 
-/** A card held up square to the camera (let go from the hand or a drag): its corners, and their shadows that fall on screen. */
+/** A card held up square to the camera (let go from the hand or a drag): its middle and corners, and their shadows that fall on screen. */
 function held(pose: Pose, proj: Projector): V3[] {
-  const { w, h } = proj.viewport, th = -pose.rx, out: V3[] = [];
+  const { w, h } = proj.viewport, th = -pose.rx, out: V3[] = [pose.pos];
   for (const a of [-1, 1]) for (const b of [-1, 1]) {
     const r = (b * CH * pose.s) / 2;
     out.push({ x: pose.pos.x + (a * CW * pose.s) / 2, y: pose.pos.y + r * Math.cos(th), z: pose.pos.z - r * Math.sin(th) });
@@ -129,10 +129,23 @@ group("the lamp's shadow map covers the table", () => {
     const cardH = 324, cardW = cardH * 0.716;
     const from = screenPose(proj, { rect: { left: 2230 - cardW / 2, right: 2230 + cardW / 2, top: 230 - cardH / 2, bottom: 230 + cardH / 2 }, rotation: 0, scale: 1 }, PATH.castHeight);
     const points = held(from, proj);
-    expect(points.length, "its shadow is on screen").toBeGreaterThan(4);
+    expect(points.length, "its shadow is on screen").toBeGreaterThan(5);
     expect(outside(points, view)).toEqual([]);
     // (The table's box alone, with no screen fitted, cuts that shadow off.)
     expect(outside(points, lampViews(null)).length).toBeGreaterThan(0);
+  });
+
+  it("a tall, narrow screen that looks over the horizon takes the whole cone: a card let go there keeps its shadow", () => {
+    const vp = { w: 320, h: 1024 }, proj = pinhole(CAMERA, vp);
+    expect(screenReach(CAMERA, vp), "its top corners miss the page").toBeNull();
+    const cardH = 307, cardW = cardH * 0.716;
+    const from = screenPose(proj, { rect: { left: 150 - cardW / 2, right: 150 + cardW / 2, top: 369 - cardH / 2, bottom: 369 + cardH / 2 }, rotation: 0, scale: 1 }, PATH.castHeight);
+    const points = held(from, proj);
+    expect(points.length, "its shadow is on screen").toBeGreaterThan(5);
+    expect(outside(points, lampViews(vp))).toEqual([]);
+    // (Fitted to the corner rays' fallback points, the map lost the table's far edge and cut that shadow off.)
+    const lost = [0, L.shadow.covers.screen].flatMap((y) => [proj.onTable(0, 0, y), proj.onTable(vp.w, 0, y), proj.onTable(0, vp.h, y), proj.onTable(vp.w, vp.h, y)]);
+    expect(outside(points, lampViews(vp, true, lost)).length).toBeGreaterThan(0);
   });
 
   it("keeps the map finer than the lamp's whole cone would, at the iPad's size", () => {
