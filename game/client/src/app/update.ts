@@ -119,7 +119,7 @@ function updated(s: AppState, m: Msg): Step {
  */
 function focused(prev: AppState, s: AppState, origin: string | null): AppState {
   if (s.play === prev.play && s.model === prev.model && s.focus === prev.focus && s.plan === prev.plan) return s;
-  const c = play.present(s.play).controls;
+  const { controls: c, board } = play.present(s.play);
   const live = c.mayAnswer && s.model !== null;
   const mulligan = live && c.prompt?.style === "overlay" && !c.prompt.busy;
   const groups = s.plan?.hits.groups;
@@ -130,7 +130,9 @@ function focused(prev: AppState, s: AppState, origin: string | null): AppState {
   };
   const has = (id: string): boolean => (groups?.some((g) => g.id === id) ?? false) || zoneHas(id);
   const pages = (id: string): number => (s.model && s.plan ? (sheetOf(s.model, s.plan, { kind: "pile", group: id })?.pages.count ?? 1) : 1);
-  const synced = sync(s.focus, { sheet: live && c.sheet !== null, mulligan, stack: stackKeyOf(s.model), combat: combatSightOf(s.model, play.present(s.play).board.combat, live && s.session.decision?.kind === "attack", s.focus.combat), groups: has, pages }, origin);
+  const declaring = live && s.session.decision?.kind === "attack" &&
+    (!c.prompt?.busy || !!board.combat?.attacks.length);
+  const synced = sync(s.focus, { sheet: live && c.sheet !== null, mulligan, stack: stackKeyOf(s.model), combat: combatSightOf(s.model, board.combat, declaring, s.focus.combat), groups: has, pages }, origin);
   // A seat's spread goes when there is nothing left to show (the seat out of the game, its board emptied): never an
   // empty sheet with the hand away. Its page is kept to the pages it has, as a pile's is.
   const leaning = synced.layers.find((e) => e.layer === "lean");

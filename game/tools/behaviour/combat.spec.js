@@ -257,3 +257,79 @@ test("a combat target on another opponent's page is chosen with the focus open",
   await table.tapCard(target.id);
   expect((await table.answered(1))[0].answer).toEqual([1]);
 });
+
+test("a blank tap in a combat spread leaves the draft and spread alone", async ({ table }) => {
+  const s = snapshot("attack");
+  const chosen = idOf(s, ATTACKERS[0]);
+  const d = withDecision(s, s.decision, (v) => {
+    const me = v.players[0];
+    me.battlefield.push(...Array.from({ length: 12 }, (_, i) => ({
+      ...me.battlefield.find((c) => c.id === chosen), id: 600 + i, name: `Reserve ${i}`,
+    })));
+  });
+  await table.open(d);
+  await table.page.getByRole("button", { name: /^More of yours,/ }).click();
+  const blank = await table.page.evaluate((id) => {
+    const cards = [...document.querySelectorAll("[data-battle-spread] [data-combat-card]")].map((el) => el.getBoundingClientRect());
+    const covers = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    for (let y = 8; y < innerHeight; y += 4) for (let x = 8; x < innerWidth; x += 4) {
+      if (document.elementFromPoint(x, y)?.id !== "stage" || cards.some((r) => covers(r, x, y))) continue;
+      if (window.__deckmaster.scene.pick(x, y)?.members.includes(id)) return { x, y };
+    }
+    return null;
+  }, chosen);
+  expect(blank).not.toBeNull();
+  await table.tap(blank);
+  expect(await table.buttons()).toContain("No attack");
+  await expect(table.page.getByRole("button", { name: "Back to combat" })).toBeVisible();
+});
+
+test("tapping overlapping stack prints reads the top spell", async ({ table }) => {
+  const s = snapshot("block");
+  const names = ["Snap", "Arcane Denial"];
+  const d = withDecision(s, null, (v) => {
+    v.stack = names.map((name, i) => ({
+      id: 800 + i, source: { id: 900 + i, name, type: "Instant", owner: "You", controller: "You" },
+      controller: "You", spell: true, text: name, targets: [],
+    }));
+  });
+  await table.open(d);
+  const box = await table.page.locator('.fable-spell[data-combat-card="900"]').boundingBox();
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const front = await table.page.evaluate(({ x, y }) => {
+    const spells = [...document.querySelectorAll(".fable-spell")];
+    // Ask the browser for paint order at a point where both spell prints overlap.
+    for (const el of spells) el.style.pointerEvents = "auto";
+    const order = [...new Set(document.elementsFromPoint(x, y).flatMap((el) => el.closest(".fable-spell")?.dataset.combatCard ?? []))];
+    for (const el of spells) el.style.pointerEvents = "";
+    return order;
+  }, point);
+  expect(front).toEqual(["900", "901"]);
+  await table.click(point);
+  await expect(table.page.locator(".inspector")).toContainText("Snap");
+});
+
+test("a split attack holds its chosen page through submission and confirmation", async ({ table }) => {
+  const s = snapshot("attack");
+  await table.open(s);
+  const first = idOf(s, ATTACKERS[0]), last = idOf(s, ATTACKERS[1]);
+  await table.tapCard(first);
+  await table.tapPlate("cy");
+  await table.tapCard(last);
+  const battle = table.page.locator(".battle-focus");
+  await expect(battle).toHaveAttribute("data-fable-page", "Dack");
+  table.hold = true;
+  await table.press("Attack (2)");
+  expect(await table.answered(1)).toHaveLength(1);
+  await expect(battle).toHaveAttribute("data-fable-page", "Dack");
+  await expect(battle.locator(`.attacker[data-combat-card="${last}"]`)).toBeVisible();
+  await table.release();
+  await expect(battle).toHaveAttribute("data-fable-page", "Dack");
+  await expect(battle.locator(`.attacker[data-combat-card="${last}"]`)).toBeVisible();
+  await table.push(withDecision(s, null, (v) => {
+    v.combat = { ordinal: 1, attackers: [{ id: first, defender: "Marath" }, { id: last, defender: "Dack" }], blockers: [] };
+    v.priority = "Dack";
+  }), { gen: table.snapshot.gen });
+  await expect(battle).toHaveAttribute("data-fable-page", "Dack");
+  await expect(battle.locator(`.attacker[data-combat-card="${last}"]`)).toBeVisible();
+});

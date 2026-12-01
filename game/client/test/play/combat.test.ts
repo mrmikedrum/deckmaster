@@ -27,6 +27,18 @@ const twoAttackers = (view?: (v: Record<string, unknown>) => void) =>
   );
 
 describe("attack", () => {
+  it("an illegal tap retarget refuses and keeps the previous pairing", () => {
+    const t = new Table();
+    const refs = [{ card: 871, to: "Princess" }, { card: 871, to: "Dack" }, { card: 829, to: "Atraxa" }];
+    t.open(withDecision(ATTACK, { kind: "attack", prompt: "attackers", options: ["first", "second", "third"], refs, min: 0, max: 3 }));
+    t.tapSeat("Dack");
+    t.tapCard(871);
+    t.tapSeat("Atraxa");
+    expect(ofKind(t.tapCard(871), "toast")).toEqual([{ kind: "toast", text: "It can't attack there" }]);
+    t.press("Attack (1)");
+    expect(t.answers()).toEqual([[2]]);
+  });
+
   it("tap a creature to pick it at the first opponent; Attack (n) sends; the draft is drawn as lanes (corpus 037)", () => {
     const t = new Table();
     t.open(ATTACK);

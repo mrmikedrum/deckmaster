@@ -405,6 +405,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
           battleTab = null;
         }
         if (battle?.choosing === "attack" && battle.aim !== battleAim) battleTab = null;
+        if (battle?.choosing !== "attack" && battleAim !== null) battleTab ??= battleAim;
         battleAim = battle?.aim ?? null;
         const room = { vw: w, vh: h, u };
         if (battle) battlePlates = plateSpots(layer);

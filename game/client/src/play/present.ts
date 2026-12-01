@@ -59,7 +59,7 @@ function build(s: S): Presentation {
     board: {
       stop: s.stop,
       marks: marksOf(s),
-      combat: c && !busy ? kindOf(c.d).combat(c) : null,
+      combat: c && (!busy || c.d.kind === "attack") ? kindOf(c.d).combat(c) : null,
       handAway: !!c && kindOf(c.d).handAway,
     },
     controls: {

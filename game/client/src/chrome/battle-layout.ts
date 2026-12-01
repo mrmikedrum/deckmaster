@@ -79,8 +79,6 @@ export interface FableLayout {
   readonly piles: readonly BattlePile[];
   /** The stack in the wing, top first. */
   readonly stack: readonly { readonly spell: BattleSpell; readonly box: Box }[];
-  /** The bottom of everything of mine (the reserve): the total over my plate starts under it. */
-  readonly floor: number;
   /** The wing's sign: what stands in it. */
   readonly sign: { readonly text: string; readonly at: Pt } | null;
 }
@@ -194,13 +192,9 @@ interface PlacedCol {
   readonly ca: number;
   readonly cbs: readonly number[];
   readonly cl: number | null;
-  readonly c0: number;
-  readonly c1: number;
 }
 interface PlacedGrp {
   readonly grp: Grp;
-  readonly c0: number;
-  readonly c1: number;
   readonly cols: readonly PlacedCol[];
   readonly walkerC: number | null;
 }
@@ -210,7 +204,6 @@ function placeLine(groups: readonly Grp[], m: Metrics): { extent: number; groups
   const out: PlacedGrp[] = [];
   groups.forEach((grp, gi) => {
     if (gi) c += m.gg;
-    const g0 = c;
     const cols: PlacedCol[] = [];
     grp.cols.forEach((col, i) => {
       if (i) c += m.g;
@@ -220,8 +213,6 @@ function placeLine(groups: readonly Grp[], m: Metrics): { extent: number; groups
       const c0 = c;
       cols.push({
         col,
-        c0,
-        c1: c0 + span + lane,
         ca: c0 + span / 2,
         cbs: col.pair.blockers.map((_, j) => c0 + m.cc / 2 + j * (m.cc + m.g)),
         cl: lane ? c0 + span + m.g * 0.5 + m.lane / 2 : null,
@@ -231,14 +222,14 @@ function placeLine(groups: readonly Grp[], m: Metrics): { extent: number; groups
     let walkerC: number | null = null;
     if (grp.walker) {
       const hit = cols.filter((p) => !p.col.pair.blocked);
-      if (hit.length) walkerC = (hit[0]!.c0 + hit[hit.length - 1]!.c1) / 2;
+      if (hit.length) walkerC = hit[0]!.ca;
       else {
         if (cols.length) c += m.g;
         walkerC = c + m.cc / 2;
         c += m.cc;
       }
     }
-    out.push({ grp, c0: g0, c1: c, cols, walkerC });
+    out.push({ grp, cols, walkerC });
   });
   return { extent: c, groups: out };
 }
@@ -267,6 +258,9 @@ function emit(line: { groups: PlacedGrp[] }, m: Metrics, flow: Flow, origin: Pt,
     s = m.s,
     sh = s * 1.1,
     r = Math.max(12, s * 0.62);
+  const edge = flow === "down" ? m.cf + m.G * 0.58 : F - 3;
+  const figureAt = (across: number, fraction: number): Pt =>
+    pt(across, flow === "down" ? m.cf + m.G * 0.44 : rank + m.cf * fraction);
   line.groups.forEach((pg) => {
     if (pg.grp.walker && pg.walkerC !== null)
       out.cards.push({
@@ -308,7 +302,7 @@ function emit(line: { groups: PlacedGrp[] }, m: Metrics, flow: Flow, origin: Pt,
         continue;
       }
       if (!p.blocked) {
-        const dealt = m.resolved && p.dealt > 0;
+        const dealt = m.resolved;
         const n = dealt ? p.dealt : pc.col.power;
         const state = dealt ? "dealt" : "set";
         if (pg.walkerC !== null) {
@@ -335,8 +329,8 @@ function emit(line: { groups: PlacedGrp[] }, m: Metrics, flow: Flow, origin: Pt,
             heads,
             width: s,
             ...tag,
-            pts: [pt(pc.ca, root), pt(pc.ca, F - 3)],
-            figure: { at: pt(pc.ca, rank + m.cf * 0.4), n, dealt, r },
+            pts: [pt(pc.ca, root), pt(pc.ca, edge)],
+            figure: { at: figureAt(pc.ca, 0.4), n, dealt, r },
           });
         continue;
       }
@@ -372,10 +366,10 @@ function emit(line: { groups: PlacedGrp[] }, m: Metrics, flow: Flow, origin: Pt,
           state: dealt ? "dealt" : "possible",
           heads: 1,
           width: Math.max(13, s * 0.78),
-          pts: [pt(pc.ca, bend), pt(pc.cl, bend), pt(pc.cl, F - 3)],
+          pts: [pt(pc.ca, bend), pt(pc.cl, bend), pt(pc.cl, edge)],
           ...(dealt
-            ? { figure: { at: pt(pc.cl, rank + m.cf * 0.46), n: p.dealt, dealt: true, r: r * 0.92 } }
-            : { label: { at: pt(pc.cl, rank + m.cf * 0.46), text: "Trample", along: true } }),
+            ? { figure: { at: figureAt(pc.cl, 0.46), n: p.dealt, dealt: true, r: r * 0.92 } }
+            : { label: { at: figureAt(pc.cl, 0.46), text: "Trample", along: true } }),
         });
       }
     }
@@ -418,7 +412,8 @@ function row(fighters: readonly CombatFighter[]): CopyGroup[] {
 }
 
 const LIMIT = 7;
-const important = (a: CombatFighter, b: CombatFighter): number => Number(b.mark === "selected") - Number(a.mark === "selected") || b.importance - a.importance || a.id - b.id;
+const important = (a: CombatFighter, b: CombatFighter): number =>
+  Number(b.mark === "selected") - Number(a.mark === "selected") || b.importance - a.importance || a.id - b.id;
 
 /** Use importance to choose who stays out, leaving those cards in their existing order. */
 function visible<T>(items: readonly T[], fighter: (item: T) => CombatFighter, cap: number): Set<T> {
@@ -441,7 +436,7 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
   const flow = view.outgoing ? "up" : "down";
   const out: Sink = { cards: [], strikes: [] };
   const piles: BattlePile[] = [];
-  const bottom = vh - 228 * u,
+  const bottom = vh - 254 * u,
     wMax = 150 * u,
     wMin = 54 * u;
 
@@ -460,7 +455,13 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
   };
   let sign: FableLayout["sign"] = null;
   const pile = (key: string, label: string, cards: readonly CombatFighter[], x: number, y: number, w: number): void => {
-    if (cards.length) piles.push({ key, label, cards, box: { x, y, w, h: 32 * u } });
+    if (cards.length)
+      piles.push({
+        key,
+        label,
+        cards: [...cards].sort((a, b) => b.importance - a.importance || a.id - b.id),
+        box: { x, y, w, h: 32 * u },
+      });
   };
   // Up or down. The lines keep clear of the corner chips unless they need the whole width, when they start beneath
   // them; they keep clear of the wing always.
@@ -474,9 +475,13 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
   const them = view.sides.find((s) => s.seat === page.seat);
   const attacked = fights.flatMap((f) => f.fronts.flatMap((fr) => (fr.targetCard ? [fr.targetCard] : [])));
   const otherPage = fights.length === 0 && view.choosing !== "attack";
-  const standing = raised || otherPage
-    ? row([...attacked, ...(them?.others ?? []).filter((f) => f.walker || (!f.tapped && f.creature) || (otherPage && f.mark))])
-    : [];
+  const standing =
+    raised || otherPage
+      ? row([
+          ...attacked,
+          ...(them?.others ?? []).filter((f) => f.walker || (!f.tapped && f.creature) || (otherPage && f.mark)),
+        ])
+      : [];
   const stood = new Set(standing.flatMap((x) => x.copies.map((f) => f.id)));
   const resolvedGroups = fights.flatMap((f) => groupsOf(f, resolved, !raised));
   const columns = resolvedGroups.flatMap((g) => g.cols);
@@ -519,7 +524,7 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
       }
     }
   }
-  if (!pick) return { flow, cardW: 0, cards: [], strikes: [], piles, stack: stackOf(), floor: bottom, sign };
+  if (!pick) return { flow, cardW: 0, cards: [], strikes: [], piles, stack: stackOf(), sign };
   const m = pick.m,
     cardW = pick.w,
     h = cardW * RATIO,
@@ -582,9 +587,9 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
   }
 
   const stack = stackOf();
-  const stackTop = stack.length ? Math.min(...stack.map((s) => s.box.y)) : bottom;
+  const stackTop = stack.length ? Math.min(...stack.map((s) => s.box.y)) : y0 + m.cf + m.G + 48 * u;
   const asideAll = row((them?.others ?? []).filter((f) => !stood.has(f.id)));
-  const wingTop = 112 * u,
+  const wingTop = Math.max(112 * u, y0),
     signH = 26 * u,
     gap = 8 * u;
   const w = (wingW - gap) / 2,
@@ -616,16 +621,19 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
     ...standing.filter((x) => !standVisible.has(x)).flatMap((x) => x.copies),
     ...asideAll.filter((x) => !asideShown.has(x)).flatMap((x) => x.copies),
   ];
-  pile("mine", "More of yours", extraMine, wingX, bottom - 34 * u, wingW);
+  pile("mine", "More of yours", extraMine, wingX, bottom - Math.min(benchH, 32 * u), wingW);
   pile(
     "theirs",
     "More of theirs",
     extraTheirs,
     wingX,
-    wingTop + (asideShown.size ? signH + Math.ceil(asideShown.size / 2) * (peek + gap) : 0),
+    Math.max(
+      wingTop + (asideShown.size ? signH + Math.ceil(asideShown.size / 2) * (peek + gap) : 0),
+      Math.min(stackTop - 36 * u, y0 + m.cf + m.G + 12 * u),
+    ),
     wingW,
   );
-  return { flow, cardW, cards: out.cards, strikes: out.strikes, piles, stack, floor: bottom, sign };
+  return { flow, cardW, cards: out.cards, strikes: out.strikes, piles, stack, sign };
 }
 
 /** Each opponent has a page while declaring or choosing a target. Otherwise page through involved opponents. */

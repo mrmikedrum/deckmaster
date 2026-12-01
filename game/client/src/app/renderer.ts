@@ -85,7 +85,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   /** What the last commit showed: canvas gestures are stamped with it and aimed at its stop. */
   let drawn: { commit: number; attack: boolean; combatChoice: boolean; stop: StopId | null; chooser: number | null } = { commit: 0, attack: false, combatChoice: false, stop: null, chooser: null };
   /** The last press, read by the recognizer's `pick` as the pointer goes down (each gesture keeps its own). */
-  let press: Press = { commit: 0, stop: null, group: null, chooser: null };
+  let press: Press | null = { commit: 0, stop: null, group: null, chooser: null };
   /** The group a mouse hovers, as last emitted. */
   let hovered: string | null = null;
   /** The plates' hit groups as last committed: a drag let go over a nameplate (chrome) drops on that seat's plate. */
@@ -98,11 +98,13 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   });
   ready.catch(() => undefined); // the cause is reported as a fault; a page with no one waiting on `ready` is no error
 
+  const battleAt = (): Element | null => ports.ui.querySelector(".battle-focus:not([inert] *)");
+  const spreadAt = (): Element | null => battleAt()?.querySelector("[data-battle-spread]") ?? null;
   const faceAt = (x: number, y: number): HTMLElement | undefined => {
-    const battle = ports.ui.querySelector(".battle-focus:not([inert] *)");
-    const scope = battle?.querySelector("[data-battle-spread]") ?? battle;
+    const scope = spreadAt() ?? battleAt();
+    // The later face is painted over the earlier face, including while they move.
     return Array.from(scope?.querySelectorAll<HTMLElement>("[data-combat-card]:not(.fable-drag)") ?? [])
-      .find((el) => {
+      .reverse().find((el) => {
         const r = el.getBoundingClientRect();
         return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
       });
@@ -115,7 +117,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
       return { id: `combat:${card}`, members: [card], kind: "card", seat: null, order: 1e6,
         quad: [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }] };
     }
-    if (!scene) return null;
+    if (!scene || spreadAt()) return null;
     const r = ports.canvas.getBoundingClientRect();
     const p: Point = { x: x - r.left, y: y - r.top };
     return scene.pick(p);
@@ -135,6 +137,10 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   const act = (act: Act, at: Ms, p: Press): void => ports.emit({ t: "act", stamp: { at, commit: p.commit }, stop: p.stop, act });
   const capture = (e: PointerEvent): void => {
     const face = faceAt(e.clientX, e.clientY);
+    if (!face && spreadAt()) {
+      press = null;
+      return;
+    }
     press = { commit: drawn.commit, stop: drawn.stop, group: pick(e.clientX, e.clientY), chooser: drawn.chooser, ...(face ? { face } : {}) };
   };
   const hover = (group: string | null): void => {
@@ -187,6 +193,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
         if (g.on?.group) {
           const plate = plateAt(g.x, g.y);
           const hit = plate === null ? pick(g.x, g.y) : null;
+          if (plate === null && !hit && spreadAt()) return;
           const board = drawn.attack && !hit?.members.length && ports.canvas.ownerDocument.elementFromPoint(g.x, g.y) === ports.canvas;
           const seat = plate ?? (board ? seatAt(g.x, g.y) : null);
           act({ a: "drag", from: targetOf(g.on.group), onto: seat === null ? targetOf(hit) : { seat } }, g.at, g.on);
@@ -313,7 +320,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
         const zone = frame?.model.cards.get(id)?.zone;
         if (seq <= consumed || (zone !== "hand" && zone !== "stack")) handPoses.delete(id);
       }
-      if (dragged && (press.stop !== frame?.cues.stop || !dragFace?.isConnected)) endDrag();
+      if (dragged && (press?.stop !== frame?.cues.stop || !dragFace?.isConnected)) endDrag();
       drawn = { commit: state.commit, attack: state.session.decision?.kind === "attack",
         combatChoice: state.session.decision?.kind === "attack" || state.session.decision?.kind === "block", stop: frame?.cues.stop ?? null, chooser: state.focus.layers.find((e) => e.layer === "sift")?.choosing ?? null };
       const terminal = failure;

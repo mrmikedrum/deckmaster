@@ -56,12 +56,15 @@ export interface CombatMemory {
   readonly key: string;
   readonly identity: object;
   readonly wanted: boolean;
+  /** Forge has shown a fight involving me in this combat. */
+  readonly fighting: boolean;
 }
 
 /** The combat as `sync` hears of it each time: its identity ("" outside combat), and whether it raises the clash. */
 export interface CombatSight {
   readonly key: string;
   readonly wanted: boolean;
+  readonly fighting: boolean;
 }
 
 export const NO_FOCUS_STATE: FocusState = { layers: [], aside: [], stackKey: "" };
@@ -175,14 +178,18 @@ export function sync(
 function combatSync(f: FocusState, c: CombatSight | undefined): FocusState {
   const sight = c && c.key ? c : null;
   let next = f;
-  if ((sight?.key ?? "") !== (next.combat?.key ?? "")) {
+  const prior = next.combat;
+  const learningOrdinal = sight?.fighting && prior?.wanted && !prior.fighting &&
+    prior.key.endsWith("|0") && sight.key.startsWith(prior.key.slice(0, -1));
+  if (learningOrdinal) next = { ...next, combat: { ...sight, identity: prior.identity } };
+  else if ((sight?.key ?? "") !== (prior?.key ?? "")) {
     const { combat: _, ...rest } = close(next, "clash");
     void _;
-    next = sight ? { ...rest, combat: { key: sight.key, identity: {}, wanted: false } } : rest;
+    next = sight ? { ...rest, combat: { ...sight, identity: {} } } : rest;
   }
   const mem = next.combat;
   if (!sight || !mem) return next;
-  if (sight.wanted !== mem.wanted) next = { ...next, combat: { ...mem, wanted: sight.wanted } };
+  if (sight.wanted !== mem.wanted || sight.fighting !== mem.fighting) next = { ...next, combat: { ...mem, ...sight } };
   const up = isOpen(next, "clash"), aside = isAside(next, "clash");
   if (sight.wanted && !up && !aside) {
     next = open(next, entry("clash"));

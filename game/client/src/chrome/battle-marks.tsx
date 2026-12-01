@@ -282,21 +282,3 @@ function Possible({ s, seed }: { s: Strike; seed: number }): JSX.Element {
     </g>
   );
 }
-
-/** The total over my plate (or under a defender's): what is coming, or what was dealt. */
-export function Total({ at, n, dealt, r }: { at: Pt; n: number; dealt: boolean; r: number }): JSX.Element {
-  const text = String(n),
-    move = `translate(${at.x.toFixed(1)} ${at.y.toFixed(1)})`;
-  return (
-    <g class={`fable-total ember${dealt ? " dealt" : ""}`} transform={move}>
-      <circle class="burn" r={r * 1.3} />
-      {dealt ? <circle class="hot" r={r * 1.08} /> : null}
-      <circle class="ring" r={r} />
-      <circle class="ring fine" r={r * 0.8} />
-      <path class="rays" d={sigil(r)} />
-      <text y={r * 0.36} font-size={r * 1.08}>
-        {text}
-      </text>
-    </g>
-  );
-}

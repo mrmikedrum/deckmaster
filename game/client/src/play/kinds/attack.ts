@@ -59,7 +59,8 @@ export const attack: Kind<AttackDecision> = {
       const walker = at.ids.find((x) => inPlay(f, x) && d.refs.some((r) => r.to === x));
       return walker === undefined ? null : { draft: { ...draft, attackTo: walker } };
     }
-    return { draft: { ...draft, sel: toggleAttacker(draft.sel, d.refs, id, draft.attackTo) } };
+    const sel = toggleAttacker(draft.sel, d.refs, id, draft.attackTo);
+    return sel ? { draft: { ...draft, sel } } : { toast: "It can't attack there" };
   },
   drag(c, from, onto) {
     const { d, f, draft } = c;

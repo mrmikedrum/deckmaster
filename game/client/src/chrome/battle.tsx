@@ -6,7 +6,7 @@ import type { JSX } from "preact";
 import { useState } from "preact/hooks";
 import { fableFights, fablePages, layoutFable } from "./battle-layout";
 import type { BattlePile, FableCard, FablePage, FableRoom, Pt, Strike } from "./battle-layout";
-import { MarkDefs, Marks, Total } from "./battle-marks";
+import { MarkDefs, Marks } from "./battle-marks";
 import { Icon } from "./plates";
 import type { PlateFight } from "./plates";
 import type { Send } from "./send";
@@ -45,14 +45,14 @@ export function fableStateOf(view: BattleView, seats: readonly string[], tab: st
     );
   for (const f of fights) {
     const on = page.fights.includes(f);
-    const dealt = view.resolved && f.dealt > 0;
+    const dealt = view.resolved;
     tabs.set(f.seat, {
       role: "defender",
       shown: on,
       // (my attack decision keeps the plates for choosing whom to attack)
       switchable: !on && (!declaring || !view.attackableSeats.has(f.seat)),
-      // An attack on me that is on screen ends in its own total over my plate.
-      seal: on && f.mine ? null : { n: dealt ? f.dealt : f.unblocked, dealt },
+      // The defending plate holds the total.
+      seal: { n: dealt ? f.dealt : f.unblocked, dealt },
     });
   }
   if (view.targeting || view.stackSeats.size) {
@@ -161,7 +161,6 @@ export function CombatFable({
 }): JSX.Element | null {
   const { u, vw, vh } = room,
     page = state.page;
-  const first = page.fights[0];
   const [opened, open] = useState<string | null>(null);
   const [pageNumber, go] = useState(0);
   const seals = [...state.tabs.values()].some((t) => t.seal !== null);
@@ -191,32 +190,9 @@ export function CombatFable({
       {label} · {cards.length}
     </button>
   );
-  // An attack on me ends over my plate in its total: what is coming, then what was dealt.
-  const mine = first && flow === "down" ? plates[first.seat] : undefined;
-  const dealt = view.resolved && !!first && first.dealt > 0;
-  const total = first && flow === "down" ? (dealt ? first.dealt : first.unblocked) : 0;
-  const plateTop = mine?.top ?? vh - 54 * u,
-    totalX = mine?.x ?? vw / 2,
-    totalR = 25 * u;
-  const totalAt = { x: totalX, y: plateTop - totalR * 1.5 - 8 * u };
-  const fall: Strike | null =
-    total > 0 && totalAt.y - totalR * 1.4 - layout.floor > 34 * u
-      ? {
-          key: "fall",
-          group: "fall",
-          state: dealt ? "dealt" : "set",
-          heads: 1,
-          width: 30 * u,
-          pts: [
-            { x: totalX, y: layout.floor + 10 * u },
-            { x: totalX, y: totalAt.y - totalR * 1.25 },
-          ],
-        }
-      : null;
   // One shape per attacker.
   const groups = new Map<string, Strike[]>();
-  for (const s of [...layout.strikes, ...(fall ? [fall] : [])])
-    groups.set(s.group, [...(groups.get(s.group) ?? []), s]);
+  for (const s of layout.strikes) groups.set(s.group, [...(groups.get(s.group) ?? []), s]);
   const boxOf = new Map(layout.cards.map((c) => [c.id as number, c.box]));
   const centre = (id: number): Pt | null => {
     const b = boxOf.get(id);
@@ -233,10 +209,10 @@ export function CombatFable({
       {layout.cards.map((c) => (
         <Card key={`c${c.id}`} c={c} expand={() => show(`copies:${c.id}`)} />
       ))}
-      {layout.stack.map(({ spell, box }, i) => (
+      {[...layout.stack].reverse().map(({ spell, box }) => (
         <div
           key={`s${spell.id}`}
-          class={`fable-spell${spell.mine ? " mine" : ""}${i ? " under" : ""}${spell.spell ? "" : " ability"}`}
+          class={`fable-spell${spell.mine ? " mine" : ""}${spell.id === layout.stack[0]?.spell.id ? "" : " under"}${spell.spell ? "" : " ability"}`}
           {...(spell.card !== null ? { "data-combat-card": spell.card } : {})}
           style={`left:${box.x.toFixed(1)}px;top:${box.y.toFixed(1)}px;width:${box.w.toFixed(1)}px;height:${box.h.toFixed(1)}px;--w:${box.w.toFixed(1)}px`}
         >
@@ -254,7 +230,6 @@ export function CombatFable({
             <Marks strikes={group} flow={flow} />
           </g>
         ))}
-        {total > 0 ? <Total key={`t${dealt ? "d" : "p"}`} at={totalAt} n={total} dealt={dealt} r={totalR} /> : null}
         {layout.stack.flatMap(({ spell, box }, i) =>
           i
             ? []

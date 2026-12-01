@@ -65,12 +65,10 @@ export interface Gathering {
   readonly duels: { readonly l: number; readonly r: number; readonly t: number; readonly b: number } | null;
 }
 
-/** The steps a clash tries, largest first (one tier at each). */
-export const CLASH_STEPS = [1.8, 1.6, 1.5, 1.3, 1.2, 1.1] as const;
 /** Duels in the middle, design px: the space between an attacker and its blockers (the clasp sits on it), and between
  *  two duels. */
 export const DUEL = { inside: 6, apart: 18 } as const;
-/** The duels' row, design px: its feet this far above my field row's tops (as the clash stops: `CLASH.foot`), and its
+/** The duels' row, design px: its feet this far above my field row's tops, and its
  *  tops at least this far under every opponent's feet. */
 export const DUEL_ROW = { foot: 6, clear: 3 } as const;
 /** A table card standing in a duel: square across the table, leaning back from the normal as a leaf's do. */

@@ -64,18 +64,31 @@ export function combatSightOf(
   declaring: boolean,
   previous: CombatSight | undefined,
 ): CombatSight {
-  if (!model || model.over || !/^COMBAT_/.test(model.phase)) return { key: "", wanted: false };
-  const combat = mergeCombat(engineCombat(model), draft);
-  const key = `${model.gen}|${model.turn}|${model.combat?.ordinal ?? 0}`;
+  if (!model || model.over || !/^COMBAT_/.test(model.phase)) return { key: "", wanted: false, fighting: false };
+  const engine = engineCombat(model);
+  const combat = mergeCombat(engine, draft);
+  const turn = `${model.gen}|${model.turn}|`;
+  const sameCombat =
+    previous?.key.startsWith(turn) &&
+    model.phase !== "COMBAT_BEGIN" &&
+    (model.phase !== "COMBAT_DECLARE_ATTACKERS" || !previous.fighting);
+  const key =
+    model.combat?.ordinal == null && sameCombat && previous ? previous.key : `${turn}${model.combat?.ordinal ?? 0}`;
   const me = model.viewer.perspective;
   const involved = (defender: Defender, protecting?: SeatId): boolean =>
     model.active === me ||
     ("seat" in defender ? defender.seat : (protecting ?? model.cards.get(defender.card)?.controller)) === me;
   const fighting =
-    combat?.attacks.some((a) => involved(a.defender, a.defending)) ||
+    engine?.attacks.some((a) => involved(a.defender, a.defending)) ||
     model.combat?.damage.some((d) => d.defender && involved(d.defender));
-  const continuing = previous?.key === key && previous.wanted && model.phase !== "COMBAT_DECLARE_ATTACKERS";
-  return { key, wanted: me !== null && (declaring || !!fighting || continuing) };
+  const continuing = previous?.key === key && previous.fighting && model.phase !== "COMBAT_DECLARE_ATTACKERS";
+  const remembered = !!fighting || continuing;
+  return {
+    key,
+    wanted:
+      me !== null && (declaring || !!combat?.attacks.some((a) => involved(a.defender, a.defending)) || remembered),
+    fighting: remembered,
+  };
 }
 
 /**

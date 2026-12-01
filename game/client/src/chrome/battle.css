@@ -383,45 +383,36 @@
     stroke-dasharray: 3 4;
     stroke-linecap: round;
   }
-  .fable-figure.ember .burn,
-  .fable-total.ember .burn {
+  .fable-figure.ember .burn {
     fill: url(#fable-brand);
   }
   .fable-figure.ember .ring,
-  .fable-total.ember .ring,
-  .fable-figure.ember .rays,
-  .fable-total.ember .rays {
+  .fable-figure.ember .rays {
     fill: none;
     stroke: var(--ember-edge);
     stroke-width: 2px;
     stroke-linecap: round;
     filter: drop-shadow(0 0 2.5px var(--ember-flame));
   }
-  .fable-figure.ember .ring.fine,
-  .fable-total.ember .ring.fine {
+  .fable-figure.ember .ring.fine {
     stroke-width: 1px;
     opacity: 0.75;
   }
-  .fable-figure.ember text,
-  .fable-total.ember text {
+  .fable-figure.ember text {
     fill: var(--ember-gold);
     font-family: var(--serif);
     text-anchor: middle;
     filter: drop-shadow(0 0 3px var(--ember-flame));
   }
-  .fable-figure.ember .hot,
-  .fable-total.ember .hot {
+  .fable-figure.ember .hot {
     fill: url(#fable-hot);
   }
   .fable-figure.ember.dealt .ring,
-  .fable-total.ember.dealt .ring,
-  .fable-figure.ember.dealt .rays,
-  .fable-total.ember.dealt .rays {
+  .fable-figure.ember.dealt .rays {
     stroke: var(--ember-coal);
     filter: none;
   }
-  .fable-figure.ember.dealt text,
-  .fable-total.ember.dealt text {
+  .fable-figure.ember.dealt text {
     fill: var(--ember-char);
     filter: none;
   }
@@ -565,7 +556,6 @@
   .flow-up .fable-strike {
     animation: fable-draw-up 0.34s 0.1s cubic-bezier(0.3, 0.7, 0.2, 1) both;
   }
-  .fable-total,
   .fable-thread {
     animation: fable-fade 0.25s 0.3s both;
   }
@@ -573,7 +563,6 @@
     .fable-card,
     .fable-spell,
     .fable-strike,
-    .fable-total,
     .fable-thread,
     .fable-aimed,
     .fable-card .pt,
@@ -631,8 +620,11 @@
     color: var(--ink);
   }
   .l-plate.mine .fight-seal {
-    top: auto;
-    bottom: calc(100% + 6 * var(--u));
+    position: static;
+    align-self: center;
+    translate: none;
+    margin-left: calc(6 * var(--u));
+    order: 1;
   }
   .l-plate.fight-tab:not(.fight-shown) .fight-seal {
     scale: 0.86;

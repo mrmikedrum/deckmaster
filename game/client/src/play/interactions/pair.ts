@@ -22,11 +22,12 @@ export function defaultDefender(refs: readonly AttackRef[], isIn: (seat: string)
 
 /** Tap a creature: pick it at the current defender; one already attacking there is taken back, and one attacking
  *  someone else turns to the current defender. */
-export function toggleAttacker(sel: Sel, refs: readonly AttackRef[], card: CardId, to: string | number | null): number[] {
+export function toggleAttacker(sel: Sel, refs: readonly AttackRef[], card: CardId, to: string | number | null): number[] | null {
   const at = sel.find((o) => refs[o - 1]?.card === card);
   if (at === undefined) return [...sel, pairFor(refs, card, to)];
-  const here = pairFor(refs, card, to);
-  return refs[at - 1]?.to === to || here === at ? without(sel, refs, card) : sel.map((o) => (o === at ? here : o));
+  if (refs[at - 1]?.to === to) return without(sel, refs, card);
+  const here = refs.findIndex((r) => r.card === card && r.to === to);
+  return here < 0 ? null : sel.map((o) => (o === at ? here + 1 : o));
 }
 
 /** "Everyone attacks": every creature at the current defender. */

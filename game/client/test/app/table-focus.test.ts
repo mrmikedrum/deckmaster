@@ -330,6 +330,39 @@ describe("the clash, a table layer", () => {
     return e;
   }
   const battle = (r: Rig) => r.commits.at(-1)!.view.battle!;
+  it("keeps the final attacker as a ghost when Forge drops combat during blockers", () => {
+    const r = started(fight({ v: 1, at: "You", attackers: [40], blocks: [[30, 40]] }));
+    r.transport.push(fight({ v: 2, at: null }));
+    r.frame((r.now += 400));
+    expect(battle(r)?.fronts[0]?.pairings[0]?.attacker).toMatchObject({ id: 40, fallen: true });
+  });
+
+  it("closes attack planning when no attack goes straight to end-of-combat priority", () => {
+    const e = fight({ v: 1, at: null, phase: "COMBAT_DECLARE_ATTACKERS" });
+    (e.view as Json).active = "You";
+    e.decision = { id: 10, kind: "attack", turn: "combat", prompt: "Attackers", repeat: false, options: ["Guard attacks"], refs: [{ card: 30, to: "Atraxa" }], min: 0, max: 1 };
+    const r = started(e);
+    expect(battle(r)?.choosing).toBe("attack");
+    r.send({ a: "press", button: "attack" });
+    r.frame((r.now += 10));
+    const end = fight({ v: 2, at: null, phase: "COMBAT_END" });
+    (end.view as Json).active = "You";
+    r.transport.push(end);
+    r.frame((r.now += 400));
+    expect(layers(r)).toEqual([]);
+  });
+
+  it("keeps an uninvolved defender's blocker available on that seat's target page", () => {
+    const e = fight({ v: 1, at: "You", blocks: [[50, 41]] });
+    const combat = (e.view as Json).combat as { attackers: Json[] };
+    combat.attackers[1]!.defender = "Dack";
+    e.decision = { id: 7, kind: "targets", turn: "combat", prompt: "Target", repeat: false, options: ["Watcher"], refs: [{ card: 50 }], min: 1, max: 1 };
+    const r = started(e);
+    expect(battle(r).sides.find((s) => s.seat === "Dack")?.others).toEqual([
+      expect.objectContaining({ id: 50, mark: "option" }),
+    ]);
+  });
+
   const raider = (r: Rig) => battle(r).fronts[0]!.pairings.find((p) => p.attacker.id === 40)!;
 
   it("two identical attackers on Atraxa's spread, a blocker that may block either: each stands alone, and the one tapped is the one blocked", () => {

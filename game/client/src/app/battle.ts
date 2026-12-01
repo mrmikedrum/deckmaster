@@ -12,6 +12,7 @@ const keyOf = (t: Attack["defender"]): string => ("seat" in t ? `s${t.seat}` : `
  * mid-combat (bounced, exiled, a token that died) keeps its place as a ghost. The memory belongs to the current combat.
  */
 interface BattleMemory {
+  readonly key: string;
   order: CardId[];
   defender: Map<CardId, Attack>;
   blockers: Map<CardId, CardId[]>;
@@ -20,7 +21,8 @@ interface BattleMemory {
   /** The order I picked my attackers in: they stand in it once declared. */
   draft: CardId[];
 }
-const fresh = (): BattleMemory => ({
+const fresh = (key: string): BattleMemory => ({
+  key,
   order: [],
   defender: new Map(),
   blockers: new Map(),
@@ -38,14 +40,16 @@ export function battleViewOf(
   marks: ReadonlyMap<CardId, string>,
   decision: Decision | null = null,
   seatMarks: ReadonlyMap<SeatId, string> = new Map(),
+  busy = false,
 ): BattleView | null {
   const damage = model.combat?.damage ?? [];
   const battleKey = `${model.gen}|${model.turn}|${model.combat?.ordinal ?? 0}`;
-  const kind = decision?.kind === "attack" || decision?.kind === "block" ? decision.kind : null;
+  const drafting = decision?.kind === "attack";
+  const kind = decision?.kind === "block" ? "block" : drafting && !busy ? "attack" : null;
   const combat = plan?.combat ?? null;
   let memory = histories.get(identity);
   if (!memory) {
-    memory = fresh();
+    memory = fresh(battleKey);
     histories.set(identity, memory);
   }
   const importance = new Map<CardId, number>();
@@ -58,8 +62,8 @@ export function battleViewOf(
     ("seat" in a.defender ? a.defender.seat : (a.defending ?? model.cards.get(a.defender.card)?.controller)) === me;
   let attacks = new Map((combat?.attacks ?? []).filter(involved).map((a) => [a.attacker, a]));
   const live = new Set(attacks.keys());
-  if (kind === "attack") memory.draft = [...attacks.keys()];
-  if (kind !== "attack") {
+  if (drafting) memory.draft = [...attacks.keys()];
+  else {
     // Declared attackers keep their order for the combat (mine, the order I picked them in); one that has left the
     // battlefield keeps its place.
     const draft = memory.draft;
@@ -192,7 +196,7 @@ export function battleViewOf(
   const declaring = choosing === "attack";
   if (!fronts.size && !declaring) return null;
   const source = declaring ? me : model.active;
-  const fighting = new Set<CardId>([...attacks.keys(), ...(combat?.blocks ?? []).map((b) => b.blocker)]);
+  const fighting = new Set<CardId>(attacks.keys());
   const inFight = new Set<CardId>([
     ...fighting,
     ...[...fronts.values()].flatMap((f) => (f.targetCard ? [f.targetCard.id] : [])),
@@ -254,7 +258,7 @@ export function battleViewOf(
     stack,
     me: String(me),
     aimCard,
-    key: battleKey,
+    key: memory.key,
     choosing,
     targeting: decision?.kind === "targets",
     attackableSeats,
@@ -267,7 +271,7 @@ export function battleViewOf(
       : null,
     sourceSeat: source ?? null,
     outgoing: source === me,
-    resolved: damage.length > 0 || model.phase === "COMBAT_END",
+    resolved: dealing,
     fronts: [...fronts.values()],
   };
 }

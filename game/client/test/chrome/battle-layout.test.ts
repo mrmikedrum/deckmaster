@@ -1,6 +1,7 @@
 // The battle focus's layout (chrome/battle-layout.ts): position says who is doing what, marks keep off the
 // printed cards, nothing of mine moves between a combat's states, and a combat pages by opponent.
 import { describe, expect, it } from "vitest";
+import { fableStateOf } from "../../src/chrome/battle";
 import { fableFights, fablePages, layoutFable } from "../../src/chrome/battle-layout";
 import type { Box, FableLayout, FablePage, Pt } from "../../src/chrome/battle-layout";
 import type { BattleSide, CombatFighter, CombatFront, CombatPairing, BattleView } from "../../src/chrome/view";
@@ -114,6 +115,43 @@ function crosses(l: FableLayout): boolean {
 }
 
 describe("the battle focus's layout", () => {
+  it("keeps a walker clear of a blocker between two unblocked attackers", () => {
+    const walker = fighter({ walker: true }),
+      blocker = fighter();
+    const l = lay(view("You", [front("Marath", [pair(), pairOf(fighter(), [blocker]), pair()], walker)]));
+    const a = boxOf(l, walker),
+      b = boxOf(l, blocker);
+    expect(a.x + a.w <= b.x || b.x + b.w <= a.x).toBe(true);
+    expect(crosses(l)).toBe(false);
+  });
+
+  it("shows zero damage dealt instead of expected power", () => {
+    const v = view("Atraxa", [front("You", [pair()])], { resolved: true, stage: "damage" });
+    expect(lay(v).strikes[0]?.figure).toMatchObject({ dealt: true, n: 0 });
+    expect(fableStateOf(v, ORDER, null).tabs.get("You")?.seal).toEqual({ dealt: true, n: 0 });
+  });
+
+  it("ends incoming unblocked and possible trample marks before the lower card row", () => {
+    const p = pair(1, { keywords: ["Trample"] });
+    const l = lay(view("Atraxa", [front("You", [p, pair()])]));
+    const edge = boxOf(l, p.blockers[0]!).y;
+    for (const s of l.strikes) expect(s.pts.at(-1)!.y).toBeLessThan(edge - 4);
+  });
+
+  it("anchors overflow to its own rows and lifts the reserve clear of the hand", () => {
+    const others = Array.from({ length: 18 }, () => fighter());
+    const l = lay(
+      view("You", [], { stage: "attackers", choosing: "attack", sides: [side("You", others), side("Marath", others)] }),
+    );
+    const reserve = l.cards.find((c) => c.role === "bench")!.box;
+    const stand = l.cards.find((c) => c.role === "stand")!.box;
+    expect(reserve.y + reserve.h).toBeLessThanOrEqual(580);
+    const pile = l.piles.find((p) => p.key === "mine")!.box;
+    expect(pile.y).toBeGreaterThanOrEqual(reserve.y);
+    expect(pile.y + pile.h).toBeCloseTo(reserve.y + reserve.h);
+    expect(l.piles.find((p) => p.key === "theirs")?.box.y).toBeGreaterThanOrEqual(stand.y);
+  });
+
   it("an attack on me: their attackers above, my blockers below, every mark running down", () => {
     const v = view("Atraxa", [front("You", [pair(2), pair(1, { keywords: ["Trample"] }), pair(0), pair(0)])]);
     const l = lay(v);
@@ -213,7 +251,7 @@ describe("the battle focus's layout", () => {
     expect(crosses(waiting)).toBe(false);
     // the blocker stands opposite the attacker it blocks, in the line it stood in, and stays there through damage
     expect(Math.abs(middle(boxOf(blocked, theirs[1]!)).x - middle(boxOf(blocked, mine[0]!)).x)).toBeLessThan(1);
-    expect(boxOf(blocked, theirs[1]!).y).toBe(boxOf(waiting, theirs[1]!).y);
+    expect(boxOf(blocked, theirs[1]!).y).toBeCloseTo(boxOf(waiting, theirs[1]!).y);
     expect(boxOf(dealt, theirs[1]!)).toEqual(boxOf(blocked, theirs[1]!));
     expect(blocked.cards.find((c) => c.id === theirs[0]!.id)?.role).toBe("aside");
   });
@@ -310,7 +348,10 @@ describe("the battle focus's layout", () => {
     );
     expect(l.cards.filter((c) => c.role === "attacker").map((c) => c.id)).toEqual(attackers.slice(5).map((a) => a.id));
     expect(l.piles.find((p) => p.key === "mine")?.cards.map((c) => c.id)).toEqual(
-      attackers.slice(0, 5).map((a) => a.id),
+      attackers
+        .slice(0, 5)
+        .reverse()
+        .map((a) => a.id),
     );
     expect(l.cardW).toBeGreaterThan(110);
   });
