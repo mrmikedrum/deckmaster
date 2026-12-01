@@ -42,6 +42,58 @@ describe("a decision whose cards have no data yet", () => {
     expect(r.transport.answers).toEqual([]);
   });
 
+  it.each([["missing", 300_000], ["retry", 5000]])("retries a %s reply and learns about a warmed card without a new snapshot", (status, delay) => {
+    const r = cold();
+    const name = "Gideon Jura";
+    const calls = r.transport.cardRequests.length;
+    r.now = 100;
+    r.transport.catalog({ ...catalogJson, [name]: {
+      name, faces: [{ name, art: null, img: null }], lookupStatus: status, retryAfterMs: delay,
+    } });
+    r.frame(100);
+    expect(r.state.session.stop).not.toBeNull();
+    expect(r.state.catalog.has(name)).toBe(false);
+    r.frame(99 + delay);
+    expect(r.transport.cardRequests.length).toBe(calls);
+    r.frame(100 + delay);
+    expect(r.transport.cardRequests.slice(calls).flat()).toContain(name);
+    r.now = 101 + delay;
+    r.transport.catalog(null, "HTTP 500");
+    r.frame(r.now);
+    const retries = r.transport.cardRequests.length;
+    r.frame(r.now + 4999);
+    expect(r.transport.cardRequests.length).toBe(retries);
+    r.frame(r.now + 5000);
+    expect(r.transport.cardRequests.slice(retries).flat()).toContain(name);
+    r.now += 5001;
+    r.transport.catalog({ [name]: { name, faces: [{ name, img: "cache/card-large/gideon.jpg" }] } });
+    r.frame(r.now);
+    expect(r.state.catalog.has(name)).toBe(true);
+    expect([...r.state.model!.cards.values()].find((card) => card.name === name)?.face.catalogued).toBe(true);
+  });
+
+  it("refreshes a catalogued art-only face after its print repair without another snapshot", () => {
+    const r = cold();
+    const name = "Gideon Jura";
+    const art = "cache/art/gideon.jpg";
+    const img = "cache/card-large/gideon.jpg";
+    const calls = r.transport.cardRequests.length;
+    r.now = 100;
+    r.transport.catalog({ ...catalogJson, [name]: {
+      name, faces: [{ name, art, img: null, printPending: true }],
+    } });
+    r.frame(100);
+    expect(r.state.catalog.get(name)?.faces[0]).toMatchObject({ art, img: null });
+    r.frame(60_099);
+    expect(r.transport.cardRequests.length).toBe(calls);
+    r.frame(60_100);
+    expect(r.transport.cardRequests.slice(calls).flat()).toContain(name);
+    r.now = 60_101;
+    r.transport.catalog({ [name]: { name, faces: [{ name, art, img }] } });
+    r.frame(r.now);
+    expect([...r.state.model!.cards.values()].find((card) => card.name === name)?.face.img).toBe(img);
+  });
+
   it("is offered when its data arrives, with auto-pass counted from then", () => {
     const r = cold();
     r.now = 400;

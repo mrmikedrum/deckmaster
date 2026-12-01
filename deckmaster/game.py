@@ -10,12 +10,16 @@ The TypeScript client (game/client/src) is built on start when stale and served 
 The browser protocol is in docs/architecture.md ("The game's protocol").
 """
 import collections
+import contextlib
+import fcntl
 import hashlib
+import http.client
 import json
 import mimetypes
 import os
 import queue
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -23,9 +27,11 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.error
 import urllib.parse
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
+import weakref
+from concurrent.futures import Future, ThreadPoolExecutor
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -39,7 +45,7 @@ DIST = CLIENT / "dist"
 CACHE = engine.HOME / "cache" / "cards"
 CLIENTLOG = engine.HOME / "clientlog.jsonl"
 BENCH = engine.HOME / "bench"   # the workbench's timing results (game/client/src/scene/workbench/bench.ts)
-UA = {"User-Agent": "deckmaster-game/0.1", "Accept": "application/json"}
+UA = {"User-Agent": "Deckmaster/1 (card game image cache)", "Accept": "application/json"}
 ARGS = None
 RECOVERY_SECONDS = 180
 
@@ -128,8 +134,6 @@ class Table:
         mine = decks.get(me[:-4] if me.endswith(".txt") else me)
         agents = [configured_seat(slug) for slug in others]
         model.key()  # check configured Jev access; never expose the key in a response or log
-        if engine.SOCKET.exists():
-            close_table()
         seats = []
         self.usage, self.outcomes, self.pilots = model.Usage(), {}, {"You": "human"}
         names = {"You"}
@@ -154,6 +158,10 @@ class Table:
             else:
                 seat["watch"] = True  # stop on what the others put on the stack, so you see it
             seats.append(seat)
+        # Forge owns the draw. Use the startup time for the known deck, then prioritize the observed hand.
+        threading.Thread(target=warm_cards, args=(table_batches(self, gen, seats), lambda: self.warming(gen)), daemon=True).start()
+        if engine.SOCKET.exists():
+            close_table()
         # Forge's lobby can hold the last table's port for a while after it ends: each table takes the next one.
         try:
             reply = engine.request({"cmd": "table", "seats": seats, "people": 0, "port": ARGS.table_port + gen % 20})
@@ -167,6 +175,9 @@ class Table:
             threading.Thread(target=self.jev_seat, args=(agent, sid, gen, len(seats)), daemon=True).start()
         threading.Thread(target=self.watch, args=(gen, self.mine), daemon=True).start()
         return reply
+
+    def warming(self, gen):
+        return self.generation == gen and self.snapshot["state"] not in ("error", "over", "interrupted")
 
     def jev_seat(self, seat, sid, gen, players):
         try:
@@ -317,8 +328,26 @@ CARDS_FILE = CACHE / "cards.json"
 PRINT_DIR = "card-large"
 LEGACY_PRINT = "cache/card/"
 CARD_LOCK = threading.Lock()
-CARD_MISS_LOCK = threading.Lock()
+CARD_DATA_LOCK = threading.Lock()
+CARD_DATA = collections.OrderedDict()
+CARD_DATA_LIMIT = 512
+CARD_LOOKUPS = {}
+LOOKUP_FAILED = object()
+LOOKUP_CANCELED = object()
+MISSING_RETRY = 300
+FILL_LOCK = threading.Lock()
+FILL_TOKEN = None
+SERVER_CACHE_OWNER = None
 SCRYFALL_LOCK = threading.Lock()
+SCRYFALL_NEXT = 0
+SCRYFALL_RETRY_AT = 0
+SCRYFALL_API = "https://api.scryfall.com/"
+IMMUTABLE_IMAGE = re.compile(r"(?:art|card|card-large)/[0-9a-f]{64}\.jpg")
+IMAGE_LOCKS_LOCK = threading.Lock()
+IMAGE_LOCKS = weakref.WeakValueDictionary()
+WARM_BATCH = 8
+IMAGE_GRACE = 86400
+NEXT_PRUNE_AT = 0
 PRINT_WORKERS = 3
 PRINT_QUEUE = queue.Queue()
 PRINT_WORKERS_STARTED = 0
@@ -331,45 +360,103 @@ def slug(name):
     return re.sub(r"-+", "-", "".join(ch.lower() if ch.isalnum() else "-" for ch in name)).strip("-")
 
 
-def get(url, raw=False):
-    req = urllib.request.Request(url, headers=UA)
+def api_json(req, demand=None):
+    # Collection and fallback lookups share pacing, even when foreground and warm requests overlap.
+    global SCRYFALL_NEXT, SCRYFALL_RETRY_AT
+    while True:
+        with SCRYFALL_LOCK:
+            now = time.monotonic()
+            if now < SCRYFALL_RETRY_AT:
+                raise OSError("Scryfall rate limit cooldown")
+            delay = SCRYFALL_NEXT - now
+            if delay <= 0:
+                SCRYFALL_NEXT = now + 0.12
+                break
+        time.sleep(delay)
+    if demand is not None and not demand():
+        return None
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as error:
+        if error.code == 429:
+            retry = error.headers.get("Retry-After", "")
+            with SCRYFALL_LOCK:
+                SCRYFALL_RETRY_AT = max(SCRYFALL_RETRY_AT,
+                                         time.monotonic() + max(60, int(retry) if retry.isdigit() else 0))
+        raise
+
+
+def get(url, raw=False, demand=None):
+    req = urllib.request.Request(url, headers=UA if not raw else dict(UA, Accept="image/*"))
+    if not raw and url.startswith(SCRYFALL_API):
+        return api_json(req, demand) if demand is not None else api_json(req)
     with urllib.request.urlopen(req, timeout=30) as r:
         data = r.read()
     return data if raw else json.loads(data)
 
 
-def scryfall(names):
+def scryfall(names, needed=lambda name: True):
     found = {}
     for i in range(0, len(names), 70):
-        body = json.dumps({"identifiers": [{"name": n} for n in names[i:i + 70]]}).encode()
+        batch = [n for n in names[i:i + 70] if needed(n)]
+        if not batch:
+            continue
+        body = json.dumps({"identifiers": [{"name": n} for n in batch]}).encode()
         req = urllib.request.Request("https://api.scryfall.com/cards/collection", data=body,
                                      headers=dict(UA, **{"Content-Type": "application/json"}), method="POST")
-        with urllib.request.urlopen(req, timeout=30) as r:
-            res = json.load(r)
+        try:
+            res = api_json(req)
+        except (OSError, ValueError, http.client.HTTPException):
+            traceback.print_exc()
+            return found
         for c in res["data"]:
             found[c["name"]] = c
             for f in c.get("card_faces", []):
                 found.setdefault(f["name"], c)
-        time.sleep(0.1)
+    by_case = {n.casefold(): c for n, c in found.items()}
     for n in names:  # tokens and other extras aren't in the collection endpoint
         if n in found:
+            continue
+        if n.casefold() in by_case:
+            found[n] = by_case[n.casefold()]
+            continue
+        if not needed(n):
             continue
         base = n[:-6] if n.endswith(" Token") else n  # Forge names tokens "Treasure Token"
         q = urllib.parse.quote(f'!"{base}" include:extras')
         try:
-            res = get(f"https://api.scryfall.com/cards/search?q={q}&unique=prints&order=released&dir=desc")
+            res = get(f"https://api.scryfall.com/cards/search?q={q}&unique=prints&order=released&dir=desc",
+                      demand=lambda: needed(n))
+            if res is None:
+                continue
             tokens = [c for c in res["data"] if "Token" in c.get("type_line", "")] or res["data"]
-            found[n] = tokens[0]
-        except Exception:
-            pass
-        time.sleep(0.1)
+            found[n] = tokens[0] if tokens else None
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                found[n] = None
+            elif error.code == 429:
+                break
+            else:
+                traceback.print_exc()
+        except (OSError, ValueError, http.client.HTTPException):
+            if time.monotonic() < SCRYFALL_RETRY_AT:
+                break
+            traceback.print_exc()
     return found
 
 
 def fetch_image(url, path, replace=False):
-    if path.exists() and not replace:
-        return
-    write_cache_file(path, get(url, raw=True))
+    with IMAGE_LOCKS_LOCK:
+        if path.is_file() and not replace:
+            # Give each reuse a fresh grace period, including files just short of the sweep cutoff.
+            if IMMUTABLE_IMAGE.fullmatch(f"{path.parent.name}/{path.name}"):
+                os.utime(path)
+            return
+        lock = IMAGE_LOCKS.setdefault(path, threading.Lock())
+    with lock:
+        if replace or not path.exists():
+            write_cache_file(path, get(url, raw=True))
 
 
 def write_cache_file(path, data):
@@ -391,30 +478,46 @@ def large_print_path(img):
 def card_face(name, c):
     faces = c.get("card_faces") if "card_faces" in c and "image_uris" not in c else None
     base = name[:-6] if name.endswith(" Token") else name
-    face = next((f for f in (c.get("card_faces") or []) if f["name"] == base), None) or c
+    named = next((f for f in (c.get("card_faces") or []) if f["name"].casefold() == base.casefold()), None)
+    face = named or (faces[0] if faces else c)
     uris = (face.get("image_uris") if faces else None) or c.get("image_uris") or {}
     return face, uris
 
 
-def entry(name, c):
+def image_key(uris):
+    # Scryfall URLs distinguish printings, faces and image revisions. Legacy slugs can change underneath a URL.
+    source = "\0".join(uris.get(size) or "" for size in ("art_crop", "normal", "large"))
+    return hashlib.sha256(source.encode()).hexdigest() + ".jpg"
+
+
+def entry(name, c, warm=False):
     face, uris = card_face(name, c)
-    s = slug(name)
     art = img = None
     pending = {}
     if uris:
+        key = image_key(uris)
+        art_path, large_path = f"art/{key}", f"{PRINT_DIR}/{key}"
         try:
-            fetch_image(uris["art_crop"], CACHE / "art" / (s + ".jpg"))
-            art = "cache/art/" + s + ".jpg"
-        except Exception:
+            fetch_image(uris["art_crop"], CACHE / art_path)
+            art = "cache/" + art_path
+        except (OSError, http.client.HTTPException, KeyError):
             pass
         try:
-            fetch_image(uris["large"], CACHE / PRINT_DIR / (s + ".jpg"))
-            img = f"cache/{PRINT_DIR}/{s}.jpg"
-        except Exception:
+            fetch_image(uris["large"], CACHE / large_path)
+            img = "cache/" + large_path
+        except (OSError, http.client.HTTPException, KeyError):
             if uris.get("large"):
-                pending["printPending"] = uris["large"]
-            if (CACHE / "card" / (s + ".jpg")).is_file():
-                img = LEGACY_PRINT + s + ".jpg"
+                pending.update(printPending=uris["large"], printPath=large_path)
+            legacy = slug(name) + ".jpg"
+            for directory in (PRINT_DIR, "card"):
+                if (CACHE / directory / legacy).is_file():
+                    img = f"cache/{directory}/{legacy}"
+                    break
+        if warm and uris.get("normal"):
+            try:
+                fetch_image(uris["normal"], CACHE / "card" / key)
+            except (OSError, http.client.HTTPException):
+                pass
     return {"name": name, "faces": [{
         "name": name, "cost": face.get("mana_cost", ""), "type": face.get("type_line", c.get("type_line", "")),
         "text": face.get("oracle_text", c.get("oracle_text", "")), "power": face.get("power"),
@@ -430,24 +533,72 @@ def needs_print(face):
 
 def print_path(face):
     img = face.get("img") or ""
-    return large_print_path(img) if img.startswith(LEGACY_PRINT) else f"{PRINT_DIR}/{slug(face['name'])}.jpg"
+    return face.get("printPath") or (
+        large_print_path(img) if img.startswith(LEGACY_PRINT) else f"{PRINT_DIR}/{slug(face['name'])}.jpg")
 
 
-def lookup_cards(names):
-    if not names:
-        return {}
-    with SCRYFALL_LOCK:  # Preserve spacing between API requests without tying up cached lookups.
+def lookup_cards(names, active=None):
+    """Return metadata, None for an upstream miss, and no key for a failed lookup."""
+    found, waiting, claimed = {}, {}, {}
+    with CARD_DATA_LOCK:
+        now = time.monotonic()
+        for name in names:
+            if name in CARD_DATA:
+                card, until = CARD_DATA[name]
+                if until > now:
+                    found[name] = card
+                    CARD_DATA.move_to_end(name)
+                    continue
+                del CARD_DATA[name]
+            if name not in CARD_LOOKUPS:
+                claimed[name] = CARD_LOOKUPS[name] = (Future(), threading.Event())
+            job, foreground = CARD_LOOKUPS[name]
+            if active is None:
+                foreground.set()
+            waiting[name] = job
+
+    if claimed:
+        fresh, skipped = {}, set()
+
+        def needed(name):
+            if active() or claimed[name][1].is_set():
+                return True
+            skipped.add(name)
+            return False
+
         try:
-            return scryfall(names)
-        except Exception:
+            fresh = scryfall(list(claimed)) if active is None else scryfall(list(claimed), needed)
+        except (OSError, ValueError, http.client.HTTPException):
             traceback.print_exc()
-            time.sleep(0.1)
-            return {}
+        finally:
+            with CARD_DATA_LOCK:
+                until = time.monotonic() + MISSING_RETRY
+                for name, card in fresh.items():
+                    CARD_DATA[name] = (card, until if card is None else float("inf"))
+                    CARD_DATA.move_to_end(name)
+                while len(CARD_DATA) > CARD_DATA_LIMIT:
+                    CARD_DATA.popitem(last=False)
+                for name, (job, _) in claimed.items():
+                    job.set_result(fresh.get(name, LOOKUP_CANCELED if name in skipped else LOOKUP_FAILED))
+                    del CARD_LOOKUPS[name]
+    canceled = []
+    for name, job in waiting.items():
+        card = job.result()
+        if card is LOOKUP_CANCELED:
+            canceled.append(name)
+        elif card is not LOOKUP_FAILED:
+            found[name] = card
+    if canceled and (active is None or active()):
+        # A caller that still needs the name can take over a canceled warm lookup.
+        found.update(lookup_cards(canceled, active))
+    return found
 
 
 def save_cards():
     """Persist a complete catalog while holding CARD_LOCK."""
     write_cache_file(CARDS_FILE, json.dumps(CARDS).encode())
+    if time.monotonic() >= NEXT_PRUNE_AT:
+        prune_images(time.time() - IMAGE_GRACE)
 
 
 def upgrade_print(name, card):
@@ -463,10 +614,11 @@ def upgrade_print(name, card):
             path = CACHE / rel
             try:
                 if not path.is_file():
-                    _, uris = card_face(face["name"], found.get(name, {}))
+                    _, uris = card_face(face["name"], found.get(name) or {})
                     fetch_image(face.get("printPending") or uris["large"], path)
                 face = dict(face, img="cache/" + rel)
                 face.pop("printPending", None)
+                face.pop("printPath", None)
             except Exception:
                 pass
         faces.append(face)
@@ -482,7 +634,7 @@ def print_worker(jobs):
                 original = CARDS[name]
             card = upgrade_print(name, original)
             with CARD_LOCK:
-                if card != original:
+                if CARDS[name] is original and card != original:
                     CARDS[name] = card
                     save_cards()
             retry = any(needs_print(f) for f in card["faces"])
@@ -521,27 +673,154 @@ def cards(names):
     with CARD_LOCK:
         missing = [n for n in names if n not in CARDS]
         now = time.monotonic()
-        queue_prints([n for n in names if n in CARDS
-                      and PRINT_RETRY_AT.get(n, 0) <= now
-                      and any(needs_print(f) for f in CARDS[n]["faces"])])
-        cached = {n: CARDS[n] for n in names if n in CARDS}
-    if not missing:
-        return cached
-
-    with CARD_MISS_LOCK:
-        with CARD_LOCK:
-            missing = [n for n in missing if n not in CARDS]
-        found = lookup_cards(missing)
-        with ThreadPoolExecutor(8) as pool:
-            made = list(pool.map(lambda n: entry(n, found[n]) if n in found else None, missing))
-        with CARD_LOCK:
-            for n, card in zip(missing, made):
-                CARDS[n] = card or {"name": n, "faces": [{"name": n, "art": None, "img": None, "keywords": []}], "produces": [], "identity": [], "layout": "normal"}
-                if card and any(needs_print(f) for f in card["faces"]):
-                    PRINT_RETRY_AT[n] = time.monotonic() + PRINT_COOLDOWN
-            if missing:
-                save_cards()
+        upgrades = []
+        changed = False
+        for n in names:
+            if n not in CARDS:
+                continue
+            card = CARDS[n]
+            faces = card["faces"]
+            # If the large bytes are already there, answer with their URL on this very request.
+            ready = [dict(f, img="cache/" + print_path(f)) if needs_print(f)
+                     and (CACHE / print_path(f)).is_file() else f for f in faces]
+            if ready != faces:
+                for before, after in zip(faces, ready):
+                    if before is not after:
+                        after.pop("printPending", None)
+                        after.pop("printPath", None)
+                CARDS[n] = dict(card, faces=ready)
+                changed = True
+            if PRINT_RETRY_AT.get(n, 0) <= now and any(needs_print(f) for f in ready):
+                upgrades.append(n)
+        if changed:
+            save_cards()
+        queue_prints(upgrades)
+        if not missing:
             return {n: CARDS[n] for n in names}
+
+    found = lookup_cards(missing)
+    with ThreadPoolExecutor(8) as pool:
+        made = list(pool.map(lambda n: entry(n, found[n]), (n for n in missing if found.get(n))))
+    with CARD_LOCK:
+        for card in made:
+            n = card["name"]
+            if n not in CARDS:
+                CARDS[n] = card
+                if any(needs_print(f) for f in card["faces"]):
+                    PRINT_RETRY_AT[n] = time.monotonic() + PRINT_COOLDOWN
+        if made:
+            save_cards()
+        return {n: CARDS[n] if n in CARDS else unavailable_card(n, found) for n in names}
+
+
+def card_reply(entries):
+    """Expose outstanding print work without storing a boolean in place of a pending source URL."""
+    return {name: dict(card, faces=[dict(face, printPending=face.get("printPending") or True)
+                                    if needs_print(face) else face for face in card["faces"]])
+            for name, card in entries.items()}
+
+
+def unavailable_card(name, found):
+    missing = name in found and found[name] is None
+    now = time.monotonic()
+    with CARD_DATA_LOCK:
+        _, until = CARD_DATA.get(name, (None, now + MISSING_RETRY))
+    delay = max(1, until - now) if missing else max(5, SCRYFALL_RETRY_AT - now)
+    return {"name": name, "faces": [{"name": name, "art": None, "img": None, "keywords": []}],
+            "produces": [], "identity": [], "layout": "normal",
+            "lookupStatus": "missing" if missing else "retry", "retryAfterMs": round(delay * 1000)}
+
+
+def visible_names(view):
+    players = view.get("players", [])
+    mine = next((p for p in players if p["name"] == view.get("me")), {})
+    for player, zone in [(mine, "hand"), (mine, "command")] + [
+        (p, z) for z in ("command", "battlefield") for p in players
+    ]:
+        for card in player.get(zone, []):
+            if card.get("name") and not card.get("faceDown"):
+                yield card["name"]
+    for item in view.get("stack", []):
+        card = item.get("source") or {}
+        if card.get("name") and not card.get("faceDown"):
+            yield card["name"]
+
+
+def deck_names(seats):
+    yield from (n for seat in seats for n in seat["commanders"])
+    yield from (n for seat in seats for _, n in seat["main"])
+
+
+def table_batches(table, gen, seats):
+    deck = list(deck_names(seats))
+    seen = set()
+    while table.warming(gen):
+        view = table.snapshot.get("view") or {}
+        names = list(dict.fromkeys(n for n in (*visible_names(view), *deck) if n not in seen))
+        if not names:
+            return
+        batch = names[:WARM_BATCH]
+        seen.update(batch)
+        yield batch
+
+
+def warm_complete(card):
+    if not card:
+        return False
+    for f in card["faces"]:
+        img = (f.get("img") or "")[len("cache/"):]
+        if not img.startswith(PRINT_DIR + "/") or not IMMUTABLE_IMAGE.fullmatch(img):
+            return False
+        key = Path(img).name
+        if any(not (CACHE / size / key).is_file() for size in ("art", "card", PRINT_DIR)):
+            return False
+    return True
+
+
+def wait_for_scryfall(active=lambda: True):
+    while active():
+        remaining = SCRYFALL_RETRY_AT - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(1, remaining))
+
+
+def warm_cards(batches, active=lambda: True, *, report=True):
+    """Resolve small batches so a new visible card can get ahead of the rest of the decks."""
+    attempted = []
+    with ThreadPoolExecutor(4) as pool:
+        for batch in batches:
+            attempted.extend(batch)
+            with CARD_LOCK:
+                names = [n for n in batch if not warm_complete(CARDS.get(n))]
+            found = {}
+            while active():
+                found.update(lookup_cards([n for n in names if n not in found], active))
+                if all(n in found for n in names) or time.monotonic() >= SCRYFALL_RETRY_AT:
+                    break
+                wait_for_scryfall(active)
+            if not active():
+                break
+            # A decklist can name the front only. Forge can show either face during play.
+            wanted = dict.fromkeys(names)
+            for n in names:
+                for face in (found.get(n) or {}).get("card_faces", []):
+                    found.setdefault(face["name"], found[n])
+                    wanted.setdefault(face["name"], None)
+            with CARD_LOCK:
+                work = [n for n in wanted if found.get(n) and not warm_complete(CARDS.get(n))]
+            warmed = list(pool.map(lambda n: entry(n, found[n], warm=True) if active() else None, work))
+            complete = [card for card in warmed if warm_complete(card)]
+            with CARD_LOCK:
+                for card in complete:
+                    CARDS[card["name"]] = card
+                if complete:
+                    save_cards()
+    with CARD_LOCK:
+        lost = [n for n in dict.fromkeys(attempted) if not warm_complete(CARDS.get(n))]
+    if lost and report:
+        print(f"Card cache incomplete for {len(lost)} names", flush=True)
+    return lost
 
 
 # ---- The client: its build, its log ----------------------------------------------------------------------------
@@ -867,15 +1146,18 @@ class Handler(BaseHTTPRequestHandler):
                                    "outcomes": TABLE.outcomes, "error": TABLE.error})
         if url.path == "/api/cards":
             names = [n for n in q.get("n", []) if n]
-            return self.send(200, cards(names))
+            return self.send(200, card_reply(cards(names)))
         if url.path == "/api/decks":
             return self.send(200, [d.slug for d in decks.all_decks()])
-        if url.path.startswith("/" + LEGACY_PRINT):
-            large = large_print_path(url.path[1:])
-            if (CACHE / large).is_file():
-                return self.file(CACHE, large)
         if url.path.startswith("/cache/"):
-            return self.file(CACHE, url.path[len("/cache/"):])
+            rel = url.path[len("/cache/"):]
+            if IMMUTABLE_IMAGE.fullmatch(rel):
+                return self.file(CACHE, rel, "public, max-age=31536000, immutable")
+            if url.path.startswith("/" + LEGACY_PRINT):
+                large = large_print_path(url.path[1:])
+                if (CACHE / large).is_file():
+                    return self.file(CACHE, large)
+            return self.file(CACHE, rel)
         return self.client(url.path[1:])
 
     def do_POST(self):
@@ -904,6 +1186,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(*BENCH_RESULTS.add(body))
         try:
             b = self.body(n)
+            if url.path == "/api/fill-cache":
+                token = self.headers.get("X-Deckmaster-Cache", "")
+                if self.client_address[0] != "127.0.0.1" or not FILL_TOKEN or token != FILL_TOKEN:
+                    return self.send(403, {"error": "local cache owner required"})
+                with FILL_LOCK:
+                    return self.send(200, {"status": fill_owned_cache()})
             if url.path == "/api/answer":
                 return self.send(200, TABLE.answer(b))
             if url.path == "/api/override":
@@ -956,7 +1244,7 @@ FIXTURE_PRINTINGS = {
 }
 
 
-def fill_cache():
+def fill_fixture_cache():
     """Fill the fixture cache using exact printings wherever names are ambiguous."""
     paths_by_name = collections.defaultdict(set)
     faces = fixture_faces()
@@ -979,16 +1267,24 @@ def fill_cache():
             missing.append((face, printing, path, art, stamp, replace))
 
     names = sorted({face["name"] for face, printing, *_ in missing if not printing})
-    found = scryfall(names) if names else {}
+    found = lookup_cards(names)
+    while time.monotonic() < SCRYFALL_RETRY_AT:
+        wait_for_scryfall()
+        found.update(lookup_cards([n for n in names if n not in found]))
     fetched = 0
     for face, printing, path, art, stamp, replace in missing:
         if printing:
-            try:
-                c = get(f"https://api.scryfall.com/cards/{printing}")
-            finally:
-                time.sleep(0.1)
+            while True:
+                wait_for_scryfall()
+                try:
+                    c = get(SCRYFALL_API + "cards/" + printing)
+                    break
+                except OSError:
+                    if time.monotonic() >= SCRYFALL_RETRY_AT:
+                        c = {}
+                        break
         else:
-            c = found.get(face["name"], {})
+            c = found.get(face["name"]) or {}
         _, uris = card_face(face["name"], c)
         if "large" not in uris:
             lost.append(face["img"])
@@ -1002,9 +1298,95 @@ def fill_cache():
     return 1 if lost else 0
 
 
+def fill_owned_cache():
+    seats = [{"commanders": d.list.commanders, "main": d.list.main} for d in decks.all_decks()]
+    names = list(dict.fromkeys(deck_names(seats)))
+    warm_cards((names[i:i + WARM_BATCH] for i in range(0, len(names), WARM_BATCH)), report=False)
+    fixtures = fill_fixture_cache()
+    with CARD_LOCK:
+        lost = [name for name in names if not warm_complete(CARDS.get(name))]
+    print(f"{len(names) - len(lost)}/{len(names)} deck card names cached")
+    return int(bool(fixtures or lost))
+
+
+def owner_file():
+    return CACHE.with_name("." + CACHE.name + "-owner")
+
+
+def open_owner():
+    path = owner_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path.open("a+")
+
+
+def fill_cache():
+    """Fill here only if no other process owns this checkout's image cache."""
+    registration = owner_file().with_suffix(".json")
+    with open_owner() as owner:
+        while True:
+            try:
+                fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                try:
+                    server = json.loads(registration.read_text())
+                    with contextlib.closing(http.client.HTTPConnection("127.0.0.1", server["port"], timeout=None)) as conn:
+                        conn.request("POST", "/api/fill-cache", body="{}",
+                                     headers={"X-Deckmaster-Cache": server["token"]})
+                        reply = conn.getresponse()
+                        result = json.load(reply)
+                    if reply.status != 200:
+                        print(result.get("error", "Game server refused the cache fill"))
+                        return 1
+                    print("Game server finished warming the card cache" if result["status"] == 0
+                          else "Game server reported an incomplete card cache")
+                    return result["status"]
+                except (FileNotFoundError, ConnectionError, http.client.RemoteDisconnected):
+                    time.sleep(0.2)  # a standalone fill, or a server still claiming its port
+            else:
+                registration.unlink(missing_ok=True)
+                load_cards()
+                prune_images()
+                return fill_owned_cache()
+
+
+def prune_images(older_than=None):
+    """Sweep managed images, retaining catalog and fixture references, including their sibling sizes."""
+    global NEXT_PRUNE_AT
+    NEXT_PRUNE_AT = time.monotonic() + 3600
+    faces = fixture_faces()
+    catalogs = [CARDS]
+    repairs = CACHE / "art-repairs.json"
+    if repairs.is_file():
+        catalogs.append(json.loads(repairs.read_text()))
+    if older_than is None and CARDS_FILE.is_file():
+        catalogs.append(json.loads(CARDS_FILE.read_text()))
+    faces.extend(face for catalog in catalogs for card in catalog.values() for face in card["faces"])
+    keys = set()
+    for face in faces:
+        for field in ("art", "img", "printPath"):
+            path = (face.get(field) or "").removeprefix("cache/")
+            if IMMUTABLE_IMAGE.fullmatch(path):
+                keys.add(Path(path).name)
+    for directory in ("art", "card", PRINT_DIR):
+        for path in (CACHE / directory).glob("*.jpg"):
+            if not IMMUTABLE_IMAGE.fullmatch(f"{directory}/{path.name}") or path.name in keys:
+                continue
+            with IMAGE_LOCKS_LOCK:
+                if path in IMAGE_LOCKS:
+                    continue
+                try:
+                    if older_than is None or path.stat().st_mtime < older_than:
+                        path.unlink(missing_ok=True)
+                except OSError:
+                    traceback.print_exc()
+
+
 def load_cards():
     if CARDS_FILE.exists():
-        CARDS.update(json.loads(CARDS_FILE.read_text()))
+        # Older bridges persisted a placeholder after an unsuccessful metadata lookup.
+        for name, card in json.loads(CARDS_FILE.read_text()).items():
+            if card["faces"] != [{"name": name, "art": None, "img": None, "keywords": []}]:
+                CARDS[name] = card
     repairs = CACHE / "art-repairs.json"
     if repairs.exists():
         CARDS.update(json.loads(repairs.read_text()))
@@ -1020,10 +1402,15 @@ def lan_address():
 
 
 def serve(args):
-    global ARGS
+    global ARGS, FILL_TOKEN, SERVER_CACHE_OWNER
     ARGS = args
     engine.use_table()
+    SERVER_CACHE_OWNER = open_owner()
+    fcntl.flock(SERVER_CACHE_OWNER, fcntl.LOCK_EX)
+    registration = owner_file().with_suffix(".json")
+    registration.unlink(missing_ok=True)
     load_cards()
+    prune_images()
     server = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
     server.daemon_threads = True
     with server:
@@ -1034,4 +1421,9 @@ def serve(args):
                              daemon=True).start()
         print(f"Deckmaster game: http://{lan_address()}:{server.server_port}/"
               "  (the first game takes about a minute to start)", flush=True)
-        server.serve_forever()
+        FILL_TOKEN = secrets.token_urlsafe()
+        write_cache_file(registration, json.dumps({"port": server.server_port, "token": FILL_TOKEN}).encode())
+        try:
+            server.serve_forever()
+        finally:
+            registration.unlink(missing_ok=True)

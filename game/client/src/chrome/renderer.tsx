@@ -181,7 +181,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
     const inside = (r: { left: number; top: number; right: number; bottom: number } | null) => !!r && x >= r.left && x < r.right && y >= r.top && y < r.bottom;
     return !inside(reserved(area.reserve, "hand")) && !inside(reserved(area.reserve, "prompt"));
   };
-  const prints = new HandPrints();
+  const prints = new HandPrints(() => ports.wake());
   let handPose: ChromeRenderer["handPose"] = () => undefined;
   const motion = new HandMotion(
     {

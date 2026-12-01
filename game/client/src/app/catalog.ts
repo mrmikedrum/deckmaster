@@ -1,6 +1,6 @@
 // Card data: the catalog the bridge serves (`/api/cards`), what has been asked of it and what has come back, and the
-// table made again from the last snapshot when data arrives. Names are asked once a page (a failed request is asked
-// again with the next snapshot that shows them), in batches short enough for a URL; a reply from an older epoch is
+// table made again from the last snapshot when data arrives. Successful names are kept for the page; unavailable
+// names get a retry deadline from the bridge. Requests are batched to fit a URL, and a reply from an older epoch is
 // discarded by the loop, so its names are asked again.
 //
 // A failed request's names wait for the next snapshot; asking them again at once would retry a failing bridge as fast
@@ -35,9 +35,9 @@ interface Asked {
 const arrived = (s: AppState, name: string): boolean => name === FACE_DOWN || s.catalog.has(name) || s.cardAsks.done.has(name);
 
 /** Asks the bridge for card data it has not answered, nor been asked for in this epoch. */
-export function askCards(s: AppState, names: Iterable<string>): Asked {
+export function askCards(s: AppState, names: Iterable<string>, refresh = false): Asked {
   const { out, done, failed } = s.cardAsks, epoch = s.epoch;
-  const want = [...new Set(names)].filter((n) => n && n !== FACE_DOWN && !done.has(n) && !failed.has(n) && out.get(n) !== epoch && !s.catalog.has(n));
+  const want = [...new Set(names)].filter((n) => n && n !== FACE_DOWN && out.get(n) !== epoch && (refresh || (!failed.has(n) && !done.has(n) && !s.catalog.has(n))));
   if (!want.length) return { state: s, effects: [] };
   const asked = new Map(out);
   for (const n of want) asked.set(n, epoch);
@@ -60,6 +60,9 @@ export function cardsReplied(s: AppState, names: readonly string[], answered: bo
 /** A snapshot arrived: names whose request failed may be asked again. */
 export const retryFailed = (s: AppState): AppState => (s.cardAsks.failed.size ? { ...s, cardAsks: { ...s.cardAsks, failed: new Set() } } : s);
 
+export const CARD_RETRY_PREFIX = "app/card-retry:";
+const cardRetry = (name: string): DeadlineId => `${CARD_RETRY_PREFIX}${name}`;
+
 interface Taken {
   readonly state: AppState;
   /** The table made again from the last snapshot with the new data; null when it reads the same (or there is none). */
@@ -69,8 +72,28 @@ interface Taken {
 /** A /api/cards reply: merged into the catalog, and the table made again from the last snapshot (no change set: only how
  * cards look and read changed). A failed one leaves its names to be asked again. */
 export function takeCards(s: AppState, m: Extract<TransportEvent, { t: "cards" }>): Taken {
-  if (m.json === null) return { state: cardsReplied(s, m.names, false), model: null };
-  const state = { ...cardsReplied(s, m.names, true), catalog: decodeCatalog(m.json, s.catalog) };
+  if (m.json === null) {
+    let deadlines = s.deadlines;
+    for (const name of m.names) {
+      if (s.cardAsks.done.has(name)) deadlines = setDeadline(deadlines, cardRetry(name), m.at + 5000);
+    }
+    return { state: { ...cardsReplied(s, m.names, false), deadlines }, model: null };
+  }
+  const entries = Object.entries(m.json as Record<string, unknown>);
+  let deadlines = s.deadlines;
+  const available: [string, unknown][] = [];
+  for (const [name, value] of entries) {
+    const card = value as { lookupStatus?: unknown; retryAfterMs?: unknown; faces?: readonly { printPending?: unknown }[] } | null;
+    const unavailable = card?.lookupStatus === "missing" || card?.lookupStatus === "retry";
+    const delay = card?.retryAfterMs;
+    let retry = unavailable && typeof delay === "number" && Number.isFinite(delay) ? Math.max(1000, delay) : 0;
+    if (!unavailable) {
+      available.push([name, value]);
+      if (Array.isArray(card?.faces) && card.faces.some((face) => face?.printPending)) retry = 60_000;
+    }
+    deadlines = retry ? setDeadline(deadlines, cardRetry(name), m.at + retry) : cancelDeadline(deadlines, cardRetry(name));
+  }
+  const state = { ...cardsReplied(s, m.names, true), deadlines, catalog: decodeCatalog(Object.fromEntries(available), s.catalog) };
   const snap = s.session.snap, viewer = s.session.viewer, prev = s.model;
   if (!snap || !viewer || !prev) return { state, model: null };
   const model = modelOf(snap, state.catalog, viewer, prev.commanders);

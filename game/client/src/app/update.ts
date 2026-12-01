@@ -21,9 +21,9 @@ import type { Recap, SceneReport } from "../scene/stage/types";
 import type { TransportEvent } from "../transport";
 import { answerOutcome, observeAnswer, openAnswer, restartAnswers, settledSince, supersedeAnswer, withdrawAnswer } from "./answers";
 import type { Settled } from "./answers";
-import { askCards as catalogAsk, CARDS_WAIT, CARDS_WAIT_MS, cardsReplied, gateDecision, retryFailed, takeCards } from "./catalog";
+import { askCards as catalogAsk, CARD_RETRY_PREFIX, CARDS_WAIT, CARDS_WAIT_MS, cardsReplied, gateDecision, retryFailed, takeCards } from "./catalog";
 import type { Gated } from "./catalog";
-import { cancelDeadline, cancelOwned, isLive, setDeadline } from "./deadlines";
+import { cancelDeadline, cancelOwned, dueBy, isLive, setDeadline } from "./deadlines";
 import type { Effect } from "./effects";
 import { effectFault, ingestFault, ingestOk, logEntry } from "./faults";
 import { CLASH_MORE, combatSightOf, isFighter } from "./clash";
@@ -773,6 +773,12 @@ function deadline(s: AppState, m: Extract<Msg, { t: "deadline" }>): Step {
     tx.s = { ...tx.s, narrative: narrative.restored(tx.s.narrative) };
   } else if (m.id === CARDS_WAIT) {
     reoffer(tx, m.at, false); // the wait for a decision's card data ran out: it goes with what there is
+  } else if (m.id.startsWith(CARD_RETRY_PREFIX)) {
+    const retries = [m.id, ...dueBy(tx.s.deadlines, m.at).map((d) => d.id).filter((id) => id.startsWith(CARD_RETRY_PREFIX))];
+    for (const id of retries) tx.s = { ...tx.s, deadlines: cancelDeadline(tx.s.deadlines, id) };
+    const ask = catalogAsk(tx.s, retries.map((id) => id.slice(CARD_RETRY_PREFIX.length)), true);
+    tx.s = ask.state;
+    tx.fx.push(...ask.effects);
   } else if (m.id.startsWith("app/notice:")) {
     tx.s = { ...tx.s, narrative: narrative.expire(tx.s.narrative, Number(m.id.slice("app/notice:".length))) };
   } else if (m.id.startsWith("moments/")) {

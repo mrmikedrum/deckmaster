@@ -406,11 +406,15 @@ see it. The server polls the engine's `view` of that seat (`Session.view`: every
 combat, mana, Forge's game log) and serves it to the client by long polling (`/api/view?v=N`); answers go back as
 option numbers guarded by the decision's key (`/api/answer`; see the protocol below).
 Mana stays the player's own: `--mana creatures` asks which sources pay when a creature could; mana abilities can
-float real mana before a cast. Card text and Scryfall images are fetched on demand (`/api/cards`) into
-`.deckmaster/cache/cards/` and served same-origin, which the client's canvases need. Printed cards use Scryfall's
-672 × 936 large JPEG in `card-large/`. Cached card lookups return immediately while three shared workers upgrade their prints.
-Failed downloads wait a minute before retrying, and the catalog retains pending first-print downloads across restarts.
-`deckmaster game --fill-cache` upgrades fixture images and uses exact printing IDs for the two Elemental tokens.
+float real mana before a cast. The bridge warms Scryfall art, normal and 672 × 936 large prints into
+`.deckmaster/cache/cards/` in the background as the table starts. It warms commanders and the player's deck, then prioritizes the opening
+hand and visible cards as soon as Forge shows them. `deckmaster game --fill-cache` warms database decks and browser
+fixtures. A running bridge handles the fill locally and remains the sole cache writer. The cache sweeps unreferenced
+printing-keyed files, keeping fixture paths and every size of a catalogued print. `/api/cards` returns an entry for each
+name. Unknown cards and transient lookup failures carry separate statuses and retry times so open clients can pick up a
+later cache repair. A cached large print is selected immediately. Same-origin printing-specific URLs are immutable.
+Three shared workers retry missing prints, and pending first-print downloads survive a restart. On a fresh page, the opening hand gets a bounded opportunity
+to paint its first large print before the table's initial WebGL draw.
 
 The [TypeScript client](game-client-architecture.md) combines a three.js table with Preact controls.
 See [LOOK.md](../game/LOOK.md) for the design goals and visual checks.

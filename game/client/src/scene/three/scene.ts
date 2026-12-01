@@ -61,6 +61,7 @@ export interface SceneHandle extends Scene {
   /** The host, once ready (the workbench's stats and screenshots). */
   readonly host: Host | null;
   readonly renderer: StageRenderer | null;
+  readonly prints: readonly string[];
 }
 
 /**
@@ -90,6 +91,7 @@ export function createScene(opts: SceneOptions): SceneHandle {
   let plan: SceneFrame["plan"] | null = null;
   /** The last frame drawn without a fault: its plan and where it drew each piece (what `pick` reaches). */
   let shown: { readonly plan: TablePlan; readonly drawn: StageView["drawn"] } | null = null;
+  let prints: readonly string[] = [];
   let pending: Promise<void> | null = null;
   /** The camera's composed move (a zoom) and whether it holds a camera other than the table's. */
   const move = new CameraMove();
@@ -137,6 +139,9 @@ export function createScene(opts: SceneOptions): SceneHandle {
     get renderer() {
       return renderer;
     },
+    get prints() {
+      return prints;
+    },
     show(frame, now) {
       if (!host || !renderer) return IDLE;
       try {
@@ -154,9 +159,11 @@ export function createScene(opts: SceneOptions): SceneHandle {
         renderer.draw(view);
         host.render(now, still);
         shown = { plan: frame.plan, drawn: view.drawn };
+        prints = view.actors.flatMap((actor) => actor.visible && actor.print ? [actor.print] : []);
         const composed = move.active ? { composed: true } : {};
         return { ...report, ...(move.moving(now, still) ? { active: true } : {}), ...composed };
       } catch (e) {
+        prints = [];
         renderer.clear();
         stage.reset();
         return { ...IDLE, active: true, fault: e instanceof Error ? `${e.name}: ${e.message}` : String(e) };
