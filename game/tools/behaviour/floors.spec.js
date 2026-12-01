@@ -32,6 +32,31 @@ async function compare(page, label) {
   expect(off, `${label}: drawn face vs plan, audit floor vs engine floor`).toEqual([]);
 }
 
+test("settled waits for the first table draw when startup textures are held", async ({ page }) => {
+  const { promise: held, resolve: release } = Promise.withResolvers();
+  await page.route("**/assets/tome-*.jpg", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const texture = page.waitForRequest("**/assets/tome-*.jpg");
+  try {
+    await page.goto("/?script", { waitUntil: "domcontentloaded" });
+    await texture;
+    // With no board to draw, the waiting page can settle even while the texture loads.
+    await page.waitForFunction(() => window.__deckmaster?.settled());
+    await page.evaluate(({ first, catalog }) => {
+      const { script } = window.__deckmaster;
+      script.catalog(catalog);
+      script.push(first);
+    }, { first: clip.first, catalog: clip.catalog });
+    await page.waitForFunction(() => window.__deckmaster.plan()?.seats.size > 0);
+    expect(await page.evaluate(() => window.__deckmaster.settled())).toBe(false);
+  } finally {
+    release();
+  }
+  await compare(page, "after the first draw");
+});
+
 for (const [width, height] of [[1180, 820], [1210, 834]])
   test.describe(`${width} x ${height}`, () => {
     test.use({ viewport: { width, height }, deviceScaleFactor: 2 });

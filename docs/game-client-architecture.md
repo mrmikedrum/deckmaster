@@ -845,8 +845,8 @@ state. It offers narrow queries (`state`, `seats`, `card`, `zone`, `hits`, `stac
 the scene's `inspect`, `pick`, per-frame `boxes`, the zoom's trial (`zoom(group)`), the layout audit's `faces` and `under` (each card face as drawn, and
 what is drawn on top at a point), the host's texture and art counters (`stats`) and frame intervals
 (`frames`), art preloading, and readiness: `ready` (resolves when the scene can draw, rejects when it cannot start;
-mirrored as `data-ready` on `<html>`) and `settled()` (no frame wanted and no art loading: a recorder steps its clock
-only then). `index.html?script` runs the same app on the scripted transport, with `script` on the surface to push
+mirrored as `data-ready` on `<html>`) and `settled()` (the loop is idle, no table frame is waiting for startup, and
+no card art is loading). `index.html?script` runs the same app on the scripted transport, with `script` on the surface to push
 envelopes and reply to answers; `?script=<url>` first loads a scenario (envelopes, catalog, a standing reply). The
 tools reach either client through `tools/behaviour/locate.js` and `Table.boot`, with no shim of the old names. The
 workbench page runs scene and chrome fixtures. Preferences (the last decks chosen) are to be best-effort

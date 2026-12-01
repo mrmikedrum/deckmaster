@@ -7,7 +7,7 @@
 //   commit()             the last commit's id
 //   ready                resolves when the scene can draw (`data-ready="scene"` on <html>); rejects when it cannot start
 //                        (`data-ready="failed"`)
-//   settled()            true when no frame is wanted (nothing moving, nothing queued, no deadline within a frame) and
+//   settled()            true when the loop is idle, no table frame is waiting for startup (including textures), and
 //                        no card art is loading: a recorder steps its clock only when it is
 //   redraw()             asks for a frame though nothing changed: a recorder's first frame is drawn at its clock's time
 //   zoom(to)             with the zoom's trial on (`?zoom`): the camera composed on a hit group (its id) or a seat's page

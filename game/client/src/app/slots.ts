@@ -17,6 +17,8 @@ export interface RenderReport {
   readonly terminal?: boolean;
   /** The scene's report when it drew this commit (consumed change sets, landed moments, recaps); null when it did not. */
   readonly scene: SceneReport | null;
+  /** A table frame awaits scene startup. The renderer wakes the loop when it can draw. */
+  readonly scenePending?: boolean;
   /** The idle table moves on its own (the scene's ambient effects): the loop keeps a slow cadence, still settled. */
   readonly ambient?: boolean;
   /** Carried cards the chrome drew away from the pose it was given (a resize re-anchored them to the hand's new place). */

@@ -81,7 +81,7 @@ export interface Loop {
   frame(now: Ms): void;
   /** Asks for a frame: a renderer's own motion changed between commits (a drag moved, a hold began, art arrived). */
   wake(): void;
-  /** No frame is wanted: the last commit reported nothing moving, nothing is queued, no deadline is within a frame. */
+  /** Nothing is moving or queued, no deadline is within a frame, and no table frame is waiting for startup. */
   settled(): boolean;
   /** Stops the transport, cancels every deadline and moment, disposes the renderer; the epoch moves on. */
   teardown(): void;
@@ -180,8 +180,9 @@ export function createLoop(initial: AppState, ports: LoopPorts): Loop {
     const report = commit(now);
     const next = earliest(state.deadlines);
     const recover = report.fault !== null && !report.terminal && state.faults.renderStreak <= RENDER_RETRIES;
-    idle = !(report.active || pending() || recover || (next !== null && next - now <= FRAME_MS));
-    if (!idle) scheduler.request();
+    const needsFrame = report.active || pending() || recover || (next !== null && next - now <= FRAME_MS);
+    idle = !needsFrame && !report.scenePending;
+    if (needsFrame) scheduler.request();
     else scheduler.wakeAt(report.ambient ? Math.min(next ?? Infinity, now + AMBIENT_MS) : next);
   }
 

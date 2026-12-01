@@ -273,7 +273,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
       const ambient = (sceneReport as { readonly ambient?: boolean } | null)?.ambient === true;
       const more = { ...(c.carried?.length ? { carried: c.carried } : {}), ...(ambient ? { ambient } : {}) };
       if (terminal !== null) return { active, fault: terminal, terminal: true, scene: sceneReport, ...more };
-      return { active, fault: sceneReport?.fault ?? c.fault, scene: sceneReport, ...more };
+      return { active, fault: sceneReport?.fault ?? c.fault, scene: sceneReport, scenePending: !!(frame && scene && !sceneReport), ...more };
     },
     dispose() {
       handPoses.clear();
