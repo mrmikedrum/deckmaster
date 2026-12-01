@@ -172,6 +172,30 @@ export const highlight = {
 } as const;
 
 /**
+ * How the table falls back behind a focus (the stack, targets, a fight). Every focus asks for a strength (its scrim
+ * alpha above); the mode says what that strength does to the table as drawn. `dark`: how much of the scrim's darkness is
+ * kept, and toward what `shade` (null: the scrim's own near-black). `knee` and `crush`: light above the lit page's own
+ * level (a label's bone, a die, a rim's flame) comes down toward it by this share, so nothing behind the focus outshines
+ * it. `drain`: colour gives way to the `wash` (a tint on its own grey). `blur`: a soft focus's radius, design px. The
+ * effects come in with the scrim and are whole from `full` up. `design`: the viewport height the px are for.
+ *   veil    the old look: a near-black scrim and nothing else
+ *   shadow  the page falls into warm shadow: bone and flame come down to the page's level
+ *   soft    the table goes out of focus under a light shadow: its small print stops competing
+ *   ink     the table drains to a sepia drawing of itself, a touch soft: colour and a hard edge are the focus's alone
+ */
+export const dim = {
+  mode: "ink",
+  full: 0.16,
+  design: 834,
+  modes: {
+    veil: { dark: 1, shade: null, knee: 1, crush: 0, drain: 0, wash: [1, 1, 1], blur: 0 },
+    shadow: { dark: 1.2, shade: 0x1c0f06, knee: 0.2, crush: 0.85, drain: 0.3, wash: [1.1, 0.96, 0.78], blur: 0 },
+    soft: { dark: 1, shade: 0x1c0f06, knee: 0.25, crush: 0.7, drain: 0.2, wash: [1.1, 0.96, 0.78], blur: 2.5 },
+    ink: { dark: 0.9, shade: 0x1c0f06, knee: 0.25, crush: 0.7, drain: 0.88, wash: [1.2, 0.95, 0.62], blur: 1.1 },
+  },
+} as const satisfies { mode: string; full: number; design: number; modes: Record<string, { dark: number; shade: number | null; knee: number; crush: number; drain: number; wash: readonly [number, number, number]; blur: number }> };
+
+/**
  * The clash's shade: a light scrim over the table (`clash`, the owner found a deep one far too dark), and under the
  * fighters a calm ground of the page's own tone over the clash's area (`ground`: its colour and how much it covers,
  * `feather` px of soft edge), so no pile or name behind the fight shows through. Tuned on stills: nothing behind the

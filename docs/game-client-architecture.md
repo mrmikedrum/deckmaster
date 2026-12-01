@@ -641,7 +641,7 @@ still rim, `signal.lit`, under the ember) and a gold pool where it stands; what 
 pile hiding what answers it, and what another player has just put down (the narrative's `arrived`), carry a mote.
 **Highlight** steps cards out of the physical light: each rises a little toward the eye (a tap reaches it where it rose),
 its face is drawn flat and unlit, a thin halo rings it in its tone's colour (ember mine, blood a threat, gold a spell),
-and one light scrim dims the rest (0.16 under the stack, 0.12 choosing targets: the table stays readable); each card eases out and back on its own over 200 ms (cut under reduced motion), and lifted
+and the rest falls back (strength 0.16 under the stack, 0.12 choosing targets; `materials.dim` says what a strength does: the table as drawn drains to a sepia wash, a touch soft, its bright labels and dice brought down to the page, still readable); each card eases out and back on its own over 200 ms (cut under reduced motion), and lifted
 cards keep throwing shadows onto the dimmed table. Drawn over the rest, a highlighted card is also reached first by a
 tap. The stack as the focus brings its own (its spells and what they aim
 at); the app asks for the rest (`highlight`: choosing targets). Each moment's look (dim, lift, flat, halo) is a theme
@@ -692,7 +692,8 @@ and soft `PCFShadowMap`), the composer (same DPR as the renderer up to 2×, with
 the projector; a test holds them equal), the base world (the tome, one warm spot lamp whose shadow map falls on the tome,
 the pages and the cards, a hemisphere fill and a faint room reflection), the shared geometry, and the `Painter` facade.
 The table is physical: cards are lit card stock at their true thickness (0.3 mm; a pile's height is its count), with a
-faint paper grain, contact shades where they meet the page; the tome's texture paints no lamplight of its own. A card
+faint paper grain; the lamp's shadow map alone seats dice, heaps and standing cards (a single lying card, too thin for
+it, keeps a painted contact shade); the tome's texture paints no lamplight of its own. A card
 lifted off the table (the combat gathering) takes the lamp as it would on the table there, and its mirror of
 the lamp fades as it rises (`liftExposure`), so nothing lifted toward the lamp blows out; a behaviour spec holds a
 gathered card's face within a fifth of its brightness at rest.

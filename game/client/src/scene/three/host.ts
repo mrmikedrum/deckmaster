@@ -42,6 +42,7 @@ import { Painter } from "./painter";
 import { TextureCache } from "./textures";
 import type { Lease } from "./textures";
 import { FocusPass } from "./focus-pass";
+import type { DimMode } from "./focus-pass";
 import { createWorld } from "./world";
 import type { World } from "./world";
 
@@ -408,8 +409,11 @@ export class Host {
     });
     const composer = new EffectComposer(this.renderer, target);
     composer.addPass(new RenderPass(this.scene, this.camera));
-    // The stack's scrim, and what stands above it (focus-pass.ts).
+    // A focus's dim over the table, and what stands above it (focus-pass.ts).
     this.focusPass = new FocusPass(this.scene, this.camera, colour.stackScrim);
+    // The design pass's trial: `?dim=<mode>` shows another of the theme's dims, to judge them side by side.
+    const trial = new URLSearchParams(globalThis.location?.search ?? "").get("dim");
+    if (trial && trial in materials.dim.modes) this.focusPass.mode = trial as DimMode;
     composer.addPass(this.focusPass);
     composer.addPass(new OutputPass());
     return composer;
