@@ -6,11 +6,11 @@ const { chromium } = require("playwright");
 const { locate } = require("./behaviour/locate.js");
 const { AUDIT } = require("./scene-audit.js");
 
-const out = path.resolve(process.argv[2] || "../.deckmaster/review/copies-indicator/v2");
+const out = path.resolve(process.argv[2] || "../.deckmaster/review/copies-indicator/v3");
 const dist = path.resolve(__dirname, "../client/dist");
 const cache = path.resolve(__dirname, "../../.deckmaster/cache/cards");
 const designs = ["today", "stock"];
-const names = { today: "Before · main", stock: "After · layered stock + clasp" };
+const names = { today: "Before · main", stock: "After · flat stack + numbered dice" };
 const viewport = { width: 1210, height: 834 };
 const origin = "http://deckmaster.test/";
 const clip = require("./clips.js").find((clip) => clip.name === "game");
@@ -61,6 +61,18 @@ async function open(context, board, design) {
   return { page, errors };
 }
 
+function diceBoard(beasts, thopters, incubators) {
+  const board = structuredClone(tokens);
+  let id = 12000;
+  for (const [name, count] of [["Beast", beasts], ["Thopter", thopters], ["Incubator", incubators]]) {
+    const owner = name === "Incubator" ? board.view.me : source.get(name).owner;
+    const p = board.view.players.find((p) => p.name === owner);
+    p.battlefield = p.battlefield.filter((c) => c.name !== name || c.tapped);
+    for (let i = 0; i < count; i++) p.battlefield.push({ ...source.get(name), id: id++, owner, controller: owner, tapped: false });
+  }
+  return board;
+}
+
 function groups() {
   const dm = window.__deckmaster;
   const faces = dm.scene.faces();
@@ -84,7 +96,8 @@ async function record(context, board, fixture, design) {
     assert(piles.length > 0, "No copy piles on " + fixture);
     const standing = piles.find((g) => g.standing && g.name === "Beast" && g.count >= 12);
     const lying = piles.find((g) => !g.standing && g.name === "Incubator" && g.count >= 12);
-    const small = fixture === "tokens" ? piles.some((g) => g.count === 2) : piles.some((g) => g.count === 2 && g.tapped === 2);
+    const small = fixture === "tokens" ? piles.some((g) => g.count === 2)
+      : fixture !== "turn-15" || piles.some((g) => g.count === 2 && g.tapped === 2);
     assert(small && (fixture !== "tokens" || (standing && lying)),
       "Missing representative groups: " + piles.map(caption).join(" | "));
     const frame = await page.screenshot({ path: path.join(out, "stills", `${fixture}-${design}.png`) });
@@ -106,6 +119,10 @@ async function record(context, board, fixture, design) {
     }, { data: frame.toString("base64"), piles });
     piles.forEach((g, i) => fs.writeFileSync(path.join(out, "crops", `${fixture}-${design}-${key(g)}.png`), Buffer.from(crops[i], "base64")));
 
+    if (fixture.startsWith("dice-")) {
+      assert.deepEqual(errors, []);
+      return { piles };
+    }
     const metrics = await page.evaluate(AUDIT, 4);
     const gpu = await page.evaluate(async () => {
       // Compare settled frames without charging one design for a coincidental shadow refresh.
@@ -153,8 +170,11 @@ h1{margin:0 0 6px}h2{font-size:1em;margin:0 0 9px}p{color:#dfc7a6}.grid{display:
 .header{position:sticky;top:0;padding:12px 0;background:#201915;z-index:1}
 a{color:#f4d698}img{display:block;border-radius:4px}.grid:not(.crops) img{max-width:100%}.crops img{margin:auto}section{padding:15px 0;border-top:1px solid #654a37}
 </style><h1>${title}</h1><p>1210 × 834 CSS px at 2× · crops at native pixels · click a board for the original · <a href="${fixture === "turn-15" ? "tokens" : "turn-15"}.html">Other board</a></p>${columns}${boards}${rows}</html>`;
-  fs.writeFileSync(path.join(out, fixture + ".html"), html);
+  await writeSheet(browser, fixture, html);
+}
 
+async function writeSheet(browser, fixture, html) {
+  fs.writeFileSync(path.join(out, fixture + ".html"), html);
   const sheet = await browser.newPage({ viewport: { width: 1060, height: 1000 } });
   try {
     await sheet.route(origin + "**", (route) => {
@@ -181,6 +201,9 @@ async function main() {
       for (const design of designs) {
         const today = records.today;
         assert.deepEqual(records[design].piles.map(key), today.piles.map(key));
+        for (const g of records[design].piles) {
+          assert(records[design].metrics.pieces[g.id].tapSquare >= 44, `${fixture}/${design}/${g.name} tap target below 44 px`);
+        }
         for (const [id, p] of Object.entries(records[design].metrics.pieces)) {
           const base = today.metrics.pieces[id];
           assert.equal(p.tapSquare, base.tapSquare, `${fixture}/${design}/${id} tap target`);
@@ -193,6 +216,23 @@ async function main() {
       await writeSheets(browser, fixture, records);
     }
     fs.writeFileSync(path.join(out, "measurements.json"), JSON.stringify(results, null, 2) + "\n");
+    const samples = { tokens: results.tokens.stock, "dice-a": await record(context, diceBoard(7, 20, 123), "dice-a", "stock"),
+      "dice-b": await record(context, diceBoard(6, 10, 42), "dice-b", "stock") };
+    const rows = [["d6", 2, 6], ["d10", 7, 10], ["d20", 12, 20], ["Paired d10", 42, 123]].map(([name, ...counts]) => {
+      return `<section><h2>${name}</h2><div class="row">${counts.map((count) => {
+        const match = Object.entries(samples).find(([, rec]) => rec.piles.some((g) => g.count === count));
+        assert(match, "Missing dice sample " + count);
+        const [fixture, rec] = match;
+        const g = rec.piles.find((g) => g.count === count);
+        const png = `crops/${fixture}-stock-${key(g)}.png`;
+        return `<figure><img src="${png}" alt="${name} showing ${count}"><figcaption>${count}</figcaption></figure>`;
+      }).join("")}</div></section>`;
+    }).join("");
+    await writeSheet(browser, "dice", `<!doctype html><html lang="en"><meta charset="utf-8"><title>Numbered dice</title>
+<style>body{margin:28px;background:#201915;color:#f2e4ce;font:16px system-ui}.row{display:grid;grid-template-columns:1fr 1fr}figure{margin:0 auto 12px}figcaption{text-align:center;padding:8px}section{border-top:1px solid #654a37}</style>
+<h1>Numbered dice · native 2× crops</h1>${rows}</html>`);
+    // Only the close-ups from these two auxiliary boards are deliverables.
+    for (const f of ["dice-a", "dice-b"]) fs.unlinkSync(path.join(out, "stills", f + "-stock.png"));
     assert.equal(coverage.length, 0, coverage.join("\n"));
   } finally {
     await browser.close();

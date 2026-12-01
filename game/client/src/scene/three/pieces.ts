@@ -21,7 +21,7 @@ import {
 import type { Material, Object3D, Texture } from "three";
 import { CH, CW, TAP_LEAN, TH } from "../../layout/geometry";
 import { STAND_OFF } from "../../layout";
-import { SIGN_FONT, SIGN_U, colour, faceKey, materials, motion, seatInk } from "../../theme";
+import { SIGN_FONT, SIGN_U, colour, faceKey, materials, motion, seatInk, seeded } from "../../theme";
 import type { FaceSpec, SeatPlace } from "../../theme";
 import type { ActorView, Draw, GhostView, Sample } from "../stage/types";
 import { siftRoll } from "../stage/poses";
@@ -367,7 +367,7 @@ class UnitView implements PieceView {
     const lift = this.lift;
     if (rebuilt) {
       for (const c of this.cards) {
-        this.group.remove(c.obj.group);
+        c.obj.group.removeFromParent();
         c.dispose();
       }
       this.cards = [];
@@ -378,7 +378,11 @@ class UnitView implements PieceView {
       const ready = drawn.filter((c) => !c.tapped).length;
       drawn.forEach((cp, i) => {
         const c = new CardPart(this.host, cp.face ?? v.face, { token: d.token });
-        if (well) {
+        const tossed = stock && (!upright || i > 0);
+        if (tossed) {
+          c.obj.group.userData["wobble"] = seeded(d.seed * 7919 + i * 104729)();
+          this.ground.group.add(c.obj.group);
+        } else if (well) {
           // A well's lands lie in a short stack, the top one first; its tapped ones at the bottom, turned 15° about the
           // stack's middle (all of them, when every one is spent). Each is one slab over the one under it.
           c.obj.group.position.set(0, 0, slab.depth * (drawn.length - 1 - i));
@@ -391,10 +395,7 @@ class UnitView implements PieceView {
             c.obj.group.rotation.x = -TAP_LEAN;
             c.obj.group.position.set(cx, cy - (CW / 2) * (1 - Math.cos(TAP_LEAN)), z - (CW / 2) * Math.sin(TAP_LEAN));
           } else c.obj.group.position.set(cx, cy, z);
-        } else if (stock) {
-          // Lying copies have the thickness of real stock. Upright copies sit farther back on the page.
-          c.obj.group.position.z = upright ? 0 : slab.depth * ((ready || drawn.length) - 1 - i);
-        } else {
+        } else if (!stock) {
           // Unlike cards are a staircase: each one slab under the one over it, turned a little past it, its edge showing.
           const st = SIZE.copyStep;
           c.obj.group.position.set(st.x * i, st.y * i, upright ? -slab.depth * i : slab.depth * (ready - 1 - i));
@@ -402,7 +403,7 @@ class UnitView implements PieceView {
         }
         c.obj.group.userData["tapped"] = cp.tapped && (mixedTap || !!well);
         this.cards.push(c);
-        this.group.add(c.obj.group);
+        if (!tossed) this.group.add(c.obj.group);
       });
     } else {
       this.cards.forEach((c, i) => c.face(drawn[i]?.face ?? v.face));
@@ -416,14 +417,14 @@ class UnitView implements PieceView {
     // Identical cards use the count strip at their foot. The prototype replaces the dice only on copy piles.
     const counted = !well && !d.mixed && v.shown > 1;
     const marker = d.unit === "pile" ? copyDesign : null;
-    const useDice = marker === null || marker === "socket";
-    if (counted && marker && !this.copyMarker) {
-      this.copyMarker = new CopyMarker(marker === "stock" ? "clasp" : marker);
+    const useDice = marker === null || marker === "socket" || stock;
+    if (counted && marker && marker !== "stock" && !this.copyMarker) {
+      this.copyMarker = new CopyMarker(marker);
       this.ground.group.add(this.copyMarker.group);
     }
     this.copyMarker?.set(counted ? v.shown : 0);
     if (counted && useDice && !this.dice) {
-      this.dice = new Dice(this.host, d.seed);
+      this.dice = new Dice(this.host, d.seed, stock);
       this.dice.group.position.set(DICE_AT.x, 0, DICE_AT.z);
       this.ground.group.add(this.dice.group);
     }
@@ -665,15 +666,19 @@ class UnitView implements PieceView {
     const stock = copyDesign === "stock" && d.unit === "pile" && !d.well && !d.mixed;
     for (const [i, c] of this.cards.entries()) {
       const own = c.obj.group.userData["tapped"] === true;
-      if (stock && !own) {
-        // Step away from the camera along the page, where the far edges show without crowding the next slot.
-        const depth = i * (upright ? 0.10 : 0.15);
-        c.obj.group.position.x = 0.028 * i * (1 - s.tap);
-        c.obj.group.position.y = -Math.sin(s.rx) * depth;
-        if (upright) c.obj.group.position.z = -Math.cos(s.rx) * depth;
-      }
+      const tossed = stock && (!upright || i > 0);
+      const rest = upright ? i - 1 : i;
       // Shaded by what the card is (tapped), never by how far it has turned: a tap may turn it only a notch.
       c.look(d.well ? 0 : own ? 1 : s.tap, s.fade, signal, s.glow, spent || own || (!d.well && !!v.face?.tapped), flat);
+      if (tossed) {
+        const wobble = c.obj.group.userData["wobble"] as number;
+        const away = (upright ? -0.26 : -CH / 2) - rest * 0.055 + (rest === 0 ? 0 : (wobble - 0.5) * 0.035);
+        const across = rest === 0 ? 0 : rest * 0.021 + (wobble - 0.5) * 0.05;
+        const height = slab.depth * (this.cards.length - i);
+        c.obj.group.position.set(across, height, away);
+        c.obj.group.rotation.x = -Math.PI / 2;
+        c.obj.body.rotation.z += rest === 0 ? 0 : (wobble - 0.5) * 0.20;
+      }
     }
     for (const c of this.dress) c.look(0, s.fade, null, 0, false, flat);
     const compact = this.chips[d.chips.length];
@@ -704,6 +709,12 @@ class UnitView implements PieceView {
         const digits = v.shown > 20 ? String(v.shown).length : 1;
         this.dice.group.position.set(-0.098 * (digits - 1), groundY + 0.029, foot + 0.148);
       }
+    } else if (this.dice && stock) {
+      const paired = v.shown > 20;
+      const x = paired ? -0.125 : upright ? -0.19 : 0.06;
+      const reach = CH * Math.cos(angle) + CW * Math.sin(angle);
+      const z = upright ? 0.16 : (reach - CH) / 2 - 0.16;
+      this.dice.group.position.set(x, slab.depth * (this.cards.length + 0.5 - Number(upright)), z);
     } else if (this.dice) {
       this.dice.group.position.y = groundY;
     }

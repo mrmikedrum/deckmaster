@@ -4,6 +4,8 @@
 // motion).
 import { BoxGeometry, CircleGeometry, CylinderGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry } from "three";
 import type { BufferGeometry, Material } from "three";
+import { polyDie, polyDiceFor } from "./poly-dice";
+import type { DieSpec } from "./poly-dice";
 import { batched } from "./batch";
 import type { Host } from "./host";
 import type { Lease } from "./textures";
@@ -29,7 +31,15 @@ class Die {
   readonly spin = new Group();
   private readonly leases: Lease[] = [];
   private readonly own: { dispose(): void }[] = [];
-  constructor(host: Host, kind: "d6" | "d20" | "d10", face: number, yaw: number) {
+  constructor(host: Host, kind: "d6" | "d20" | "d10", face: number, yaw: number, real: boolean, offset?: number) {
+    if (real) {
+      const die = polyDie({ kind, face, ...(offset === undefined ? {} : { offset }) });
+      this.own.push(die.geometry, die.material, die.material.map!);
+      this.spin.add(die);
+      this.group.add(this.spin);
+      this.group.rotation.y = yaw;
+      return;
+    }
     const s = DIE.s;
     const lease = (pips: boolean, n: number): Lease => {
       const l = host.painter.dieFace(pips, n);
@@ -92,6 +102,7 @@ export class Dice {
   constructor(
     private readonly host: Host,
     private readonly seed: number,
+    private readonly real = false,
   ) {}
   /** Show `n` copies (under 2: no dice). */
   set(n: number): void {
@@ -102,11 +113,12 @@ export class Dice {
       this.group.remove(d.group);
       d.dispose();
     }
-    this.dice = diceFor(n).map((x, i) => {
+    const specs: DieSpec[] = this.real ? polyDiceFor(n) : diceFor(n);
+    this.dice = specs.map((x, i) => {
       // A little yaw each, seeded by the pile, so dice are never perfectly square.
       const yaw = (((this.seed * 7919 + i * 104729) % 1000) / 1000 - 0.5) * 0.5;
-      const die = new Die(this.host, x.kind, x.face, yaw);
-      die.group.position.x = i * DIE.s * DIE.gap;
+      const die = new Die(this.host, x.kind, x.face, yaw, this.real, x.offset);
+      die.group.position.x = i * (this.real ? 0.25 : DIE.s * DIE.gap);
       this.group.add(die.group);
       return die;
     });
