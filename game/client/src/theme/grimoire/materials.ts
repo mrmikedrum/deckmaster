@@ -36,6 +36,61 @@ export const slab = {
   standOff: 0.004,
 } as const;
 
+/**
+ * A pile of copies under its top card is tossed, never squared: each card a little off the one over it and turned a
+ * little, the same every time for the same pile. `loose` cards are drawn whole (the rest are the block under them).
+ * Under a standing copy the pile lies on the page beneath its foot and forward of the foot line (`lip`), where its edges
+ * and its die show: a standing card leaned to face me hides the page behind it for more than a card's length. It lies a
+ * little out to the lit side (`out`, toward the lamp) but stays inside its own place, since a tapped neighbour lies
+ * flat right up to its edge.
+ */
+export const heap = {
+  loose: 6,
+  /** How far a tossed card strays (world units) and turns (radians), and a whole heap's own turn. */
+  stray: 0.04,
+  turn: 0.1,
+  yaw: 0.05,
+  out: 0.06,
+  lip: 0.38,
+  /** A heap at the screen's edge is drawn in toward its card until its lit corner (and its dice) are this far inside, a share of the screen's half width. */
+  edge: 0.012,
+  /** The block under a standing copy's loose cards rises no higher than this (its foot stands in it). */
+  cap: 0.06,
+  /** The quieter toss of a mixed staircase and a mana well: their cards' names and edges must stay where they are read. */
+  stair: { stray: 0.012, turn: 0.03 },
+  well: { stray: 0.022, turn: 0.045 },
+} as const;
+
+/**
+ * Dice count copies: polished bone, numerals cut and inked, lit by the lamp and throwing its shadow. They are a size up
+ * from life (a card is 88 mm: the d6 is 19 mm, the d20 29 mm across), because the table is seen at a fifth of life size
+ * and a numeral must still be read. `d6` is its edge, `d10` its girdle's radius, `d20` its corners' radius; `bevel` the
+ * share of each face given to its rounded edge.
+ */
+export const dice = {
+  d6: 0.215,
+  d10: 0.152,
+  d20: 0.175,
+  /**
+   * Where a d20 says its count: on the face square to my seat ("facing": the largest a d20's numeral can be seen from
+   * here), or on its top face ("top": as a die is read in the hand, but edge-on and under an upside-down neighbour).
+   */
+  d20Says: "facing" as "facing" | "top",
+  bevel: 0.13,
+  roughness: 0.38,
+  env: 1.6,
+  /** How much of the room's light (not the lamp's) a die takes: its sides fall off so the lamp-lit top face leads. */
+  room: 0.5,
+  /** Dice side by side stand this far apart (a share of their width), each turned a little (radians). */
+  gap: 1.06,
+  yaw: 0.16,
+  /** A die whose count changed hops and tumbles to its new face: how long (s) and how high. */
+  tumble: 0.35,
+  hop: 0.12,
+  /** The contact shade under a die: how large (of its width) and how dark. */
+  shade: { grow: 1.9, opacity: 0.5 },
+} as const;
+
 /** What a card's edge burns with, by signal: the band's width in uv (a fraction of the card). */
 export const rim = {
   /** No signal: the rim is dark and thin. */

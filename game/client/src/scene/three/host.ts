@@ -32,6 +32,7 @@ import type { CameraParams } from "./camera";
 import { DecalBatch } from "./batch";
 import type { FocusWell } from "./focus-pass";
 import { CardDeck } from "./cards";
+import { DiceDeck } from "./dice";
 import type { CardKit } from "./cards";
 import { cardGeometry } from "./geometry";
 import type { CardGeometry } from "./geometry";
@@ -137,6 +138,8 @@ export class Host {
   private geo: CardGeometry;
   private deck: CardDeck;
   private decals: DecalBatch;
+  private dice: DiceDeck;
+  private diceLease: Lease;
   private readonly batches = new Group();
   private room: Texture | null = null;
   private backLease: Lease;
@@ -153,7 +156,7 @@ export class Host {
   private shadowFrames = 0;
   /** The shadow map is stale (a new world, a resize): drawn again on the next frame whatever moved. */
   private shadowStale = true;
-  /** The shadow casters outside the deck (dice) as last drawn: a sum over their matrices. */
+  /** The shadow casters outside the deck (dice, any plain mesh) as last drawn: a sum over their matrices. */
   private casterSum = NaN;
   private drawn = { calls: 0, triangles: 0 };
   /** The time of the last frame drawn, for its delta and the intervals. */
@@ -189,6 +192,9 @@ export class Host {
     this.deck = new CardDeck(this.renderer.capabilities.getMaxAnisotropy(), this.backLease.texture, this.rim, this.budgets.faces ?? BUDGETS.faces);
     this.decals = new DecalBatch(this.batches);
     this.batches.add(this.deck.group);
+    this.diceLease = this._painter.diceSheet();
+    this.dice = new DiceDeck(this.diceLease.texture);
+    this.batches.add(this.dice.group);
     this._kit = { deck: this.deck, geo: this.geo, rim: this.rim };
     this.tableLease = this._painter.table();
     this.world = createWorld(this.tableLease, opts.assets.tomeNormal);
@@ -287,7 +293,7 @@ export class Host {
     this.scene.updateMatrixWorld();
     const moved = this.deck.sync(this.scene);
     this.decals.sync(this.scene);
-    const sum = this.casters();
+    const sum = this.casters() + this.dice.sync(this.scene);
     if (moved || this.shadowStale || sum !== this.casterSum) {
       this.renderer.shadowMap.needsUpdate = true;
       this.shadowFrames++;
@@ -302,7 +308,7 @@ export class Host {
     this.arts.releaseFresh();
   }
 
-  /** The shadow casters the deck does not draw (dice), as one number: it changes when one moves, comes or goes. */
+  /** The plain meshes that throw shadows, as one number: it changes when one moves, comes or goes. */
   private casters(): number {
     let sum = 0,
       k = 1;
@@ -431,6 +437,8 @@ export class Host {
     this.batches.remove(this.deck.group);
     this.deck.dispose();
     this.decals.dispose();
+    this.batches.remove(this.dice.group);
+    this.dice.dispose();
     this.room?.dispose();
     this.room = null;
     this.geo.dispose();
@@ -451,6 +459,9 @@ export class Host {
     this.deck = new CardDeck(this.renderer.capabilities.getMaxAnisotropy(), this.backLease.texture, this.rim, this.budgets.faces ?? BUDGETS.faces);
     this.decals = new DecalBatch(this.batches);
     this.batches.add(this.deck.group);
+    this.diceLease = this._painter.diceSheet();
+    this.dice = new DiceDeck(this.diceLease.texture);
+    this.batches.add(this.dice.group);
     this._kit = { deck: this.deck, geo: this.geo, rim: this.rim };
     this.tableLease = this._painter.table();
     this.world = createWorld(this.tableLease, this.opts.assets.tomeNormal);
