@@ -26,6 +26,9 @@ export class Block {
     this.tint = this.card.state.stock;
     this.mesh.add(this.card.group);
   }
+  get front(): Mesh {
+    return this.card.front;
+  }
   /** Show `count` cards in `h` of height (0 hides it). */
   set(count: number, h: number): void {
     this.mesh.visible = count > 0 && h > 0;

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { InstancedMesh, Scene, Texture } from "three";
 import { DICE_SHEET } from "../../src/theme";
 import { Dice, DiceDeck, diceFor, numberCell } from "../../src/scene/three/dice";
+import { ABOVE } from "../../src/scene/three/focus-pass";
 import type { Host } from "../../src/scene/three/host";
 
 describe("copy-pile dice", () => {
@@ -18,9 +19,31 @@ describe("copy-pile dice", () => {
     expect(diceFor(104).map(numberCell)).toEqual([DICE_SHEET.d10 + 1, DICE_SHEET.tens, DICE_SHEET.d10 + 4]);
   });
 
+  it("includes only the highlighted pile's dice in the focus pass", () => {
+    const texture = new Texture(), deck = new DiceDeck(texture), scene = new Scene();
+    const host = { dieSolid: deck.solid.bind(deck), painter: { drop: () => ({ texture, release() {} }) } } as unknown as Host;
+    const regular = new Dice(host, 1), highlighted = new Dice(host, 2);
+    regular.set(37);
+    highlighted.set(24);
+    highlighted.group.traverse((o) => o.layers.set(ABOVE));
+    scene.add(regular.group, highlighted.group);
+    scene.updateMatrixWorld();
+    deck.sync(scene);
+    const batches = deck.group.children as InstancedMesh[];
+    expect(batches.map((m) => m.count)).toEqual([2, 2]);
+    expect(batches.filter((m) => m.layers.isEnabled(ABOVE)).map((m) => [m.count, m.layers.isEnabled(0)])).toEqual([[2, true]]);
+    highlighted.group.traverse((o) => o.layers.set(0));
+    deck.sync(scene);
+    expect(batches.map((m) => m.count)).toEqual([4, 0]);
+    regular.dispose();
+    highlighted.dispose();
+    deck.dispose();
+    texture.dispose();
+  });
+
   it("batches different numbers together and marks only the level top face for the numeric atlas offset", () => {
     const texture = new Texture(), deck = new DiceDeck(texture), scene = new Scene();
-    const host = { diceSize: deck.size.bind(deck), painter: { drop: () => ({ texture, release() {} }) } } as unknown as Host;
+    const host = { dieSolid: deck.solid.bind(deck), painter: { drop: () => ({ texture, release() {} }) } } as unknown as Host;
     const piles = [2, 6, 7, 20, 24, 104].map((count) => {
       const pile = new Dice(host, count);
       pile.set(count);

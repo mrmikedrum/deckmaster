@@ -1,9 +1,11 @@
-// One instanced mesh per solid, all reading one sheet of numbers, runes and bare bone. Each die has just one numeric
+// One instanced mesh per solid and focus layer, all reading one sheet of numbers, runes and bare bone. Each die has one numeric
 // face. The per-instance atlas offset changes that face's number without creating another material or draw call.
-import { BufferAttribute, BufferGeometry, Color, DataTexture, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PlaneGeometry, Vector3 } from "three";
-import type { Scene, Texture } from "three";
+import { BufferAttribute, BufferGeometry, Color, DataTexture, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Vector3 } from "three";
+import type { Object3D, Scene, Texture } from "three";
 import { DICE_SHEET, materials } from "../../theme";
 import { batched } from "./batch";
+import { ABOVE } from "./focus-pass";
+import { COVERS, PILE_PART } from "./geometry";
 import type { Host } from "./host";
 import type { Lease } from "./textures";
 
@@ -39,7 +41,7 @@ interface Face {
   readonly at?: Vector3;
 }
 
-interface Solid {
+export interface Solid {
   readonly geometry: BufferGeometry;
   readonly width: number;
   readonly height: number;
@@ -176,12 +178,12 @@ interface DieState {
 /** A batch unused for this many frames is disposed. */
 const IDLE_FRAMES = 120;
 
-/** Every die on the table, one instanced mesh per kind, all in the one material that reads the dice sheet. */
+/** Every die on the table, batched by kind and focus layer in one material that reads the dice sheet. */
 export class DiceDeck {
   readonly group = new Group();
   private readonly material: MeshStandardMaterial;
   private readonly room: DataTexture;
-  private readonly batches = new Map<DieKind, { mesh: InstancedMesh; offset: InstancedBufferAttribute; capacity: number; idle: number }>();
+  private readonly batches = new Map<string, { mesh: InstancedMesh; offset: InstancedBufferAttribute; capacity: number; idle: number }>();
   private readonly solids = { d6: d6(), d10: d10(), d20: d20() };
   private readonly c = new Color();
 
@@ -209,13 +211,15 @@ export class DiceDeck {
    * comes or goes: dice throw shadows, so the shadow map is stale then.
    */
   sync(root: Scene | Object3D): number {
-    const found = new Map<DieKind, Object3D[]>();
+    const found = new Map<string, { kind: DieKind; above: boolean; dice: Object3D[] }>();
     root.traverseVisible((o) => {
       const s = o.userData[DIE] as DieState | undefined;
       if (!s) return;
-      let list = found.get(s.kind);
-      if (!list) found.set(s.kind, (list = []));
-      list.push(o);
+      const above = o.layers.isEnabled(ABOVE);
+      const key = `${s.kind}|${above}`;
+      let batch = found.get(key);
+      if (!batch) found.set(key, (batch = { kind: s.kind, above, dice: [] }));
+      batch.dice.push(o);
     });
     for (const [k, b] of this.batches) {
       if (found.has(k)) {
@@ -231,8 +235,8 @@ export class DiceDeck {
       }
     }
     let sum = 0, w = 1;
-    for (const [kind, list] of found) {
-      let b = this.batches.get(kind);
+    for (const [key, { kind, above, dice: list }] of found) {
+      let b = this.batches.get(key);
       if (!b || b.capacity < list.length) {
         if (b) {
           this.group.remove(b.mesh);
@@ -251,7 +255,8 @@ export class DiceDeck {
         mesh.receiveShadow = true;
         mesh.matrixAutoUpdate = false;
         b = { mesh, offset, capacity, idle: 0 };
-        this.batches.set(kind, b);
+        if (above) mesh.layers.enable(ABOVE);
+        this.batches.set(key, b);
         this.group.add(mesh);
       }
       list.forEach((o, i) => {
@@ -270,7 +275,7 @@ export class DiceDeck {
     return sum;
   }
 
-  size(kind: DieKind): Pick<Solid, "width" | "height"> {
+  solid(kind: DieKind): Solid {
     return this.solids[kind];
   }
 
@@ -289,6 +294,8 @@ export class DiceDeck {
 
 // ---- a pile's dice ----------------------------------------------------------------------------------------------------
 
+const dieProxy = new MeshBasicMaterial({ visible: false });
+
 class Die {
   readonly group = new Group();
   /** The die itself, which hops and tumbles about its middle; its contact shade stays where it rests. */
@@ -299,8 +306,10 @@ class Die {
   private readonly height: number;
   private readonly shade: Mesh<PlaneGeometry, MeshBasicMaterial>;
   private readonly lease: Lease;
-  constructor(host: Host, spec: DieSpec, { width, height }: Pick<Solid, "width" | "height">, toss: number) {
-    const proxy = new Object3D();
+  constructor(host: Host, spec: DieSpec, { width, height, geometry }: Solid, toss: number) {
+    const proxy = new Mesh(geometry, dieProxy);
+    proxy.userData[COVERS] = true;
+    proxy.userData[PILE_PART] = "die";
     proxy.userData[DIE] = this.state = { kind: spec.kind, cell: numberCell(spec), tone: 1 };
     this.spin.position.y = height;
     this.spin.add(proxy);
@@ -366,7 +375,7 @@ export class Dice {
     this.dice = diceFor(n).map((spec, i) => {
       // A little turn each (-1..1 of its kind's), seeded by the pile.
       const toss = (((this.seed * 7919 + i * 104729) % 1000) / 1000 - 0.5) * 2;
-      const size = this.host.diceSize(spec.kind);
+      const size = this.host.dieSolid(spec.kind);
       const die = new Die(this.host, spec, size, toss);
       die.aim(this.yaw);
       if (i) this.span += size.width * (P.gap - 1);

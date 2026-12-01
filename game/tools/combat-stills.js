@@ -132,6 +132,15 @@ const dicePiles = (v, counts, lying = 0) =>
     me.battlefield = [...me.battlefield.filter((c) => /Land/.test(c.type)), ...counts.flatMap((k, i) => copies(one(kinds[i]), k, { tapped: false })), ...(lying ? copies(one("Incubator"), lying) : [])];
   });
 
+/** Chaos Warp targets one member of the lying Incubator pile while the stack has focus. */
+function diceFocus(v) {
+  const e = dicePiles(v, [24, 37, 99, 104], 24);
+  const target = e.view.players.find((p) => p.name === "You").battlefield.find((c) => c.name === "Incubator");
+  const warp = withStack(v).view.stack.find((s) => s.source.name === "Chaos Warp");
+  Object.assign(e.view, { active: "Marath", priority: "You", stack: [{ ...warp, targets: [target.id] }] });
+  return e;
+}
+
 /** A creature-light side: my lands, two Thopters, and the artifacts and enchantments that run the deck (borrowed from
  *  the table: taxes, locks, an engine, a planeswalker). */
 const lightSide = (v) =>
@@ -293,6 +302,7 @@ const MOMENTS = {
   "token-heavy": { what: "A token-heavy table: twelve Beasts (four tapped), eleven Thopters, twenty Illusions (six tapped), twelve Incubators lying (three tapped)", env: tokenHeavy(19) },
   "dice-low": { what: "Copy piles showing d6 and d20 counts, including a lying pile", env: dicePiles(19, [2, 4, 6, 7, 13, 20], 6) },
   "dice-high": { what: "Copy piles showing percentile dice and a hundreds digit, including a lying pile", env: dicePiles(19, [24, 37, 99, 104], 24) },
+  "dice-focus": { what: "Chaos Warp on an Incubator in the 24-copy pile", env: diceFocus(19) },
   "creature-light": { what: "A creature-light side of mine: taxes, locks, an engine and a planeswalker; two Thopters", env: lightSide(19) },
   "usable-in-pile": { what: "My main phase: lands and rocks I can use inside my mana pile, Insight Engine inside my works pile", env: usable(19) },
   "hand-focus": { what: "A tap on a card in my hand: the hand's focus holds it up", env: rest(19), hand: [1004] },
@@ -376,7 +386,9 @@ async function tapCard(page, card) {
   await settle(page);
 }
 
-(async () => {
+module.exports.copyPileFixture = () => ({ catalog: design.catalog, envelopes: [MOMENTS["dice-high"].env] });
+
+if (require.main === module) (async () => {
   // --viewport WxH: CSS px (the table scales with it: twice the iPad's is the same picture at twice the detail).
   const args = process.argv.slice(2), audit = args.includes("--audit"), sized = args.indexOf("--viewport");
   const [vw, vh] = sized < 0 ? [1210, 834] : args.splice(sized, 2)[1].split("x").map(Number);

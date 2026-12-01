@@ -33,7 +33,7 @@ import { DecalBatch } from "./batch";
 import type { FocusWell } from "./focus-pass";
 import { CardDeck } from "./cards";
 import { DiceDeck } from "./dice";
-import type { DieKind } from "./dice";
+import type { DieKind, Solid } from "./dice";
 import type { CardKit } from "./cards";
 import { cardGeometry } from "./geometry";
 import type { CardGeometry } from "./geometry";
@@ -218,8 +218,8 @@ export class Host {
   get painter(): Painter {
     return this._painter;
   }
-  diceSize(kind: DieKind): { readonly width: number; readonly height: number } {
-    return this.dice.size(kind);
+  dieSolid(kind: DieKind): Solid {
+    return this.dice.solid(kind);
   }
   /** What a card needs to be made. */
   get kit(): CardKit {

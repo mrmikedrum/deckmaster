@@ -496,8 +496,8 @@ up and no card covers it; captions and counts are chrome (`SiftView`). The order
 
 `hitTest` picks in the audit's order: the highest draw order under the point (plates draw over everything; the rest by
 depth, so the stack's top wins where its cards meet), a later group winning a tie; first among the faces drawn, and only
-where no face is among the wider places a unit owns. It is what layout tests, the scene's `pick` and the tools use; the
-scene picks the poses it drew (`pickDrawn`), which at rest equals `hitTest` on the committed plan. The app replans only
+where no face is among the wider places a unit owns. The scene first checks the visible solid surfaces of copy
+piles, then uses the layout's regions at their drawn poses (`pickDrawn`). The app replans only
 when the plan key changes: gen, model rev, viewport, insets, chrome mode, the combat draft's cards, the decision in hand
 (its kind and the cards it offers: `decisionFactsOf`) and `settling`: cards in flight between zones. Pages then hold their
 shape while cards leave them; the app replans when it turns false, and they re-fit.
@@ -603,7 +603,7 @@ export interface Scene {
   ready(): Promise<void>;                         // three loaded, fonts ready
   show(frame: SceneFrame, now: Ms): SceneReport;  // consume changes, retarget, step the animator to `now`, draw
   inspect(): SceneSnapshot;                       // plain data for tests, debug and the recorder: actors, targets, flights
-  pick(p: Point): HitGroup | null;                // layout's hitTest on the committed plan
+  pick(p: Point): HitGroup | null;                // drawn copy piles and moved layout regions
   dispose(): void;
 }
 // createScene({ canvas, viewport, dpr, camera?, assets?, art?, reducedMotion?, wake? }): `wake` asks the owner for a
