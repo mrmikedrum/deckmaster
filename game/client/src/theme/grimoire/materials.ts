@@ -28,10 +28,8 @@ export const slab = {
   /** A mixed pile is a staircase: each card lies on the one under it, turned this much past it. */
   stairTurn: 0.035,
   stairShow: 5,
-  /** The contact shade under what touches the vellum: this much larger than it, this dark. */
+  /** The contact shade under a single lying card (too thin for the lamp's shadow map): this much larger than it, this dark. */
   contact: { grow: 1.1, opacity: 0.5 },
-  /** A standing card's foot: the soft dark where it meets the page, this deep (world units) and this dark. */
-  foot: { depth: 0.16, opacity: 0.55 },
   /** A standing card's foot rests on the vellum: its lowest corner this far off it. */
   standOff: 0.004,
 } as const;
@@ -59,7 +57,8 @@ export const heap = {
 } as const;
 
 /**
- * Dice count copies: polished bone, numerals cut and inked, lit by the lamp and throwing its shadow. They are a size up
+ * Dice count copies: polished bone, numerals cut and inked, lit by the lamp and the room as the cards are and shaded by
+ * the lamp's shadow alone. They are a size up
  * from life (a card is 88 mm: the d6 is 19 mm, the d20 29 mm across), because the table is seen at a fifth of life size
  * and a numeral must still be read. `d6` is its edge, `d10` its girdle's radius, `d20` its corners' radius; `bevel` the
  * share of each face given to its rounded edge.
@@ -71,8 +70,6 @@ export const dice = {
   bevel: 0.13,
   roughness: 0.38,
   env: 1.6,
-  /** How much of the room's light (not the lamp's) a die takes: its sides fall off so the lamp-lit top face leads. */
-  room: 0.5,
   /** Dice side by side leave this much space (a share of their width), with a slight individual turn. */
   gap: 1.06,
   yaw: { d6: 0.14, d10: 0.05, d20: 0.05 },
@@ -81,8 +78,6 @@ export const dice = {
   /** A die whose count changed hops and tumbles to its new face: how long (s) and how high. */
   tumble: 0.35,
   hop: 0.12,
-  /** The contact shade under a die: how large (of its width) and how dark. */
-  shade: { grow: 1.3, opacity: 0.45 },
 } as const;
 
 /** What a card's edge burns with, by signal: the band's width in uv (a fraction of the card). */
@@ -124,7 +119,9 @@ export const camera = { near: 1, far: 120 } as const;
  * The light: one warm lamp up and to the left of the table, a little toward me, so standing cards face it and throw their
  * shade back and to the right across the page; its cone and distance make a pool that falls off toward the far corners.
  * The table's texture paints no lamplight of its own (the lamp does it). A warm fill from the room, and a faint
- * reflection of it for the card stock's sheen. Soft shadow maps, drawn again only while something moves.
+ * reflection of it for the card stock's sheen. Soft shadow maps, drawn again only while something moves. The shadow
+ * map looks at the table alone (`focus`, a share of the lamp's cone), so its texels are fine enough to hold a die's
+ * shadow and a heap's.
  */
 export const lights = {
   lamp: {
@@ -135,7 +132,7 @@ export const lights = {
     decay: 2,
     at: { x: -11, y: 23, z: 6 },
     aim: { x: 0.5, y: 0, z: -3 },
-    shadow: { size: 2048, radius: 4, near: 14, far: 48, bias: -0.00008, normalBias: 0.006 },
+    shadow: { size: 2048, radius: 3.5, near: 14, far: 48, bias: -0.00008, normalBias: 0.003, focus: 0.58 },
   },
   fill: { sky: 0xffe4c0, ground: 0x2a1a0e, intensity: 0.32 },
   room: { intensity: 0.08, blur: 0.04 },

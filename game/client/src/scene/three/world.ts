@@ -70,6 +70,7 @@ export function createWorld(tome: Lease, normal: Source | null): World {
   lamp.shadow.bias = sh.bias;
   lamp.shadow.normalBias = sh.normalBias;
   lamp.shadow.radius = sh.radius;
+  lamp.shadow.focus = sh.focus;
   const fill = new HemisphereLight(lights.fill.sky, lights.fill.ground, lights.fill.intensity);
   group.add(lamp, lamp.target, fill);
   // The lights reach what the focus draws above its scrim, too.

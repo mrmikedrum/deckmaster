@@ -1,13 +1,11 @@
 // One instanced mesh per solid and focus layer, all reading one sheet of numbers, runes and bare bone. Each die has one numeric
 // face. The per-instance atlas offset changes that face's number without creating another material or draw call.
-import { BufferAttribute, BufferGeometry, Color, DataTexture, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Vector3 } from "three";
+import { BufferAttribute, BufferGeometry, Color, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Vector3 } from "three";
 import type { Object3D, Scene, Texture } from "three";
 import { DICE_SHEET, materials } from "../../theme";
-import { batched } from "./batch";
 import { ABOVE } from "./focus-pass";
 import { COVERS, PILE_PART } from "./geometry";
 import type { Host } from "./host";
-import type { Lease } from "./textures";
 
 const P = materials.dice;
 
@@ -182,17 +180,13 @@ const IDLE_FRAMES = 120;
 export class DiceDeck {
   readonly group = new Group();
   private readonly material: MeshStandardMaterial;
-  private readonly room: DataTexture;
   private readonly batches = new Map<string, { mesh: InstancedMesh; offset: InstancedBufferAttribute; capacity: number; idle: number }>();
   private readonly solids = { d6: d6(), d10: d10(), d20: d20() };
   private readonly c = new Color();
 
   constructor(sheet: Texture) {
-    // The room's light reaches a die's sides less than the lamp reaches its top (`P.room`), so the number on top is the
-    // brightest face: an occlusion map of one grey texel, which dims only the light that is not the lamp's.
-    this.room = new DataTexture(new Uint8Array([255 * P.room, 255 * P.room, 255 * P.room, 255]), 1, 1);
-    this.room.needsUpdate = true;
-    this.material = new MeshStandardMaterial({ map: sheet, roughness: P.roughness, metalness: 0, envMapIntensity: P.env, aoMap: this.room, aoMapIntensity: 1 });
+    // Lit as everything on the table is: the lamp, its shadow map and the room's fill.
+    this.material = new MeshStandardMaterial({ map: sheet, roughness: P.roughness, metalness: 0, envMapIntensity: P.env });
     this.material.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader.replace("#include <uv_pars_vertex>", `
         #include <uv_pars_vertex>
@@ -287,7 +281,6 @@ export class DiceDeck {
     }
     this.batches.clear();
     this.material.dispose();
-    this.room.dispose();
     for (const s of Object.values(this.solids)) s.geometry.dispose();
   }
 }
@@ -298,15 +291,13 @@ const dieProxy = new MeshBasicMaterial({ visible: false });
 
 class Die {
   readonly group = new Group();
-  /** The die itself, which hops and tumbles about its middle; its contact shade stays where it rests. */
+  /** The die itself, which hops and tumbles about its middle. Its shadow is the lamp's. */
   readonly spin = new Group();
   /** Its own little turn, so dice are never perfectly square. */
   private readonly jitter: number;
   private readonly state: DieState;
   private readonly height: number;
-  private readonly shade: Mesh<PlaneGeometry, MeshBasicMaterial>;
-  private readonly lease: Lease;
-  constructor(host: Host, spec: DieSpec, { width, height, geometry }: Solid, toss: number) {
+  constructor(spec: DieSpec, { height, geometry }: Solid, toss: number) {
     const proxy = new Mesh(geometry, dieProxy);
     proxy.userData[COVERS] = true;
     proxy.userData[PILE_PART] = "die";
@@ -314,14 +305,7 @@ class Die {
     this.spin.position.y = height;
     this.spin.add(proxy);
     this.height = height;
-    // Seated on what it rests on: a soft dark contact under it (the lamp's own shadow falls beside it).
-    this.lease = host.painter.drop();
-    const size = width * P.shade.grow;
-    this.shade = batched(new Mesh(new PlaneGeometry(size, size), new MeshBasicMaterial({ map: this.lease.texture, color: 0x000000, transparent: true, opacity: P.shade.opacity, depthWrite: false, toneMapped: false })));
-    this.shade.rotation.x = -Math.PI / 2;
-    this.shade.position.y = 0.0015;
-    this.shade.renderOrder = -1;
-    this.group.add(this.shade, this.spin);
+    this.group.add(this.spin);
     this.jitter = toss * P.yaw[spec.kind];
     this.group.rotation.y = this.jitter;
   }
@@ -336,12 +320,6 @@ class Die {
   }
   tone(k: number): void {
     this.state.tone = k;
-    this.shade.material.opacity = P.shade.opacity * k;
-  }
-  dispose(): void {
-    this.lease.release();
-    this.shade.geometry.dispose();
-    this.shade.material.dispose();
   }
 }
 
@@ -366,17 +344,14 @@ export class Dice {
     if (n === this.n) return;
     if (this.n >= 2 && n >= 2) this.pending = true;
     this.n = n;
-    for (const d of this.dice) {
-      this.group.remove(d.group);
-      d.dispose();
-    }
+    for (const d of this.dice) this.group.remove(d.group);
     this.span = 0;
     this.depth = 0;
     this.dice = diceFor(n).map((spec, i) => {
       // A little turn each (-1..1 of its kind's), seeded by the pile.
       const toss = (((this.seed * 7919 + i * 104729) % 1000) / 1000 - 0.5) * 2;
       const size = this.host.dieSolid(spec.kind);
-      const die = new Die(this.host, spec, size, toss);
+      const die = new Die(spec, size, toss);
       die.aim(this.yaw);
       if (i) this.span += size.width * (P.gap - 1);
       die.group.position.x = this.span + size.width / 2;
@@ -411,8 +386,5 @@ export class Dice {
     const k = this.changedAt === null || still ? 1 : Math.min(1, (t - this.changedAt) / P.tumble);
     for (const d of this.dice) d.pose(k);
     if (k >= 1) this.changedAt = null;
-  }
-  dispose(): void {
-    for (const d of this.dice) d.dispose();
   }
 }
