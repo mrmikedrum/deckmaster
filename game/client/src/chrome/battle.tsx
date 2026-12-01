@@ -294,7 +294,7 @@ export function CombatFable({
           close={() => show(null)}
         />
       ) : null}
-      <button class="fable-close" type="button" aria-label={view.plan ? "Back to the board" : "Dismiss combat"} onClick={() => send({ t: "aside-battle" })}>
+      <button class="fable-close" type="button" aria-label={view.plan ? "Close the plan" : "Dismiss combat"} onClick={() => send({ t: "aside-battle" })}>
         ✕
       </button>
     </section>

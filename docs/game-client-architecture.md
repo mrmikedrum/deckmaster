@@ -467,14 +467,25 @@ steps out of a pile only into whole free places after what rest shows, in the ac
 pile, lit, and a tap opens it.
 
 **Combat** stays on the table as lanes (layout/combat.ts). Blocked fights between opponents can stand as duels
-in the parted middle (layout/arrange/gathering.ts), or stay on their leaves when the row is full. For my attack decision,
-my attack or an attack on me, app/battle.ts reads Forge's pairings, blocked verdicts and damage facts into the
-battle focus. Eligible attackers and blockers stay lit in their table positions until picked. My committed creatures
-stand below the opponent's, whose nameplate turns to their page. The right wing holds the
+in the parted middle (layout/arrange/gathering.ts), or stay on their leaves when the row is full.
+
+**Attackers are declared on the table**, in a partial focus (play's `declare` cues, `scene/stage/describe.ts`): the
+table falls to its ink wash, what may attack keeps its colour and ember rim, what may be attacked is ringed in gilt
+and what else has a play in the pale light. An attack is a spell's arc (`Arc`) from its creature to its target, by
+tap then tap or by a drag whose arc follows the finger; a pile's die counts what is picked up from it. A target is
+whatever the decision's refs name, a player or a permanent's id; no code here knows a card type that can be attacked.
+The arcs stay until the attack is declared.
+
+**The battle focus** shows a fight's outcome. It opens for a fight of mine once blocks are in or I am asked for
+mine, and stays through tricks and damage (`app/combat.ts`). Before that I am on the table: declaring, or attacked
+and free to act, with "Declare blockers" to go on. **Plan** opens the same focus to look at only (`plan` on its focus
+entry): my picks against each opponent, a page per nameplate, or an attack coming at me. app/battle.ts reads Forge's
+pairings, blocked verdicts and damage facts into it. Blockers stay lit in their table positions until picked. My
+committed creatures stand below the opponent's, whose nameplate turns to their page. The right wing holds the
 stack. Up to seven independent groups per side stand in the open at the standard viewport. The layout keeps the most
 important candidates in each row according to the arrangement engine and opens the remaining cards from a pile.
 Copy groups show their count and expand to individual cards. A printed face sends its card id through the usual play
-gesture path. A selected defender applies to the next attackers I pick.
+gesture path.
 
 **The focus sheets** (the engine's focus containers, `arrange/sheet.ts`): a **pile** opened (any seat's pile, a
 graveyard or exile from its nameplate) lays its cards singly in the pile's order; a seat's
@@ -553,8 +564,17 @@ export interface Controls {                                   // read by the chr
 }
 ```
 
+**Stated intent** (`play/intent.ts`) merges stops without taking a window away. Where the engine previews the
+decision that follows a stop (`ahead` on the decision parked there: beginning of combat previews the attack), the
+player may answer it at that stop. Play keeps the answer, passes the stop, and when the previewed decision is asked
+sends the answer marked `stated` if nothing it hangs on changed (the legal pairings, the battlefield, the stack, no
+decision between). Otherwise it sends nothing and lays the surviving picks out to confirm. A play asked for with an
+answer pending asks "before or after"; after is made at the next priority once the stated decision is answered. The
+prompt notes every merged stop ("Opponents may respond before you declare attackers"). Another pair of stops needs
+the engine's preview, an entry in `Stated["for"]`, and the earlier kind stating it.
+
 Behind it, one file per kind in a table (`play/kinds/`). Selection mechanics are shared (`pick` for subsets,
-multisets and ordered picks: `targets`, `choose`, `order`, `mode`; `pair` for `attack` and `block`; `amount` for
+multisets and ordered picks: `targets`, `choose`, `order`, `mode`; `declare` for `attack`, `pair` for `block`; `amount` for
 `number`); `pay` uses `pick`'s selection and owns its source disambiguation, colour choice and undo; `play`,
 `mulligan` and `confirm` are their own. Whether a choice happens on the table or in a sheet is decided here, from the
 decision and the hit groups' ordered members (which members are options, whether a pile holds unlike cards, whether
@@ -756,7 +776,7 @@ report); a new layer goes on top of its tier, one of each. An entry carries its 
 spread's seat, a sift's group, a sheet's page) and the control keyboard focus returns to when it goes (the chrome's `data-fk`). The app
 keeps it in step with what its layers stand for (`sync`): a `sheet` entry while play presents a sheet, the mulligan
 while one is asked, and the stack layer for every new stack (a new item brings it up again, even set aside) until the
-stack empties. The battle focus opens for combat involving me and hosts any stack while it is up. A game's turn
+stack empties. The battle focus opens for a fight of mine once blocks are in and hosts any stack while it is up. A game's turn
 and Forge's combat ordinal identify the combat (CombatMemory), so the focus, its chip and its card history
 go with it, including a jump to main. Play keeps its choice draft
 and whether its sheet may close.

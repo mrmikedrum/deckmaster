@@ -294,7 +294,7 @@ export class StageRenderer {
     const aimed = new Set<string>();
     for (const a of view.aims) {
       aimed.add(a.id);
-      const spec = { points: a.points, colours: a.colours, faint: a.faint, flare: a.flare };
+      const spec = { points: a.points, colours: a.colours, faint: a.faint, flare: a.flare, ...(a.bold ? { source: true, width: materials.beam.width, jitter: materials.beam.jitter } : {}) };
       let arc = this.arcs.get(a.id);
       if (!arc) {
         arc = new Arc(this.fx, spec, hash(a.id));

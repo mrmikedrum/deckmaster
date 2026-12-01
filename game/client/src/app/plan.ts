@@ -46,14 +46,19 @@ function keyOf(model: TableModel, s: AppState, mode: ChromeMode, pairs: string, 
 export function decisionFactsOf(d: Decision | null, cues: BoardCues): DecisionFacts {
   if (!d) return NO_DECISION;
   const options = new Set<CardId>();
-  for (const r of ("refs" in d ? (d.refs as readonly unknown[]) : []) ?? []) {
-    const ref = r as { readonly card?: CardId | null; readonly blocks?: CardId };
+  // (a stop merged with the attack offers the attack's own pairs too: its attackers and what they may attack)
+  const ahead = d.kind === "play" && d.ahead ? d.ahead.refs : [];
+  for (const r of [...(("refs" in d ? (d.refs as readonly unknown[]) : []) ?? []), ...ahead]) {
+    const ref = r as { readonly card?: CardId | null; readonly blocks?: CardId; readonly to?: string | number };
     if (ref.card != null) options.add(ref.card);
     // (a block names both ends: the attacker is as much a choice as the blocker, so twins of it stand apart)
     if (ref.blocks != null) options.add(ref.blocks);
+    // (and an attack's target that is a permanent is a choice as its attacker is: it steps out of a fold to be aimed at)
+    if (typeof ref.to === "number") options.add(ref.to as CardId);
   }
-  const draft = d.kind === "attack" ? (cues.combat?.attacks.map((a) => a.attacker) ?? []) : [];
-  return { kind: d.kind, options: [...options].sort((a, b) => a - b), draft };
+  const declaring = !!cues.declare && !cues.declare.waiting;
+  const draft = declaring ? (cues.combat?.attacks.map((a) => a.attacker) ?? []) : [];
+  return { kind: declaring ? "attack" : d.kind, options: [...options].sort((a, b) => a - b), draft };
 }
 
 /**
@@ -100,6 +105,8 @@ export function replan(s: AppState, cues: BoardCues, settling = false): Replanne
         settling,
         involved: new Set(involved),
         combat: cues.combat,
+        // (what my attack may be aimed at steps out of its pile to be tapped or dragged onto)
+        ...(cues.declare?.targets.cards.size ? { aimed: cues.declare.targets.cards } : {}),
         ...(blockedOf(model).length ? { blocked: new Set(blockedOf(model)) } : {}),
         // Every opponent's leaf is the arrangement engine's (docs/game-arrangement-engine.md, steps 6 and 8): its
         // memory rides in the layout memory like any seat's.

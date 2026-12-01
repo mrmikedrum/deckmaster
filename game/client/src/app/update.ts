@@ -77,6 +77,11 @@ interface Tx {
   s: AppState;
   readonly fx: Effect[];
   readonly origin?: string | null;
+  /**
+   * Answers play gave as it took a snapshot (one stated ahead, sent the moment its decision arrives) while the answer
+   * before it was still out: the same snapshot may settle that one, so they go once the ledger has read it.
+   */
+  late?: Extract<play.Effect, { kind: "send" }>[];
 }
 
 const done = (tx: Tx): Step => ({ state: tx.s, effects: tx.fx });
@@ -233,6 +238,10 @@ function playEffect(tx: Tx, fx: play.Effect, at: Ms, cause: play.Event): void {
   switch (fx.kind) {
     case "send": {
       const ledger = openAnswer(tx.s.answer, tx.s.session.stop, fx.token, fx.stop, fx.body, at);
+      if (!ledger && cause.t === "snapshot" && tx.s.answer.pending) {
+        (tx.late ??= []).push(fx);
+        return;
+      }
       if (!ledger) {
         // Refused before it left: play hears it as any refusal, through the one settlement route.
         toPlay(tx, { t: "settled", at, token: fx.token, how: "refused", reason: STILL_WAITING }, at);
@@ -347,7 +356,8 @@ function tapDefault(tx: Tx, on: play.Target): void {
   const held = g?.kind === "stack" && t?.layer === "stack" ? g.members[0] : undefined;
   if (held !== undefined) return inspect(tx, held);
   if (t?.layer === "clash") {
-    tx.s = { ...tx.s, focus: dismiss(f).focus };
+    // (the plate of the page a plan shows is no way out of it: its close and "Back to the board" are)
+    if (!(t.plan && g?.kind === "plate")) tx.s = { ...tx.s, focus: dismiss(f).focus };
     return;
   }
   const sifting = t?.layer === "sift";
@@ -500,6 +510,8 @@ function observe(tx: Tx, snap: Snapshot, continuity: Continuity, asked: Ms, at: 
   const before = tx.s.answer;
   tx.s = { ...tx.s, answer: observeAnswer(before, snap, tx.s.session.stop, continuity, asked, at) };
   settle(tx, settledSince(before, tx.s.answer), at);
+  // (an answer play gave with this snapshot goes now that the one before it is settled; still out, it is refused as any)
+  for (const fx of tx.late?.splice(0) ?? []) playEffect(tx, fx, at, { t: "link", at, up: true });
   bridgeWorking(tx, at);
 }
 

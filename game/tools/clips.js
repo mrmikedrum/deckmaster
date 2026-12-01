@@ -107,7 +107,12 @@ const BATTLE_CLIPS = [
     [400, "Attackers declared", "my-three-defenders"], [2000, "Atraxa's tab", tab("Atraxa")], [3500, "Dack's tab", tab("Dack")], [5000, "Marath's tab", tab("Marath")]]),
 ];
 
+// Declaring attackers on the board (fixtures/declare.js): annotated, to watch.
+const DECLARE = require("./fixtures/declare.js");
+const BOARD_CLIPS = DECLARE.CLIPS.map((c) => ({ ...c, catalog: catalogFor([c.first, ...c.beats.flatMap((b) => (b.push ? [b.push] : []))], DECLARE.catalog) }));
+
 module.exports = [
+  ...BOARD_CLIPS,
   ...BATTLE_CLIPS,
   scripted({ name: "game", ms: 1500 * BOARDS.length + 4200, audit: true,
     about: "One game from turn 2 to turn 15: every seat's board grows a turn-step at a time. Then I lean in on Marath's crowded side, tap his biggest pile to look through it, and close it." },

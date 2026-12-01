@@ -195,6 +195,12 @@ export const highlight = {
  */
 export const dim = { full: 0.16, design: 834, dark: 0.9, shade: 0x1c0f06, knee: 0.25, crush: 0.7, drain: 0.7, wash: [1.2, 0.95, 0.62], blur: 1.1 } as const;
 
+/**
+ * An attack being declared is drawn with a spell's arc (three/fx.ts `Arc`), broader and steadier: it is the thing in
+ * hand, guided across the whole table, where a spell's aim is a note beside its card.
+ */
+export const beam = { width: 0.07, jitter: 0.05 } as const;
+
 /** The light shade behind the printed battle focus. */
 export const shade = { battle: 0.34, committed: 0.62 } as const;
 

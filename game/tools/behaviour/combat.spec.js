@@ -7,15 +7,30 @@ const ATTACKERS = ["Meloku the Clouded Mirror", "Master of Waves", "Faerie Maste
 const idOf = (s, n) => find(s, "You", n).id;
 
 test.describe("attack", () => {
-  test("the copy die shows the count and opens the individual cards", async ({ table }) => {
-    await table.open("attack");
+  test("declaring stays on the board: no focus and no printed cards; a plan's copy die opens the individual cards", async ({ table }) => {
+    const s = snapshot("attack");
+    await table.open(s);
+    await expect(table.page.locator(".battle-focus")).toHaveCount(0);
+    const meloku = idOf(s, ATTACKERS[0]);
+    await table.tapCard(meloku); await table.tapPlate("ana");            // Marath
+    await expect(table.page.locator(".battle-focus")).toHaveCount(0);
+    await table.press("Plan");
+    await expect(table.page.locator(".battle-focus[data-battle-plan]")).toHaveCount(1);
+    await expect(table.page.locator(`[data-combat-card="${meloku}"]`)).toHaveClass(/attacker/);
     const die = table.page.getByRole("button", { name: "Expand 2 copies of Beast" });
     await expect(die.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
-    await expect(die.locator("img")).toBeVisible();
     await die.tap();
     const spread = table.page.getByRole("region", { name: "Beast" });
     await expect(spread.locator("[data-combat-card]")).toHaveCount(2);
-    await expect(table.button("No attack")).toBeVisible();
+    await table.page.getByRole("button", { name: "Back to combat" }).click();
+    // a plan is looked at: a tap on a face in it changes nothing, and the board has every pick when I go back
+    await table.page.touchscreen.tap(...Object.values(await table.page.locator(`[data-combat-card="${meloku}"]`).boundingBox().then((r) => ({ x: r.x + r.width / 2, y: r.y + 30 }))));
+    await table.step(100);
+    expect(await table.buttons()).toEqual(["Back to the board", "Attack (1)"]);
+    await table.press("Back to the board");
+    await expect(table.page.locator(".battle-focus")).toHaveCount(0);
+    expect(await table.buttons()).toEqual(["All attack", "Clear", "Plan", "Attack (1)"]);
+    expect(table.answers()).toEqual([]);
   });
 
   test("combat shows buffed and lowered P/T and keeps damage separate", async ({ table }) => {
@@ -40,57 +55,60 @@ test.describe("attack", () => {
     await expect(buff.getByLabel("3 combat damage")).toHaveText("3");
   });
 
-  test("tap creatures to toggle them; Attack (n) sends the picked options in order", async ({ table }) => {
+  test("tap a creature, then what it attacks; Attack (n) sends the picked options in order", async ({ table }) => {
     const s = snapshot("attack");
     await table.open(s);
-    const meloku = idOf(s, ATTACKERS[0]);
-    const print = table.page.locator(`[data-combat-card="${meloku}"]`);
-    await expect(print).toHaveCount(0);
     await expect.poll(() => table.buttons()).toEqual(["All attack", "No attack", "Auto"]);
-    await table.tapCard(meloku);
-    await expect(print).toHaveClass(/attacker/);
+    await table.tapCard(idOf(s, ATTACKERS[0]));
+    expect(await table.page.locator(".l-ctx").innerText()).toContain("Meloku: tap what it attacks");
     await table.tapCard(idOf(s, ATTACKERS[1]));
-    expect(await table.buttons()).toEqual(["All attack", "Clear", "Attack (2)", "Auto"]);
+    await table.tapPlate("ana");                                       // Marath: both go at him
+    expect(await table.buttons()).toEqual(["All attack", "Clear", "Plan", "Attack (2)"]);
     expect(table.answers()).toEqual([]);
     await table.press("Attack (2)");
-    expect((await table.answered(1))[0].answer).toEqual([1, 4]);       // both at Marath, the first opponent
+    expect((await table.answered(1))[0].answer).toEqual([1, 4]);
   });
-  test("tapping a picked creature takes it back", async ({ table }) => {
+  test("tapping an assigned creature takes it back and picks it up; a tap elsewhere puts it down unassigned", async ({ table }) => {
     const s = snapshot("attack");
     await table.open(s);
-    await table.tapCard(idOf(s, ATTACKERS[0])); await table.tapCard(idOf(s, ATTACKERS[2])); await table.tapCard(idOf(s, ATTACKERS[0]));
+    const [a, , c] = ATTACKERS.map((n) => idOf(s, n));
+    await table.tapCard(a); await table.tapCard(c); await table.tapPlate("ana");
+    await table.tapCard(a);                                            // taken back, in hand again
+    expect(await table.buttons()).toEqual(["All attack", "Clear", "Plan", "Attack (1)"]);
+    await table.tap(await table.locate({ open: true }));               // not something to attack: put down
+    expect(await table.page.locator(".l-ctx").count()).toBe(0);
     await table.press("Attack (1)");
     expect((await table.answered(1))[0].answer).toEqual([7]);
   });
-  test("tapping another player's plate aims the picks that follow; the picks so far stay where they were aimed", async ({ table }) => {
+  test("tapping an assigned creature and then another player moves it there", async ({ table }) => {
     const s = snapshot("attack");
     await table.open(s);
-    await table.tapCard(idOf(s, ATTACKERS[0])); await table.tapCard(idOf(s, ATTACKERS[1]));
-    await table.tapPlate("bo");                                        // Atraxa
-    await table.tapCard(idOf(s, ATTACKERS[2]));
-    expect(table.answers()).toEqual([]);
-    await table.press("Attack (3)");
-    expect((await table.answered(1))[0].answer).toEqual([1, 4, 8]);
+    const a = idOf(s, ATTACKERS[0]);
+    await table.tapCard(a); await table.tapPlate("ana");
+    await table.tapCard(a); await table.tapPlate("bo");                // Atraxa instead
+    await table.press("Attack (1)");
+    expect((await table.answered(1))[0].answer).toEqual([2]);
   });
-  test("\"Everyone attacks\" picks every creature at the current target; it is gone once all are picked", async ({ table }) => {
+  test("\"All attack\" picks up every creature for one tap on a target", async ({ table }) => {
     const s = snapshot("attack");
     await table.open(s);
-    await table.tapPlate("cy");                                        // Dack
     await table.press("All attack");
-    expect(await table.buttons()).toEqual(["Clear", "Attack (4)", "Auto"]);
+    expect(await table.buttons()).toEqual(["Clear", "No attack"]);
+    await table.tapPlate("cy");                                        // Dack
+    expect(await table.buttons()).toEqual(["Clear", "Plan", "Attack (4)"]);
     await table.press("Attack (4)");
     expect((await table.answered(1))[0].answer).toEqual([3, 6, 9, 12]);
   });
   test("Clear empties the picks; \"No attack\" sends []", async ({ table }) => {
     const s = snapshot("attack");
     await table.open(s);
-    await table.tapCard(idOf(s, ATTACKERS[0]));
+    await table.tapCard(idOf(s, ATTACKERS[0])); await table.tapPlate("ana");
     await table.press("Clear");
     expect(await table.buttons()).toContain("No attack");
     await table.press("No attack");
     expect((await table.answered(1))[0].answer).toEqual([]);
   });
-  test("dragging a creature onto a player's plate attacks that player", async ({ table }) => {
+  test("dragging a creature onto a player's plate attacks that player; no card is carried", async ({ table }) => {
     const s = snapshot("attack"), { locate } = require("./harness.js");
     await table.open(s);
     const from = await locate(table.page, { card: idOf(s, ATTACKERS[1]) }), to = await locate(table.page, { plate: "cy" });
@@ -98,15 +116,25 @@ test.describe("attack", () => {
     await mouse.move(from.x, from.y);
     await mouse.down();
     await mouse.move(to.x, to.y, { steps: 8 });
-    const face = table.page.locator(".fable-drag");
-    await expect(face).toBeVisible();
-    const box = await face.boundingBox();
-    expect(Math.abs(box.x + box.width / 2 - to.x)).toBeLessThan(3);
+    await expect(table.page.locator(".fable-drag")).toHaveCount(0);    // its arc is guided, on the table
     await mouse.up();
     await table.step(100);
     expect(await table.buttons()).toContain("Attack (1)");
     await table.press("Attack (1)");
     expect((await table.answered(1))[0].answer).toEqual([6]);          // Master of Waves -> Dack
+  });
+  test("a stop merged with the attack: stated there, the pass and then the attack are sent marked stated", async ({ table }) => {
+    const s = snapshot("attack");
+    const refs = s.decision.refs, [a] = ATTACKERS.map((n) => idOf(s, n));
+    const begin = withDecision(s, { kind: "play", prompt: "", options: ["pass"], refs: [{}], min: 1, max: 1, ahead: { kind: "attack", refs } }, (v) => { v.phase = "COMBAT_BEGIN"; });
+    await table.open(begin);
+    await table.tapCard(a); await table.tapPlate("ana");
+    expect(await table.page.locator(".l-note").innerText()).toBe("Opponents may respond before you declare attackers");
+    await table.press("Attack (1)");
+    expect((await table.answered(1))[0]).toMatchObject({ answer: [1], stated: true });
+    await table.push(s);                                               // the engine asks for attackers
+    await table.step(2000);
+    expect((await table.answered(2))[1]).toMatchObject({ answer: [1], stated: true });
   });
   test("a drag the browser cancels picks nothing", async ({ table }) => {
     const s = snapshot("attack"), { locate } = require("./harness.js");
@@ -253,10 +281,8 @@ test.describe("a crowded fight", () => {
     const melo = idOf(s, "Meloku the Clouded Mirror");
     const to = ["Marath", "Atraxa", "Dack", ...IDS];
     await table.open(withDecision(s, { kind: "attack", prompt: "Declare attackers", options: to.map(t => `${melo} -> ${t}`), refs: to.map(t => ({ card: melo, to: t })), min: 0, max: 1 }));
-    await table.tapPlate("bo");                                        // Atraxa's side
-    await choose(table, IDS[4], "Walker E");                             // the defender first
-    await expect(table.page.locator("[data-battle-spread]")).toHaveCount(0);
-    await table.tapCard(melo);
+    await table.tapCard(melo);                                         // the creature first
+    await choose(table, IDS[4], "Walker E");                             // then what it attacks, whatever it is
     await table.press("Attack (1)");
     expect((await table.answered(1))[0].answer).toEqual([8]);
   });
@@ -267,8 +293,10 @@ test.describe("a crowded fight", () => {
     const refs = IDS.flatMap(card => defenders.map(to => ({ card, to })));
     await table.open(withDecision(s, { kind: "attack", prompt: "Declare attackers", options: refs.map(r => `${r.card} -> ${r.to}`), refs, min: 0, max: refs.length }));
     await table.press("All attack");
-    await table.step(2000);                                              // the ten go to the fight
-    await choose(table, IDS[8], NAMES[8]);                               // Rishkar stays home
+    await table.tapPlate("ana");                                       // all ten at Marath
+    await table.step(2000);
+    await choose(table, IDS[8], NAMES[8]);                               // Rishkar is taken back
+    await table.tap(await table.locate({ open: true }));               // and put down: it stays home
     await table.press("Attack (9)");
     expect((await table.answered(1))[0].answer).toEqual(IDS.flatMap((_, i) => (i === 8 ? [] : [3 * i + 1])));
   });

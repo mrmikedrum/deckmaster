@@ -138,8 +138,8 @@ The engine records facts only, one JSON line each, tagged with the agent's turn:
 - `move` for the agent's cards changing zones, including tokens appearing;
 - `life` for any player;
 - `look` for cards seen by scry, surveil, reveal or search;
-- `decision` (kind, prompt, option count, answer by label, and who answered: agent, pilot, model, forced
-  or ai; `p` when the answerer gave its confidence; `via` naming who handed it to the AI; `unlogged` for the
+- `decision` (kind, prompt, option count, answer by label, and who answered: agent, pilot, model, forced,
+  stated (a person's answer given ahead of the decision and applied by their client) or ai; `p` when the answerer gave its confidence; `via` naming who handed it to the AI; `unlogged` for the
   AI's choices a fork can't replay);
 - `eot` at the agent's end step: lands, potential and unspent mana, hand size, creatures, other
   permanents, and the opponents' total life;
@@ -402,7 +402,11 @@ spectator, which pauses on each event as if someone watched; agent-only tables r
 engine with the person in seat one, answering every decision (no `ask` list), and the other seats piloted by Jev
 with each deck's plan and advisor through the same `table.play` as CLI tables; a deck without them is refused,
 never stock-piloted. The person's seat is `watch`ed: it also stops on what the others put on the stack, so they
-see it. The server polls the engine's `view` of that seat (`Session.view`: every zone, the stack with targets,
+see it, and in its own combat when there is something to do besides tapping for mana: at beginning of combat if it
+could attack, and after attackers and blockers are declared once it has. The beginning-of-combat decision carries
+`ahead`, the attack decision that follows a pass (its kind and refs), so the client can take the attack at that stop;
+the engine still asks the attack and checks its answer. An answer the client gives from what the person stated at an
+earlier stop is sent with `stated` and recorded `by: stated`. The server polls the engine's `view` of that seat (`Session.view`: every zone, the stack with targets,
 combat, mana, Forge's game log) and serves it to the client by long polling (`/api/view?v=N`); answers go back as
 option numbers guarded by the decision's key (`/api/answer`; see the protocol below).
 Mana stays the player's own: `--mana creatures` asks which sources pay when a creature could; mana abilities can

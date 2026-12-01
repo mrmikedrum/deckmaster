@@ -26,6 +26,9 @@ export interface TableInputOptions {
   readonly involved?: ReadonlySet<CardId>;
   /** A combat draft (play's `cues.combat`, as plain pairs): drawn over the engine's combat, its fighters in the row. */
   readonly combat?: CombatPairs | null;
+  /** Permanents an attack being declared may be aimed at: lit in place and stepped out of a pile, as what the stack
+   *  aims at is. */
+  readonly aimed?: ReadonlySet<CardId>;
   /** Attackers that have had a blocker this combat (the app remembers them). */
   readonly blocked?: ReadonlySet<CardId>;
   /** What the arrangement engine is told beyond the model: the decision in hand, memory, a forced policy. */
@@ -50,6 +53,7 @@ export function tableInputOf(model: TableModel, o: TableInputOptions): TableInpu
   // down), unless it also fights.
   const fighting = new Set(involved);
   for (const it of model.stack) for (const t of it.targets) if ("card" in t) involved.add(t.card);
+  for (const id of o.aimed ?? []) if (model.cards.get(id)?.zone === "battlefield") involved.add(id);
   const aimed = new Set([...involved].filter((id) => !fighting.has(id)));
   const spells = new Set(model.stack.filter((s) => s.spell && s.source !== null).map((s) => s.source));
   const stack: StackEntry[] = model.stack.map((s) => ({

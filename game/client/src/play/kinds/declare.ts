@@ -65,7 +65,11 @@ export function declareDrag(x: Declare, from: Reached, onto: Reached): Reaction 
 export function declareMarks(x: Declare, m: MarkSink): void {
   const on = assignedOf(x.draft.sel, x.refs);
   for (const id of attackersOf(x.refs)) if (!on.has(id)) m.card(id, x.draft.held.includes(id) ? "selected" : "option");
-  for (const to of targetsOf(x.refs)) if (typeof to === "string" && seated(x.f, to)) m.seat(seatId(to), "option");
+  for (const to of targetsOf(x.refs)) {
+    if (typeof to === "string" && seated(x.f, to)) m.seat(seatId(to), "option");
+    // (with creatures picked up, a permanent they may attack is the choice now: lit as one, in a pile opened too)
+    else if (typeof to === "number" && x.draft.held.length && inPlay(x.f, to as CardId)) m.card(to as CardId, "option");
+  }
 }
 
 export function declareHint(x: Declare): string | null {

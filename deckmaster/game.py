@@ -260,6 +260,9 @@ class Table:
             req.update(defer=True, by="ai")
         else:
             req["answer"] = body.get("answer", [])
+            if body.get("stated") is True:
+                # the client gave this answer from what the person stated at an earlier stop: the record says so
+                req["by"] = "stated"
         result = {}
 
         def send():

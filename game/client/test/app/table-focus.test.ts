@@ -411,6 +411,29 @@ describe("the clash, a table layer", () => {
     expect(battle(r).fronts[0]?.pairings[0]?.blockers.map((x) => x.id)).toEqual([40]);
   });
 
+  it("a stop merged with the attack: stated there, the attack decision is answered in the frame it arrives, marked stated", () => {
+    const pairs = [{ card: 30, to: "Atraxa" }, { card: 30, to: "Dack" }];
+    const begin = fight({ v: 1, at: null, phase: "COMBAT_BEGIN" });
+    (begin.view as Json).active = "You";
+    begin.decision = { id: 9, kind: "play", turn: "combat", prompt: "", repeat: false, options: ["pass"], refs: [{}], min: 1, max: 1, ahead: { kind: "attack", refs: pairs } };
+    const r = started(begin);
+    r.send({ a: "drag", from: { card: 30 as CardId }, onto: { seat: seatId("Dack") } });
+    r.frame((r.now += 10));
+    expect(r.commits.at(-1)!.view.controls.prompt?.note).toBe("Opponents may respond before you declare attackers");
+    r.send({ a: "press", button: "attack" });
+    r.frame((r.now += 10));
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ id: 9, answer: [1], stated: true }]);
+    // the attack decision arrives with the pass still out: the ledger settles that one, then the stated answer goes
+    const ask = fight({ v: 2, at: null, phase: "COMBAT_DECLARE_ATTACKERS" });
+    (ask.view as Json).active = "You";
+    ask.decision = { id: 10, kind: "attack", turn: "attackers", prompt: "Attackers", repeat: false, options: ["a", "b"], refs: pairs, min: 0, max: 2 };
+    r.transport.push(ask);
+    r.frame((r.now += 400));
+    r.frame((r.now += 2000)); // (its cards' data is waited for a moment first, as for any decision)
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ id: 9 }, { id: 10, answer: [2], stated: true }]);
+    expect(r.state.narrative.toasts).toEqual([]);
+  });
+
   it("attacked: the board until I go to my blocks; Plan looks at the fight first; the block decision brings the focus", () => {
     const attacked = (v: number, decision: Json | null, phase = "COMBAT_DECLARE_ATTACKERS"): Json => {
       const e = fight({ v, at: "You", phase });

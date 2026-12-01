@@ -249,6 +249,25 @@ export class Stage {
     return { report, view };
   }
 
+  /**
+   * An attack's arc, straight from its creature to what it attacks (a spell's arc is routed round the table from the
+   * stack's place, which from a creature in my row reads as coming from another card). Onto a player it lands on the
+   * table just under that seat's nameplate, as the plan places it on screen (the plate itself is the chrome's, at the
+   * screen's edge); onto a permanent, on the middle of its piece.
+   */
+  private beamPath(from: Sample, to: string, onto: "card" | "plate" | "spell"): V3[] | null {
+    if (!this.plan || onto === "spell") return null;
+    if (onto === "card") {
+      const at = this.actors.get(to)?.actor.now;
+      return at ? reachPath(this.plan.projector, from, { x: at.pos.x, y: at.pos.y + at.lift + 0.25 * at.s, z: at.pos.z }) : null;
+    }
+    const g = this.plan.hits.groups.find((x) => x.kind === "plate" && `plate:${x.seat}` === to);
+    if (!g) return null;
+    const xs = g.quad.map((p) => p.x), ys = g.quad.map((p) => p.y);
+    const x = (Math.min(...xs) + Math.max(...xs)) / 2, y = Math.max(...ys) + 6;
+    return reachPath(this.plan.projector, from, this.plan.projector.onTable(x, y, 0));
+  }
+
   /** The table's description for a frame: the last one again when nothing it is made from changed (most frames). */
   private describe(frame: SceneFrame): Description {
     const focus = tableFocusKey(frame.focus);
@@ -737,8 +756,8 @@ export class Stage {
       // (a creature dragged off its target shows only the arc that follows the finger)
       if (a.live && guided.has(a.from)) continue;
       const up = f.piece.draw.t === "stack" && f.piece.draw.up;
-      const points = a.raised ? reachPath(this.plan.projector, f.actor.now, null) : aimPath(this.plan.projector, f.actor.now, to.actor.now, a.onto, up);
-      aims.push({ id: a.id, points, colours: a.colours, faint: a.faint, flare: a.onto === "card" && !a.raised });
+      const points = a.raised ? reachPath(this.plan.projector, f.actor.now, null) : (a.live ? this.beamPath(f.actor.now, a.to, a.onto) : null) ?? aimPath(this.plan.projector, f.actor.now, to.actor.now, a.onto, up);
+      aims.push({ id: a.id, points, colours: a.colours, faint: a.faint, flare: !a.raised && (a.onto === "card" || !!a.live), ...(a.live ? { bold: true } : {}) });
     }
     // A creature being dragged to what it attacks: its arc reaches for the finger, or lands on what a drop would attack.
     const g = this.guide;
@@ -748,8 +767,9 @@ export class Stage {
       for (const piece of guided) {
         const f = this.actors.get(piece);
         if (!f) continue;
-        const points = to ? aimPath(this.plan.projector, f.actor.now, to.actor.now, g.over && "seat" in g.over ? "plate" : "card", false) : reachPath(this.plan.projector, f.actor.now, this.plan.projector.onTable(g.at.x, g.at.y, 0));
-        aims.push({ id: `beam:${piece}>drag`, points, colours: this.guideColours.get(piece) ?? [], faint: !to, flare: !!to });
+        const onto = g.over && "seat" in g.over ? "plate" : "card";
+        const points = to && over ? (this.beamPath(f.actor.now, over, onto) ?? aimPath(this.plan.projector, f.actor.now, to.actor.now, onto, false)) : reachPath(this.plan.projector, f.actor.now, this.plan.projector.onTable(g.at.x, g.at.y, 0));
+        aims.push({ id: `beam:${piece}>drag`, points, colours: this.guideColours.get(piece) ?? [], faint: !to, flare: true, bold: true });
       }
     }
     return {

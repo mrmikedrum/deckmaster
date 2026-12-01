@@ -613,7 +613,7 @@ async function tapCard(page, card) {
 }
 
 const copyPileFixture = () => ({ catalog: design.catalog, envelopes: [MOMENTS["dice-high"].env] });
-module.exports = { MOMENTS, design, BATTLE, copyPileFixture };
+module.exports = { MOMENTS, design, BATTLE, copyPileFixture, fixtures: { fight, attackDecision, blockDecision, playDecision, rest, clone, base, dealt, MINE, TEZZERET, ATRAXA6, snapOnStack } };
 
 if (require.main === module) (async () => {
   // --viewport WxH: CSS px (the table scales with it: twice the iPad's is the same picture at twice the detail).

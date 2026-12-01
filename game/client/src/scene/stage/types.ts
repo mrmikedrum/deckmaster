@@ -496,6 +496,8 @@ export interface AimView {
   readonly colours: readonly string[];
   readonly faint: boolean;
   readonly flare: boolean;
+  /** An attack being declared: the same arc, drawn broader and lit where it leaves, since it is the thing being guided. */
+  readonly bold?: boolean;
 }
 
 /** A blow landing on a plaque as its life drops (h.js `buildBoard`): a burst of streaks thrown off the plate. */
