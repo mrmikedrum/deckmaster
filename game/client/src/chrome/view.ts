@@ -113,6 +113,7 @@ export interface CombatFighter {
   readonly name: string;
   readonly image: string | null;
   readonly stats: string | null;
+  readonly statInk?: string;
   /** Current power, for arrow figures; null for a planeswalker. */
   readonly power: number | null;
   readonly keywords: readonly string[];
@@ -431,6 +432,8 @@ export interface ChromePorts {
   readonly now?: () => Ms;
   /** Text width in CSS px for a CSS font (the fan's label widths); a canvas measure unless a test gives its own. */
   readonly measure?: (text: string, font: string) => number;
+  /** A rendered row of the table's dice for a combat copy group. */
+  readonly diceImage?: (count: number) => string | undefined;
 }
 
 /** What a commit reports: the app's RenderReport. */

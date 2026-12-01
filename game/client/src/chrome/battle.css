@@ -26,14 +26,7 @@
       filter 0.3s;
     animation: fable-in 0.26s ease-out both;
   }
-  .fable-print {
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-    border-radius: inherit;
-    background: var(--ink);
-  }
-  .fable-card img,
+  .fable-card > img,
   .fable-spell img {
     position: absolute;
     inset: 0;
@@ -70,50 +63,37 @@
     text-align: center;
     animation: fable-figure 0.9s ease-out;
   }
-  /* Copies rest in a tossed heap behind the print, with a bone die on top. */
-  .fable-card.stacked {
-    isolation: isolate;
-  }
-  .fable-card.stacked::before,
-  .fable-card.stacked::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    border: 1px solid var(--card-edge);
-    border-radius: inherit;
-    background: var(--ink-2);
-    box-shadow:
-      inset 0 0 0 1px var(--ink-3),
-      1px 2px 2px var(--card-edge);
-    transform: translate(4%, -5%) rotate(3deg);
-  }
-  .fable-card.stacked::after {
-    background: var(--wood-base);
-    transform: translate(2%, -3%) rotate(-3deg);
-  }
-  .copy-die {
+  .copy-die,
+  .copy-count {
     position: absolute;
     left: 0;
     top: 0;
-    width: clamp(calc(26 * var(--u)), calc(var(--w) * 0.32), calc(40 * var(--u)));
-    padding: 0;
-    border: 0;
-    background: none;
     pointer-events: auto;
     cursor: pointer;
   }
-  .copy-die svg {
+  .copy-die {
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .fable-card .copy-die img {
+    position: static;
     display: block;
-    width: 100%;
-    filter: drop-shadow(1px 2px 2px var(--wood-dark));
+    width: auto;
+    max-width: 100%;
+    height: clamp(calc(29 * var(--u)), calc(var(--w) * 0.34), calc(44 * var(--u)));
+    filter: drop-shadow(1px 2px 1px var(--wood-dark));
+    object-fit: contain;
   }
-  .copy-die text {
-    fill: var(--ink);
-    font: 700 19px var(--num);
-    text-anchor: middle;
+  .copy-count {
+    padding: 0.06em 0.24em;
+    border: 1px solid var(--card-edge);
+    border-radius: 4px;
+    background: var(--sheet);
+    font: 700 max(13px, calc(var(--w) * 0.17)) / 1.1 var(--num);
   }
-  /* Damage marked on a creature, in the scribe's red on a slip; and where it went when it left. */
+  /* Reported combat damage in red, and where the creature went if it left. */
   .fable-card .hit {
     position: absolute;
     left: 2.5%;
@@ -177,13 +157,14 @@
   /* My reserve: my creatures out of this fight, each card's head showing under my line. */
   .fable-card.bench,
   .fable-card.aside {
+    overflow: hidden;
     border-radius: calc(var(--w) * 0.05) calc(var(--w) * 0.05) 0 0;
   }
   .fable-card.bench {
     transition: filter 0.3s;
   }
-  .fable-card.bench img,
-  .fable-card.aside img {
+  .fable-card.bench > img,
+  .fable-card.aside > img {
     height: calc(var(--w) * 1.3968);
     border-radius: 0;
   }
@@ -205,11 +186,11 @@
     font: 700 calc(15 * var(--u)) / 1.2 var(--num);
     white-space: nowrap;
   }
-  .fable-card.bench.tapped img,
-  .fable-card.aside.tapped img {
+  .fable-card.bench.tapped > img,
+  .fable-card.aside.tapped > img {
     filter: grayscale(0.55) brightness(0.62);
   }
-  .fable-card.bench.away img {
+  .fable-card.bench.away > img {
     filter: grayscale(0.5) brightness(0.55);
   }
   .fable-card .away-to {

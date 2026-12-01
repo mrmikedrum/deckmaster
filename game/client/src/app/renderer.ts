@@ -214,7 +214,10 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   };
 
   function build(s: AppState): void {
-    chrome ??= chromeRenderer(ports.ui, { emit: (i) => ports.emit(i), wake: ports.wake, measure });
+    chrome ??= chromeRenderer(ports.ui, {
+      emit: (i) => ports.emit(i), wake: ports.wake, measure,
+      diceImage: (count) => scene?.host?.diceImage(count),
+    });
     if (scene || failed || s.viewport.w <= 0 || s.viewport.h <= 0) return;
     const sc = createScene({ canvas: ports.canvas, viewport: { w: s.viewport.w, h: s.viewport.h }, dpr: ports.dpr(), wake: ports.wake });
     scene = sc;

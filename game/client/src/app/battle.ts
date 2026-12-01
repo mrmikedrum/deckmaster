@@ -2,6 +2,7 @@ import type { BattleSide, BattleSpell, CombatFighter, CombatFront, CombatPairing
 import type { CombatPairs, TablePlan } from "../layout";
 import type { SeatId, TableModel } from "../model";
 import type { CardId, Decision } from "../protocol";
+import { statInk } from "../theme";
 import { blockedOf, combatDamage } from "./combat";
 
 type Attack = CombatPairs["attacks"][number];
@@ -96,6 +97,8 @@ export function battleViewOf(
       const was = memory.seen.get(id);
       return was ? { ...was, mark: null, fallen: true, gone: was.gone ?? "away" } : null;
     }
+    const { power, toughness } = c;
+    const { basePower, baseToughness } = c.face;
     const made: CombatFighter = {
       tapped: c.tapped,
       walker: /Planeswalker/.test(c.face.type),
@@ -107,12 +110,13 @@ export function battleViewOf(
       name: c.face.name,
       image: c.face.img,
       stats:
-        c.power !== null && c.toughness !== null
-          ? `${c.power}/${c.toughness}`
+        power !== null && toughness !== null
+          ? `${power}/${toughness}`
           : c.loyalty !== null
             ? String(c.loyalty)
             : null,
-      power: c.power,
+      ...(power !== null && toughness !== null ? { statInk: statInk({ power, toughness, basePower, baseToughness }) } : {}),
+      power,
       keywords: KEYWORDS.filter((k) => c.keywords.some((has) => has.toLowerCase() === k.toLowerCase())),
       mark: c.zone === "battlefield" ? (marks.get(id) ?? null) : null,
       fallen: c.zone !== "battlefield",

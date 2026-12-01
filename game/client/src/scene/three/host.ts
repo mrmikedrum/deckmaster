@@ -31,7 +31,7 @@ import { applyCamera, cameraParams, renderSizes } from "./camera";
 import type { CameraParams } from "./camera";
 import { DecalBatch } from "./batch";
 import { CardDeck } from "./cards";
-import { DiceDeck } from "./dice";
+import { DiceDeck, renderDiceImage } from "./dice";
 import type { DieKind, Solid } from "./dice";
 import type { CardKit } from "./cards";
 import { cardGeometry } from "./geometry";
@@ -140,6 +140,7 @@ export class Host {
   private decals: DecalBatch;
   private dice: DiceDeck;
   private diceLease: Lease;
+  private readonly diceImages = new Map<number, string>();
   private readonly batches = new Group();
   private room: Texture | null = null;
   private backLease: Lease;
@@ -219,6 +220,15 @@ export class Host {
   }
   dieSolid(kind: DieKind): Solid {
     return this.dice.solid(kind);
+  }
+  diceImage(count: number): string | undefined {
+    const cached = this.diceImages.get(count);
+    if (cached !== undefined || this.lost) return cached;
+    const image = renderDiceImage(this, this.world, this.diceLease.texture, count);
+    if (!image) return;
+    if (this.diceImages.size >= 64) this.diceImages.delete(this.diceImages.keys().next().value!);
+    this.diceImages.set(count, image);
+    return image;
   }
   /** What a card needs to be made. */
   get kit(): CardKit {

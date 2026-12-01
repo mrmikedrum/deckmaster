@@ -132,7 +132,7 @@ interface Grp {
   readonly walker: CombatFighter | null;
 }
 
-const twin = (a: CombatFighter): string => JSON.stringify([a.name, a.image, a.stats, a.keywords, a.tapped]);
+const twin = (a: CombatFighter): string => JSON.stringify([a.name, a.image, a.stats, a.statInk, a.keywords, a.tapped]);
 
 /** Identical unblocked copies share a face and count. Distinct assignments keep their own columns. */
 function columnsOf(front: CombatFront, resolved: boolean): Col[] {

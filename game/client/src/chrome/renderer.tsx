@@ -31,6 +31,7 @@ import { Chips, GameButton, HandList, Menu, Mulligan, SheetMarks, SiftBar } from
 import { Plates, SeatFocus } from "./plates";
 import { CombatFable, fableStateOf, plateSpots } from "./battle";
 import type { PlateSpots } from "./battle";
+import { layoutFable } from "./battle-layout";
 import { Prompt, WaitingPrompt } from "./prompt";
 import { isOrder } from "./send";
 import type { Send } from "./send";
@@ -412,6 +413,18 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
         const battleState = battle
           ? fableStateOf(battle, view.plates.filter((p) => !p.out).map((p) => p.seat), battle.choosing === "attack" ? (battleTab ?? battle.aim) : battleTab)
           : null;
+        const battleLayout = battle && battleState ? layoutFable(battle, battleState.page, {
+          ...room,
+          seals: [...battleState.tabs.values()].some((t) => t.seal !== null),
+          plateX: (seat) => (seat === null ? null : (battlePlates[seat]?.x ?? null)),
+        }) : null;
+        const copyDice = new Map<number, string>();
+        for (const card of battleLayout?.cards ?? []) {
+          const count = card.copies.length;
+          if (count < 2 || copyDice.has(count)) continue;
+          const image = ports.diceImage?.(count);
+          if (image) copyDice.set(count, image);
+        }
         const drawLayer = (l: ChromeLayer) => {
           const style = layerStyle(l);
           switch (l) {
@@ -480,9 +493,10 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
                 {drawLayer(l)}
               </div>
             ))}
-            {battle && battleState ? (
+            {battle && battleState && battleLayout ? (
               <div inert={base}>
-                <CombatFable key={battle.key} view={battle} state={battleState} room={room} plates={battlePlates} send={send} />
+                <CombatFable key={battle.key} view={battle} page={battleState.page} layout={battleLayout} copyDice={copyDice}
+                  room={room} plates={battlePlates} send={send} />
               </div>
             ) : null}
             {view.waiting === null ? (

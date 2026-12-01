@@ -50,6 +50,7 @@ export const colour = {
   gold: "#d6b27a",
   commander: "#f1c86a",
   buff: "#72e092",
+  statBuff: "#1a6a30",
   hurt: "#ff6f6f",
   /** A card's edge on the table (three.js reads these as hex integers). */
   cardEdge: 0x2a1f14,

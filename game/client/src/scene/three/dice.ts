@@ -1,11 +1,17 @@
 // One instanced mesh per solid and focus layer, all reading one sheet of numbers, runes and bare bone. Each die has one numeric
 // face. The per-instance atlas offset changes that face's number without creating another material or draw call.
-import { BufferAttribute, BufferGeometry, Color, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Vector3 } from "three";
-import type { Object3D, Scene, Texture } from "three";
+import {
+  BufferAttribute, BufferGeometry, Color, Group, HalfFloatType, InstancedBufferAttribute,
+  InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, OrthographicCamera,
+  Scene, Vector3, WebGLRenderTarget,
+} from "three";
+import type { Object3D, Texture } from "three";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { DICE_SHEET, materials } from "../../theme";
 import { ABOVE } from "./focus-pass";
 import { COVERS, PILE_PART } from "./geometry";
 import type { Host } from "./host";
+import type { World } from "./world";
 
 const P = materials.dice;
 
@@ -386,5 +392,65 @@ export class Dice {
     const k = this.changedAt === null || still ? 1 : Math.min(1, (t - this.changedAt) / P.tumble);
     for (const d of this.dice) d.pose(k);
     if (k >= 1) this.changedAt = null;
+  }
+}
+
+/** Photograph the board's dice for the chrome, with the board's light and output pass. */
+export function renderDiceImage(host: Host, world: World, sheet: Texture, count: number): string | undefined {
+  const canvas = host.canvas.ownerDocument.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  const dice = new Dice(host, 0);
+  dice.set(count);
+  const deck = new DiceDeck(sheet);
+  const lamp = world.lamp.clone();
+  lamp.castShadow = false;
+  const scene = new Scene();
+  scene.environment = host.scene.environment;
+  scene.environmentIntensity = host.scene.environmentIntensity;
+  dice.group.position.x = -dice.span / 2;
+  scene.add(lamp, lamp.target, world.fill.clone(), dice.group, deck.group);
+  scene.updateMatrixWorld();
+  deck.sync(scene);
+
+  const h = 0.38;
+  const w = Math.max(h, dice.span + 0.08);
+  const camera = new OrthographicCamera(-w / 2, w / 2, h / 2, -h / 2, 0.1, 5);
+  camera.position.set(0, 2, 1.25);
+  camera.lookAt(0, 0.12, 0);
+  const height = 128;
+  const width = Math.ceil(height * w / h);
+  const linear = new WebGLRenderTarget(width, height, { type: HalfFloatType, samples: 4 });
+  const output = new WebGLRenderTarget(width, height);
+  const pass = new OutputPass();
+  const renderer = host.renderer;
+  const previous = renderer.getRenderTarget();
+  const alpha = renderer.getClearAlpha();
+  try {
+    renderer.setClearAlpha(0);
+    renderer.setRenderTarget(linear);
+    renderer.render(scene, camera);
+    pass.render(renderer, output, linear, 0, false);
+    const pixels = new Uint8Array(width * height * 4);
+    renderer.readRenderTargetPixels(output, 0, 0, width, height, pixels);
+    canvas.width = width;
+    canvas.height = height;
+    const image = ctx.createImageData(width, height);
+    const stride = width * 4;
+    for (let y = 0; y < height; y++) {
+      const row = (height - 1 - y) * stride;
+      image.data.set(pixels.subarray(row, row + stride), y * stride);
+    }
+    ctx.putImageData(image, 0, 0);
+    return canvas.toDataURL();
+  } finally {
+    renderer.setRenderTarget(previous);
+    renderer.setClearAlpha(alpha);
+    pass.dispose();
+    output.dispose();
+    linear.dispose();
+    deck.dispose();
+    dice.dispose();
   }
 }

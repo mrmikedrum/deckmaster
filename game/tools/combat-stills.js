@@ -322,6 +322,18 @@ const BATTLE = {
 const WALKER_ATTACK = [[1089, TEZZERET], [1027, TEZZERET], [1057, "Atraxa"], [1090, "Atraxa"]];
 const BATTLE_MOMENTS = {
   "battle-1-plan": { what: "I may attack: my creatures below, Marath's untapped creatures above; nothing picked yet", env: BATTLE.plan },
+  "battle-percentile": {
+    what: "A group of 24 Beasts in the focus reads as 20 and 4 on the board's percentile dice",
+    env: battle(20, {
+      attackers: [], phase: "COMBAT_DECLARE_ATTACKERS", tap: false, decision: attackDecision([TEZZERET]),
+      edit: (_e, seat) => {
+        const marath = seat("Marath");
+        const beast = marath.battlefield.find((c) => c.name === "Beast" && !c.tapped);
+        marath.battlefield = marath.battlefield.filter((c) => c.name !== "Beast" || c.tapped);
+        for (let i = 0; i < 24; i++) marath.battlefield.push({ ...beast, id: 90000 + i });
+      },
+    }),
+  },
   "battle-2-declare": { what: "Four of mine picked at Marath: each steps up and raises its mark", env: BATTLE.plan, acts: [{ card: 1089 }, { card: 1057 }, { card: 1027 }, { card: 1090 }] },
   "battle-3-wait": { what: "Declared, waiting for Marath: the focus holds the attack", envs: [BATTLE.plan, BATTLE.wait] },
   "battle-4-blocks": { what: "Marath's blocks are in and I have priority: two blockers have walked out to face my attackers", envs: [BATTLE.plan, BATTLE.wait, BATTLE.blocks] },
@@ -329,6 +341,16 @@ const BATTLE_MOMENTS = {
   "battle-6-trick": { what: "Snap on the stack, in the focus's wing, its thread on Herd Baloth", envs: [BATTLE.plan, BATTLE.wait, BATTLE.blocks, BATTLE.target, BATTLE.trick] },
   "battle-7-resolved": { what: "Snap resolved: Herd Baloth is gone from where it stood; Meloku stays blocked", envs: [BATTLE.plan, BATTLE.wait, BATTLE.blocks, BATTLE.target, BATTLE.trick, BATTLE.resolved] },
   "battle-8-damage": { what: "Damage: 4 to Marath, Master of Waves died to the Beast", envs: [BATTLE.plan, BATTLE.wait, BATTLE.blocks, BATTLE.target, BATTLE.trick, BATTLE.resolved, BATTLE.damage] },
+  "battle-stats": {
+    what: "The Beast's P/T is raised with 2 damage dealt to it; Whirler Rogue's P/T is lowered",
+    envs: [BATTLE.plan, BATTLE.wait, BATTLE.blocks, BATTLE.resolved, (() => {
+      const e = clone(BATTLE.damage);
+      const cards = e.view.players.flatMap((p) => p.battlefield);
+      Object.assign(cards.find((c) => c.id === 1066), { power: 5, toughness: 5 });
+      Object.assign(cards.find((c) => c.id === 1090), { power: 1, toughness: 1 });
+      return e;
+    })()],
+  },
   "walker-1-declare": {
     what: "Atraxa's page: two of mine sent at her planeswalker Tezzeret, two at Atraxa herself",
     env: BATTLE.plan, acts: [{ plate: "Atraxa" }, { card: TEZZERET }, { card: 1089 }, { card: 1027 }, { plate: "Atraxa" }, { card: 1057 }, { card: 1090 }],

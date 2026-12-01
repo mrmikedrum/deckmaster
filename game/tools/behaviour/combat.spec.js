@@ -10,11 +10,34 @@ test.describe("attack", () => {
   test("the copy die shows the count and opens the individual cards", async ({ table }) => {
     await table.open("attack");
     const die = table.page.getByRole("button", { name: "Expand 2 copies of Beast" });
-    await expect(die).toHaveText("2");
+    await expect(die.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
+    await expect(die.locator("img")).toBeVisible();
     await die.tap();
     const spread = table.page.getByRole("region", { name: "Beast" });
     await expect(spread.locator("[data-combat-card]")).toHaveCount(2);
     await expect(table.button("No attack")).toBeVisible();
+  });
+
+  test("combat shows buffed and lowered P/T and keeps damage separate", async ({ table }) => {
+    const s = snapshot("block");
+    const buffed = idOf(s, "Meloku the Clouded Mirror");
+    const lowered = find(s, "Marath", "Herd Baloth").id;
+    const d = withDecision(s, null, (v) => {
+      const cards = v.players.flatMap((p) => p.battlefield);
+      Object.assign(cards.find((c) => c.id === buffed), { power: 3, toughness: 5 });
+      Object.assign(cards.find((c) => c.id === lowered), { power: 3, toughness: 3 });
+      v.phase = "COMBAT_DAMAGE";
+      v.combat.blockers = [{ id: buffed, blocking: lowered }];
+      v.combat.damage = [{ source: lowered, target: buffed, defender: "You", amount: 3 }];
+    });
+    await table.open(d);
+    const buff = table.page.locator(`[data-combat-card="${buffed}"]`);
+    const debuff = table.page.locator(`[data-combat-card="${lowered}"]`);
+    await expect(buff.locator(".pt")).toHaveText("3/5");
+    await expect(buff.locator(".pt")).toHaveCSS("color", "rgb(26, 106, 48)");
+    await expect(debuff.locator(".pt")).toHaveText("3/3");
+    await expect(debuff.locator(".pt")).toHaveCSS("color", "rgb(156, 31, 36)");
+    await expect(buff.getByLabel("3 combat damage")).toHaveText("3");
   });
 
   test("tap creatures to toggle them; Attack (n) sends the picked options in order", async ({ table }) => {
