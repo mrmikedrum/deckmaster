@@ -433,6 +433,8 @@ export interface ActorView {
   readonly mark: Mark | null;
   /** The face it shows now (a zone's last arrived card), or null. */
   readonly face: FaceSpec | null;
+  /** The large print corresponding to this rendered face, when known. */
+  readonly print?: string;
   /** What has arrived (a pile's count follows it). */
   readonly shown: number;
   readonly sample: Sample;

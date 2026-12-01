@@ -78,7 +78,6 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   let binding: PointerBinding | null = null;
   const handPoses = new Map<CardId, { seq: number; pose: ScreenPose }>();
   let handGen: number | undefined;
-  let printModel: AppState["model"] = null;
   let drewScene = false;
   let opening: { gen: number; cancel: Cancel; released: boolean; requested: boolean } | null = null;
   /** What the last commit showed: canvas gestures are stamped with it and aimed at its stop. */
@@ -250,17 +249,16 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
         opening?.cancel();
         opening = null;
       }
-      const c = chrome!.show(chromeView(state, sceneReport, measure), now);
-      if (state.model !== printModel) {
-        printModel = state.model;
-        const hand: string[] = [], publicPrints: string[] = [];
-        for (const card of printModel?.cards.values() ?? []) {
-          const url = card.face.img;
-          if (!card.faceDown && url?.startsWith("cache/card-large/"))
-            (card.zone === "hand" ? hand : publicPrints).push(url);
-        }
-        prefetchPrints(new Set([...hand, ...publicPrints]));
-      }
+      const view = chromeView(state, sceneReport, measure);
+      const c = chrome!.show(view, now);
+      const hand = view.hand.away ? [] : view.hand.cards.map((card) => card.image);
+      const commanders = view.plates.flatMap((plate) => plate.commanders?.map((card) =>
+        card.id === null ? null : state.model?.cards.get(card.id)?.face.img) ?? []);
+      // Use the panel's rendered page, including choices whose cards aren't in the table model.
+      const panel = view.layers.length ? Array.from(ports.ui.querySelectorAll<HTMLElement>(".l-layer-slot:not([inert]) [style*='cache/card-large/']"),
+        (element) => element.style.backgroundImage.match(/^url\(["']?(cache\/card-large\/[^"'()]+)["']?\)$/)?.[1]) : [];
+      prefetchPrints(new Set([...hand, ...commanders, ...(sceneReport ? scene?.prints ?? [] : []), ...panel]
+        .filter((url): url is string => !!url?.startsWith("cache/card-large/"))));
       const consumed = sceneReport?.consumedSeq ?? -Infinity;
       for (const [id, { seq }] of handPoses) {
         const zone = frame?.model.cards.get(id)?.zone;
@@ -279,7 +277,6 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
     },
     dispose() {
       handPoses.clear();
-      printModel = null;
       drewScene = false;
       opening?.cancel();
       opening = null;

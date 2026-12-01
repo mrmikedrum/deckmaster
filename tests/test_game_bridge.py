@@ -140,6 +140,93 @@ class CardImageTest(unittest.TestCase):
             self.assertEqual(lookup.call_count, 2)
             download.assert_called_once_with(found["Forest"]["image_uris"]["large"], raw=True)
 
+    def test_unrelated_lookup_proceeds_while_a_name_is_being_warmed(self):
+        started, release = threading.Event(), threading.Event()
+
+        def lookup(names):
+            if names == ["Forest"]:
+                started.set()
+                if not release.wait(5):
+                    raise AssertionError("test never released the warm lookup")
+            return {n: {"type_line": "Basic Land"} for n in names}
+
+        with mock.patch.object(game, "scryfall", side_effect=lookup) as upstream, ThreadPoolExecutor(3) as pool:
+            pending = pool.submit(game.lookup_cards, ["Forest"])
+            try:
+                self.assertTrue(started.wait(2))
+                foreground = pool.submit(game.cards, ["Forest", "Island"])
+                # Island can also be read through its own request before Forest returns.
+                island = pool.submit(game.cards, ["Island"])
+                self.assertEqual(island.result(timeout=2)["Island"]["faces"][0]["type"], "Basic Land")
+                self.assertFalse(pending.done())
+            finally:
+                release.set()
+            self.assertEqual(set(foreground.result(timeout=2)), {"Forest", "Island"})
+            self.assertEqual(upstream.call_args_list, [mock.call(["Forest"]), mock.call(["Island"])])
+
+    def test_negative_lookup_cools_down_but_transient_failure_does_not_become_a_miss(self):
+        with mock.patch.object(game, "scryfall", side_effect=[{"Forest": None}, TimeoutError(),
+                                                            {"Island": {"type_line": "Basic Land"}},
+                                                            {"Forest": {"type_line": "Basic Land"}}]) as lookup, \
+                mock.patch.object(game.traceback, "print_exc"):
+            first = game.cards(["Forest"])
+            self.assertEqual(first["Forest"]["lookupStatus"], "missing")
+            self.assertEqual(game.cards(["Forest"]), first)
+            self.assertEqual(game.cards(["Island"])["Island"]["lookupStatus"], "retry")
+            self.assertEqual(game.cards(["Island"])["Island"]["faces"][0]["type"], "Basic Land")
+            self.now += game.MISSING_RETRY
+            self.assertEqual(game.cards(["Forest"])["Forest"]["faces"][0]["type"], "Basic Land")
+            self.assertEqual(lookup.call_count, 4)
+
+    def test_warmer_retries_rate_limited_batch_and_stops_on_terminal_views(self):
+        uris = {size: "https://example.test/" + size for size in ("art_crop", "normal", "large")}
+        t = table()
+        seats = [{"commanders": ["Forest"], "main": []}]
+
+        def lookup(names):
+            if game.SCRYFALL_RETRY_AT == 0:
+                game.SCRYFALL_RETRY_AT = self.now + 2
+                return {}
+            return {"Forest": {"image_uris": uris}}
+
+        def advance(seconds):
+            self.now += seconds
+
+        with mock.patch.object(game, "SCRYFALL_RETRY_AT", 0), \
+                mock.patch.object(game, "scryfall", side_effect=lookup) as upstream, \
+                mock.patch.object(game, "get", return_value=b"image"), \
+                mock.patch.object(game.time, "sleep", side_effect=advance):
+            self.assertEqual(game.warm_cards(game.table_batches(t, t.generation, seats), lambda: t.warming(t.generation)), [])
+            self.assertEqual(upstream.call_count, 2)
+        for status in ("over", "error", "interrupted"):
+            t.snapshot["state"] = status
+            self.assertEqual(list(game.table_batches(t, t.generation, seats)), [])
+
+    def test_prune_keeps_referenced_sizes_and_fixture_files(self):
+        keep, orphan = "a" * 64 + ".jpg", "b" * 64 + ".jpg"
+        game.CARDS["Forest"] = {"faces": [{"img": "cache/card-large/" + keep}]}
+        for directory in ("art", "card", "card-large"):
+            for name in (keep, orphan, "fixture.jpg"):
+                game.write_cache_file(self.cache / directory / name, b"image")
+        game.prune_images()
+        for directory in ("art", "card", "card-large"):
+            self.assertEqual({p.name for p in (self.cache / directory).iterdir()}, {keep, "fixture.jpg"})
+
+    def test_fill_cache_uses_running_owner_without_opening_the_catalog_locally(self):
+        import fcntl
+        token = "test-owner"
+        with mock.patch.object(game, "owner_file", return_value=self.cache / ".owner"), \
+                mock.patch.object(game, "FILL_TOKEN", token), mock.patch.object(game, "fill_owned_cache", return_value=0) as fill, \
+                mock.patch.object(game, "load_cards") as load, Server(self.cache / "dist", None) as server, game.open_owner() as owner:
+            fcntl.flock(owner, fcntl.LOCK_EX)
+            registration = game.owner_file().with_suffix(".json")
+            self.addCleanup(registration.unlink, missing_ok=True)
+            game.write_cache_file(registration, json.dumps({"port": server.httpd.server_port, "token": token}).encode())
+            self.assertEqual(server.get("/api/fill-cache", "POST", {})[0], 403)
+            self.assertEqual(game.fill_cache(), 0)
+            fill.assert_called_once()
+            load.assert_not_called()
+
     def test_reload_retries_legacy_lookup_placeholders(self):
         missing = {"name": "Forest", "faces": [{"name": "Forest", "art": None, "img": None, "keywords": []}],
                    "produces": [], "identity": [], "layout": "normal"}

@@ -680,6 +680,7 @@ export class Stage {
       const faceCard = p.kind === "unit" ? (st.shown.includes(p.face!) ? p.face : (st.shown[0] ?? p.face)) : p.face;
       const fm = this.faceOf(st, faceCard, p.mark, p.small ?? false);
       const face = fm?.face ?? null;
+      const print = faceCard !== null && face && !face.down ? this.model?.cards.get(faceCard)?.face.img : null;
       // Its Auras and Equipment are drawn once they have arrived, and never counted in its title.
       const dressedAll = p.draw.t === "unit" ? p.draw.dressed : [];
       const dressed = dressedAll.filter((d) => st.shown.includes(d.card));
@@ -693,6 +694,7 @@ export class Stage {
         draw,
         mark: p.mark,
         face,
+        ...(print ? { print } : {}),
         shown: count,
         sample,
         visible: !p.needsMembers || st.shown.length > 0,
