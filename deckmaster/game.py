@@ -131,8 +131,6 @@ class Table:
         mine = decks.get(me[:-4] if me.endswith(".txt") else me)
         agents = [configured_seat(slug) for slug in others]
         model.key()  # check configured Jev access; never expose the key in a response or log
-        if engine.SOCKET.exists():
-            close_table()
         seats = []
         self.usage, self.outcomes, self.pilots = model.Usage(), {}, {"You": "human"}
         names = {"You"}
@@ -157,6 +155,10 @@ class Table:
             else:
                 seat["watch"] = True  # stop on what the others put on the stack, so you see it
             seats.append(seat)
+        # Forge owns the draw. Use the startup time for the known deck, then prioritize the observed hand.
+        threading.Thread(target=warm_cards, args=(table_batches(self, gen, seats),), daemon=True).start()
+        if engine.SOCKET.exists():
+            close_table()
         # Forge's lobby can hold the last table's port for a while after it ends: each table takes the next one.
         try:
             reply = engine.request({"cmd": "table", "seats": seats, "people": 0, "port": ARGS.table_port + gen % 20})
@@ -168,7 +170,7 @@ class Table:
         for agent in agents:
             sid = self.seats[agent.name]
             threading.Thread(target=self.jev_seat, args=(agent, sid, gen, len(seats)), daemon=True).start()
-        threading.Thread(target=self.watch, args=(gen, self.mine, seats), daemon=True).start()
+        threading.Thread(target=self.watch, args=(gen, self.mine), daemon=True).start()
         return reply
 
     def jev_seat(self, seat, sid, gen, players):
@@ -179,7 +181,7 @@ class Table:
                 self.error = f"{seat.name}'s Jev pilot stopped: {error}"
                 print(self.error, flush=True)
 
-    def watch(self, gen, session, seats=()):
+    def watch(self, gen, session):
         """Game `gen`'s watcher: polls its own seat's view until a newer game begins. A view that comes back after that
         is dropped (`show` checks the gen under the lock), so it never overwrites the newer game's snapshot."""
         pid = engine.engine_pid()
@@ -203,11 +205,6 @@ class Table:
                 opening = False
                 if not self.show(snapshot(reply, gen, self.pilots), gen, session):
                     return
-                view = reply.get("view") or {}
-                if seats and (reply.get("decision") or view.get("turn") or "over" in reply):
-                    threading.Thread(target=warm_cards, args=(table_batches(self, gen, seats),),
-                                     daemon=True).start()
-                    seats = ()
                 if "over" in reply:
                     return
                 time.sleep(0.12 if reply.get("decision") else 0.25)
@@ -660,7 +657,7 @@ def deck_names(seats):
 def table_batches(table, gen, seats):
     deck = list(deck_names(seats))
     seen = set()
-    while table.generation == gen:
+    while table.generation == gen and table.snapshot["state"] != "error":
         view = table.snapshot.get("view") or {}
         names = list(dict.fromkeys(n for n in (*visible_names(view), *deck) if n not in seen))
         if not names:
@@ -1182,7 +1179,10 @@ def fill_cache():
 
 def load_cards():
     if CARDS_FILE.exists():
-        CARDS.update(json.loads(CARDS_FILE.read_text()))
+        # Older bridges persisted a placeholder after an unsuccessful metadata lookup.
+        for name, card in json.loads(CARDS_FILE.read_text()).items():
+            if card["faces"] != [{"name": name, "art": None, "img": None, "keywords": []}]:
+                CARDS[name] = card
     repairs = CACHE / "art-repairs.json"
     if repairs.exists():
         CARDS.update(json.loads(repairs.read_text()))

@@ -140,6 +140,15 @@ class CardImageTest(unittest.TestCase):
             self.assertEqual(lookup.call_count, 2)
             download.assert_called_once_with(found["Forest"]["image_uris"]["large"], raw=True)
 
+    def test_reload_retries_legacy_lookup_placeholders(self):
+        missing = {"name": "Forest", "faces": [{"name": "Forest", "art": None, "img": None, "keywords": []}],
+                   "produces": [], "identity": [], "layout": "normal"}
+        game.write_cache_file(game.CARDS_FILE, json.dumps({"Forest": missing}).encode())
+        game.load_cards()
+        with mock.patch.object(game, "scryfall", return_value={"Forest": {"type_line": "Basic Land"}}) as lookup:
+            self.assertEqual(game.cards(["Forest"])["Forest"]["faces"][0]["type"], "Basic Land")
+        lookup.assert_called_once_with(["Forest"])
+
     def test_cached_large_print_supersedes_legacy_url_on_first_response(self):
         game.CARDS["Forest"] = {"faces": [{"name": "Forest", "img": "cache/card/forest.jpg"}]}
         game.write_cache_file(self.cache / "card-large/forest.jpg", b"large")
@@ -1154,9 +1163,11 @@ class GameStartTest(unittest.TestCase):
         with mock.patch.multiple(game, TABLE=t, ARGS=mock.Mock(table_port=18000)), \
                 mock.patch.object(engine, "SOCKET", mock.Mock(**{"exists.return_value": True})), \
                 mock.patch("deckmaster.game.decks.get"), mock.patch("deckmaster.game.model.key"), \
+                mock.patch.object(game.threading, "Thread") as thread, \
                 mock.patch.object(engine, "request", side_effect=request), mock.patch.object(game.traceback, "print_exc"):
+            thread.return_value.start.side_effect = lambda: commands.append("warm")
             game.safe_open(t.begin(), "test", [], None, "creatures")
-        self.assertEqual(commands, ["table_end", "table_state", "table", "table_end", "table_state"])
+        self.assertEqual(commands, ["warm", "table_end", "table_state", "table", "table_end", "table_state"])
         self.assertEqual(t.snapshot["error"], "creation timed out")
         self.assertFalse(t.start_lock.locked())
 

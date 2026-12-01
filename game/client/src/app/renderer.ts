@@ -9,14 +9,15 @@
 // mouse with no button down reports the group under it as `hover` when that changes (null when it leaves the canvas or
 // presses); a touch never hovers.
 // Teardown disposes everything; a later commit builds it again.
-import { canvasMeasure, chromeRenderer, prefetchPrints } from "../chrome";
+import { canvasMeasure, chromeRenderer, prefetchPrints, preloadHandImage } from "../chrome";
 import type { ChromeRenderer } from "../chrome";
 import { bindPointer } from "../input";
 import type { Gesture, PointerBinding } from "../input";
 import type { HitGroup, Point, SeatId } from "../layout";
 import type { Act, ScreenPose, Target } from "../play";
 import type { Ms } from "../platform";
-import { now } from "../platform";
+import { after, frame as nextFrame, now } from "../platform";
+import type { Cancel } from "../platform";
 import type { CardId, StopId } from "../protocol";
 import { createScene } from "../scene/three/scene";
 import type { SceneHandle } from "../scene/three/scene";
@@ -63,6 +64,9 @@ interface Press {
   readonly chooser: number | null;
 }
 
+// The first WebGL render can block the page while the browser initializes the table's GPU resources.
+const OPENING_PRINT_WAIT_MS = 1500;
+
 export function pageRenderer(ports: PagePorts): PageRenderer {
   const measure = canvasMeasure(ports.ui.ownerDocument, ports.wake);
   let chrome: ChromeRenderer | null = null;
@@ -75,6 +79,8 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   const handPoses = new Map<CardId, { seq: number; pose: ScreenPose }>();
   let handGen: number | undefined;
   let printModel: AppState["model"] = null;
+  let drewScene = false;
+  let opening: { gen: number; cancel: Cancel; released: boolean; requested: boolean } | null = null;
   /** What the last commit showed: canvas gestures are stamped with it and aimed at its stop. */
   let drawn: { commit: number; attack: boolean; stop: StopId | null; chooser: number | null } = { commit: 0, attack: false, stop: null, chooser: null };
   /** The last press, read by the recognizer's `pick` as the pointer goes down (each gesture keeps its own). */
@@ -184,6 +190,39 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
     ports.canvas.addEventListener("pointerdown", onOff);
   }
 
+  function waitForOpeningPrint(state: AppState): boolean {
+    const model = state.model;
+    if (drewScene || !model || state.session.decision?.kind !== "mulligan"
+        || !state.focus.layers.some((layer) => layer.layer === "mulligan")) return false;
+    const hand = model.zone(model.viewer.perspective, "hand").map((id) => model.cards.get(id)?.face);
+    const print = hand.find((face) => face?.img?.startsWith("cache/card-large/"))?.img;
+    if (!print && !hand.some((face) => face && !face.catalogued)) return false;
+
+    if (opening?.gen !== model.gen) {
+      opening?.cancel();
+      const wait = { gen: model.gen, released: false, requested: false, cancel: () => {} };
+      wait.cancel = after(OPENING_PRINT_WAIT_MS, () => {
+        if (opening !== wait) return;
+        wait.released = true;
+        ports.wake();
+      });
+      opening = wait;
+    }
+    const wait = opening;
+    if (print && !wait.requested && !wait.released) {
+      wait.requested = true;
+      void preloadHandImage(print).then(() => {
+        nextFrame(() => nextFrame(() => {
+          if (opening !== wait || wait.released) return;
+          wait.cancel();
+          wait.released = true;
+          ports.wake();
+        }));
+      });
+    }
+    return !wait.released;
+  }
+
   return {
     get scene() {
       return scene;
@@ -197,13 +236,19 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
       if (frame?.model.gen !== handGen || frame?.mode === "cut") handPoses.clear();
       handGen = frame?.model.gen;
       // Measure before chrome replaces the old hand. Queued casts keep that one measurement until taken.
-      const sceneReport = scene && sceneReady && frame ? scene.show(withHandOrigins(frame, (card, seq) => {
+      const waitingForPrint = waitForOpeningPrint(state);
+      const sceneReport = scene && sceneReady && frame && !waitingForPrint ? scene.show(withHandOrigins(frame, (card, seq) => {
         const cached = handPoses.get(card);
         if (cached?.seq === seq) return cached.pose;
         const pose = chrome!.handPose(card);
         if (pose) handPoses.set(card, { seq, pose });
         return pose;
       }), now) : null;
+      if (sceneReport) {
+        drewScene = true;
+        opening?.cancel();
+        opening = null;
+      }
       const c = chrome!.show(chromeView(state, sceneReport, measure), now);
       if (state.model !== printModel) {
         printModel = state.model;
@@ -234,6 +279,9 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
     dispose() {
       handPoses.clear();
       printModel = null;
+      drewScene = false;
+      opening?.cancel();
+      opening = null;
       prefetchPrints(new Set());
       binding?.dispose();
       ports.canvas.removeEventListener("pointerdown", ports.wake);

@@ -407,11 +407,12 @@ combat, mana, Forge's game log) and serves it to the client by long polling (`/a
 option numbers guarded by the decision's key (`/api/answer`; see the protocol below).
 Mana stays the player's own: `--mana creatures` asks which sources pay when a creature could; mana abilities can
 float real mana before a cast. The bridge warms Scryfall art, normal and 672 × 936 large prints into
-`.deckmaster/cache/cards/` in the background once Forge shows the opening position, starting with the opening hand and visible
-cards. `deckmaster game --fill-cache` warms database decks and browser fixtures ahead of time. `/api/cards` serves
+`.deckmaster/cache/cards/` in the background as the table starts. It warms commanders and the player's deck, then prioritizes the opening
+hand and visible cards as soon as Forge shows them. `deckmaster game --fill-cache` warms database decks and browser fixtures ahead of time. `/api/cards` serves
 the catalog and fetches misses. Same-origin image URLs keyed by Scryfall printing, face and revision are immutable.
 A cached large print is selected immediately. Three shared workers retry missing prints, and pending first-print
-downloads remain in the catalog across restarts.
+downloads remain in the catalog across restarts. On a fresh page, the opening hand gets a bounded opportunity
+to paint its first large print before the table's initial WebGL draw.
 
 The [TypeScript client](game-client-architecture.md) combines a three.js table with Preact controls.
 See [LOOK.md](../game/LOOK.md) for the design goals and visual checks.
