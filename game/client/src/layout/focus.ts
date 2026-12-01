@@ -17,22 +17,31 @@ import { designUnit } from "./types";
 import { CH } from "./geometry";
 
 /** What a focus sheet shows: one pile (a hit group, or a graveyard or exile by its group id), or one seat's spread. */
-export type SheetFocus = { readonly kind: "pile"; readonly group: string } | { readonly kind: "spread"; readonly seat: SeatId };
+export interface BattleSet {
+  readonly seat: SeatId;
+  readonly title: string;
+  readonly readOnly: boolean;
+  readonly ids: readonly CardId[];
+}
+
+export type SheetFocus = { readonly kind: "pile"; readonly group: string; readonly battle?: BattleSet } | { readonly kind: "spread"; readonly seat: SeatId };
 
 /** The room a sheet keeps, design px: from under the nameplates and the sheet's caption bar, inside the gutters, above
  *  the screen's foot. */
 export const SHEET_ROOM = { top: 116, side: 20, foot: 14 } as const;
 
 /** A pile's cards, as its sheet takes them, and whose they are. */
+export type OpenedZone = "graveyard" | "exile" | "command" | "hand";
+
 export interface PileCards {
   readonly ids: readonly CardId[];
   /** A graveyard or exile, which keeps its order; else a pile on the battlefield. */
-  readonly zone: "graveyard" | "exile" | null;
+  readonly zone: OpenedZone | null;
   /** Whose: the group's seat, or the seat a zone group names (its pile off the table). */
   readonly seat: SeatId | null;
 }
 
-const ZONE_GROUP = /^zone:(graveyard|exile):(.+)$/;
+const ZONE_GROUP = /^zone:(graveyard|exile|command|hand):(.+)$/;
 
 /** The seat a zone group names ("zone:<zone>:<seat>"), when the model has it. */
 const zoneSeat = (model: TableModel, name: string): SeatId | null => model.seats.find((x) => String(x.id) === name)?.id ?? null;
@@ -44,9 +53,10 @@ const zoneSeat = (model: TableModel, name: string): SeatId | null => model.seats
 export function pileCards(model: TableModel, plan: TablePlan, group: string): PileCards | null {
   const g = plan.hits.groups.find((x) => x.id === group);
   const m = ZONE_GROUP.exec(group);
-  const zone = m ? (m[1] as "graveyard" | "exile") : null;
+  const zone = m ? (m[1] as OpenedZone) : null;
   const seat = g?.seat ?? (m ? zoneSeat(model, m[2]!) : null);
   if (!g && (!zone || !seat)) return null;
+  if (zone === "hand" && (seat === model.viewer.perspective || !model.seat(seat!)?.handVisible)) return null;
   if (zone) return { ids: [...model.zone(seat!, zone)], zone, seat };
   const by = new Map<string, CardId[]>();
   for (const id of g!.members) {
@@ -61,13 +71,14 @@ export function pileCards(model: TableModel, plan: TablePlan, group: string): Pi
 /** A sheet with what it was made from: the cards it holds in order, whose they are, and where each card rests now. */
 export interface FocusSheet extends Sheet {
   readonly seat: SeatId | null;
-  readonly zone: "graveyard" | "exile" | null;
+  readonly zone: OpenedZone | null;
   /** Every card the sheet holds, over all its pages, in order. */
   readonly cards: readonly CardId[];
   /** The hit group each card rests in on the table (it flies out of it and back), when it has one. */
   readonly from: ReadonlyMap<CardId, string>;
   /** Its lands' tier holds lands alone, over every page (else it holds rocks too, and says mana). */
   readonly landsOnly: boolean;
+  readonly damage: ReadonlyMap<CardId, number>;
 }
 
 const kept = new WeakMap<TablePlan, Map<string, FocusSheet | null>>();
@@ -103,7 +114,7 @@ const mid = (cards: readonly CardPlace[]): number => {
  * to show (the pile is gone, the seat has no permanents).
  */
 export function sheetOf(model: TableModel, plan: TablePlan, focus: SheetFocus, page = 0): FocusSheet | null {
-  const key = `${model.gen}|${model.rev}|${focus.kind}|${focus.kind === "pile" ? focus.group : focus.seat}|${page}`;
+  const key = `${model.gen}|${model.rev}|${focus.kind}|${focus.kind === "pile" ? focus.group : focus.seat}|${page}|${focus.kind === "pile" ? focus.battle?.ids.join(",") ?? "" : ""}`;
   let memo = kept.get(plan);
   if (!memo) kept.set(plan, (memo = new Map()));
   if (memo.has(key)) return memo.get(key)!;
@@ -115,13 +126,18 @@ export function sheetOf(model: TableModel, plan: TablePlan, focus: SheetFocus, p
 
 function make(model: TableModel, plan: TablePlan, focus: SheetFocus, page: number): FocusSheet | null {
   const ctx = { offered: plan.decision.offered, choosing: plan.decision.choosing };
+  const damage = new Map<CardId, number>();
+  for (const d of model.combat?.damage ?? []) {
+    if ("card" in d.target) damage.set(d.target.card, (damage.get(d.target.card) ?? 0) + d.amount);
+  }
   const card = (id: CardId, zone: boolean): ArrCard | null => {
     const c = arrCard(model, id);
-    return c && zone ? { ...c, tapped: false } : c;
+    if (!c || focus.kind === "spread") return c;
+    return { ...c, tapped: !zone && c.tapped, lookKey: `${c.lookKey}|${damage.get(id) ?? 0}` };
   };
   let seat: SeatId | null, zone: PileCards["zone"] = null, id: string, units;
   if (focus.kind === "pile") {
-    const pc = pileCards(model, plan, focus.group);
+    const pc = focus.battle ? { ids: focus.battle.ids, zone: null, seat: focus.battle.seat } : pileCards(model, plan, focus.group);
     if (!pc || !pc.ids.length) return null;
     const cs = pc.ids.flatMap((x) => card(x, pc.zone !== null) ?? []);
     [seat, zone, id] = [pc.seat, pc.zone, `pile:${focus.group}`];
@@ -141,9 +157,22 @@ function make(model: TableModel, plan: TablePlan, focus: SheetFocus, page: numbe
   const tpl = tableTemplate(Math.max(1, Math.min(4, plan.seats.size)));
   const from = seat === model.viewer.perspective ? tpl.mine.field : tpl.leaf.front;
   const ref = referenceHeight(plan.projector, { x: 0, y: (CH * S_TABLE) / 2, z: from });
-  const laid = arrangeSheet({ id, role: focus.kind, units, projector: plan.projector, ...roomOf(plan), u: designUnit(plan.viewport), ref, page, choosing: ctx.choosing });
+  const u = designUnit(plan.viewport), reserved = roomOf(plan);
+  const room = { ...reserved, area: { ...reserved.area } };
+  const mine = seat === model.viewer.perspective;
+  if (focus.kind === "pile") {
+    room.area.top += (mine ? 30 : 16) * u;
+    room.area.bottom -= 78 * u;
+    if (plan.decision.declaring && !focus.battle) {
+      room.area.bottom = Math.max(room.area.top + 48 * u, Math.min(room.area.bottom, plan.fieldTop - 15 * u));
+    }
+  }
+  // The prints keep one size within the available room, including as the page or membership changes.
+  const height = Math.min(182 * u, (room.area.bottom - room.area.top) / 1.16, (room.area.right - room.area.left) / 1.25);
+  const prints = focus.kind === "pile" ? { height, near: mine && !plan.decision.declaring } : undefined;
+  const laid = arrangeSheet({ id, role: focus.kind, units, projector: plan.projector, ...room, u, ref, page, choosing: ctx.choosing, ...(prints ? { prints } : {}) });
   const rests = new Map<CardId, string>();
   for (const sp of plan.seats.values()) for (const un of sp.units) for (const c of [...un.members, ...un.dressing]) if (!rests.has(c)) rests.set(c, un.id);
   const landsOnly = units.filter((x) => x.tier === "lands").every((x) => x.cls === "land");
-  return { ...laid, seat, zone, cards, from: rests, landsOnly };
+  return { ...laid, seat, zone, cards, from: rests, landsOnly, damage };
 }

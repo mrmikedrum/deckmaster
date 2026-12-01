@@ -41,6 +41,8 @@ export interface SheetInput {
   /** The decision up is choosing cards: an offered card's target selects it. */
   readonly choosing: boolean;
   readonly rules?: readonly BreakRule[];
+  /** A printed set's fixed card height, aligned to the near or far edge of its room. */
+  readonly prints?: { readonly height: number; readonly near: boolean };
 }
 
 export interface SheetPlace {
@@ -214,12 +216,12 @@ function pack(input: SheetInput, g: Geometry, units: readonly SheetUnit[], break
     const broken = !!cur && cur.units.length > 0 && breaks.has(i);
     const wide = !!cur && cur.units.length > 0 && cur.indent + used + g.gx + cellW(g, x) > cur.hi - cur.lo;
     if (!cur || broken || wide) {
-      let y = cur ? cur.y + rowH(g, cur) + g.gy : y0;
-      if (cur && y + g.cap + g.th > foot) {
+      let y = cur ? cur.y + (input.prints ? g.th : rowH(g, cur)) + g.gy : y0;
+      if (cur && (y + g.cap + g.th > foot || (input.prints && page.length >= 2))) {
         if (onePage) return null;
         pages.push(page);
         page = [];
-        y = input.area.top;
+        y = y0;
       }
       // (a row that carries on the tier, whether it wrapped or a break run starts it)
       cur = start(y, x, !tierStart);
@@ -248,6 +250,16 @@ function pack(input: SheetInput, g: Geometry, units: readonly SheetUnit[], break
  */
 export function arrangeSheet(input: SheetInput): Sheet {
   const rules = input.rules ?? BREAK_RULES, a = input.area;
+  if (input.prints) {
+    const step = input.prints.height / input.ref, g = geometry(input, step);
+    const breaks = new Set<number>();
+    const oneRow = Math.max(a.top, a.bottom - g.th);
+    const twoRows = Math.max(a.top, oneRow - g.th - g.gy);
+    const start = !input.prints.near ? a.top
+      : pack(input, g, input.units, breaks, oneRow, true) ? oneRow : twoRows;
+    const pages = pack(input, g, input.units, breaks, start, false)!;
+    return laid(input, step, g, "shared", pages, Math.max(0, Math.min(input.page, pages.length - 1)));
+  }
   // (a tier wrapping goes on under its caption where the room allows that too; else from the left edge, rather than page)
   const one = (g: Geometry, units: readonly SheetUnit[], breaks: ReadonlySet<number>): Row[] | null => {
     for (const indents of [true, false]) {

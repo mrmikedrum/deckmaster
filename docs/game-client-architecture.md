@@ -484,24 +484,18 @@ pairings, blocked verdicts and damage facts into it. Blockers stay lit in their 
 committed creatures stand below the opponent's, whose nameplate turns to their page. The right wing holds the
 stack. Up to seven independent groups per side stand in the open at the standard viewport. The layout keeps the most
 important candidates in each row according to the arrangement engine and opens the remaining cards from a pile.
-Copy groups show their count and expand to individual cards. A printed face sends its card id through the usual play
-gesture path.
+The wing and overflow show a top face with a count tag or the board’s copy die. A tap opens the card set.
+A printed face sends its card id through the usual play gesture path.
 
-**The focus sheets** (the engine's focus containers, `arrange/sheet.ts`): a **pile** opened (any seat's pile, a
-graveyard or exile from its nameplate) lays its cards singly in the pile's order; a seat's
-**spread** ("See X's board" on its nameplate) lays every permanent under its tier's caption (Ready, Tapped, Works, Lands
-or Mana), in the order its leaf shows them, copies one card with its count, an Aura right after its host: a spread hides
-nothing. Both are a sheet brought nearer: every card square to the camera at the table's one mesh size, carried toward
-the eye until it reads `step` times a table card where it came from (2 down to 1.2), the largest step that fits; each
-tier (then each break run between adjacent cards) starts a row of its own as far as the room allows, its caption over its
-first card; a tier that began mid-row carries on under its caption, or says it again at the next row's start where it
-cannot; the policy's sequence is never reordered; past that, pages at the smallest step; cards never shrink. A
-tap reaches the engine's target for each place, moved with the card as drawn; a stack of copies is a group play is told
-of (`sheet:<top>`), so its twins rule chooses among them, and a block offers its attackers as well as its blockers. While
-a decision chooses cards, what it offers comes first (page 1 holds it; the pager names pages holding more), and an
-offered card's target selects it; otherwise a tap reads the card. The hand slides away under a sheet; the prompt stays
-up and no card covers it; captions and counts are chrome (`SiftView`). The order is the sheet's policy stage
-(`policies/sheet.ts`), apart from its placing.
+**The card set** opens a pile from the table, nameplate or battle. The sheet arranger (`arrange/sheet.ts`) places
+the same prints used in the battle focus over the board’s ink wash. The prompt and the declared attackers stay visible.
+The set pages in place and a tap on a print sends that card’s ID, including the chooser revision when one is waiting.
+
+**A seat’s spread** (“See X’s board”) lays every permanent under its tier’s caption (Ready, Tapped, Works, Lands or
+Mana), in the order its leaf shows them, with copies stacked and an Aura right after its host. Each card stays at the
+table’s mesh size and reads larger by moving nearer. The spread tries the largest step that fits (2 down to 1.2),
+keeping tiers and runs apart where there is room, then pages at the smallest step. A stack of copies is a group
+(`sheet:<top>`) so play can apply its twins rule. The hand slides away and the prompt remains visible.
 
 `hitTest` picks in the audit's order: the highest draw order under the point (plates draw over everything; the rest by
 depth, so the stack's top wins where its cards meet), a later group winning a tie; first among the faces drawn, and only
@@ -649,8 +643,8 @@ export interface SceneReport {
 ```
 
 Canvas gestures are bound by the app's renderer (below, "input"), not the scene; `SceneIntent` is a stub. The table's
-focus layers are ported: the stack as the focus (`TablePlan.stackUp`), and the sheets: a pile opened and a seat's spread
-(`layout/focus.ts`), drawn over the table whatever their depth. An idle
+focus layers include the stack (`TablePlan.stackUp`) and a seat’s spread (`layout/focus.ts`). An opened pile uses the
+scene’s ink wash and prints drawn by the chrome. An idle
 table that still moves on its own (ambient effects) says so in its report (`ambient`): the loop then draws it about 10
 times a second (`AMBIENT_MS`) and still counts as settled, so a recorder's virtual clock is not held up by it.
 

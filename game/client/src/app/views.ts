@@ -202,7 +202,7 @@ export function chromeView(s: AppState, scene: SceneReport | null = null, measur
     menu: isOpen(f, "menu") ? menuOf(s) : null,
     handSheet: model && isOpen(f, "hand") ? handSheetOf(model, board.marks.hand, n.fresh) : null,
     stack: model && controls.sheet?.kind === "stack" ? stackRowsOf(model) : [],
-    sift: model && s.plan && sheet ? siftViewOf(model, s.plan, sheet.focus, sheet.page, sheet.choosing) : null,
+    sift: model && s.plan && sheet ? siftViewOf(model, s.plan, sheet.focus, sheet.page, sheet.choosing, board.marks.cards) : null,
     newGame: offersNewGame(s),
     stackOpen: isOpen(f, "stack"),
     log: narrative.logStripView(n, model),

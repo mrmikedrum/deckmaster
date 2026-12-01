@@ -27,7 +27,7 @@ import { Hand } from "./hand";
 import { HandPrints } from "./frame/prints";
 import { Inspector } from "./inspector";
 import { LogSheet, LogStrip, LossSheet } from "./log";
-import { Chips, GameButton, HandList, Menu, Mulligan, SheetMarks, SiftBar } from "./layers";
+import { CardSet, Chips, GameButton, HandList, Menu, Mulligan, SheetMarks, SiftBar } from "./layers";
 import { Plates, SeatFocus } from "./plates";
 import { CombatFable, dragCombatPrint, fableStateOf, plateSpots } from "./battle";
 import type { PlateSpots } from "./battle";
@@ -272,7 +272,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
     const active = doc.activeElement;
     const lost = !active || active === doc.body || !doc.contains(active);
     const intoTop = (): void => {
-      const box = layer.querySelector<HTMLElement>(`[data-layer="${top}"] [tabindex="-1"]`);
+      const box = layer.querySelector<HTMLElement>(`[data-layer="${top}"][tabindex="-1"], [data-layer="${top}"] [tabindex="-1"]`);
       if (box && !box.contains(active)) box.focus({ preventScroll: true });
     };
     // A layer that comes up takes focus.
@@ -423,7 +423,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
           plateX: (seat) => (seat === null ? null : (battlePlates[seat]?.x ?? null)),
         }) : null;
         const copyDice = new Map<number, string>();
-        for (const card of battleLayout?.cards ?? []) {
+        for (const card of [...(battleLayout?.cards ?? []), ...(battleLayout?.piles.map((p) => ({ copies: p.cards })) ?? [])]) {
           const count = card.copies.length;
           if (count < 2 || copyDice.has(count)) continue;
           const image = ports.diceImage?.(count);
@@ -459,7 +459,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
             case "losses":
               return view.losses ? <LossSheet key="losses" rows={view.losses} style={style} onClose={() => send({ t: "dismiss" })} /> : null;
             case "seat":
-              return view.seatFocus ? <SeatFocus key="seat" view={view.seatFocus} send={send} style={style} /> : null;
+              return view.seatFocus ? <SeatFocus key="seat" view={view.seatFocus} send={send} style={style} diceImage={ports.diceImage} /> : null;
             default:
               return null;
           }
@@ -490,7 +490,8 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
                   <Chips chips={view.chips} send={send} />
                 </div>
               ) : null}
-              {view.sift !== null ? <SheetMarks view={view.sift} /> : null}
+              {view.sift?.prints ? <CardSet key={view.sift.group} view={view.sift} send={send} diceImage={ports.diceImage} boardCard={ports.boardCard} />
+                : view.sift ? <SheetMarks view={view.sift} /> : null}
               {view.sift !== null ? <SiftBar view={view.sift} send={send} /> : null}
             </div>
             {modals.map((l) => (
@@ -519,7 +520,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
           layer,
         );
         if (battle && JSON.stringify(plateSpots(layer)) !== JSON.stringify(battlePlates)) ports.wake();
-        settleFocus(view.layers, topModal);
+        settleFocus(view.layers, topModal ?? (view.sift?.prints ? "sift" : null));
         const counting = bar !== null && c.mayAnswer && running(bar.countdown, t);
         return { active: handActive || binding.active || counting, fault: null, ...(carried.length ? { carried } : {}) };
       } catch (e) {

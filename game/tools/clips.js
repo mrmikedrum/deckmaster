@@ -36,7 +36,7 @@ const tap = target => ({ tap: target });
 const key = key => ({ key });
 const board = (plate, name) => [tap({ plate }), { button: `See ${name}'s board` }];
 
-const { MOMENTS, design } = require("./combat-stills.js");
+const { MOMENTS, CARD_SETS, design } = require("./combat-stills.js");
 // Combat declared by gestures on printed faces and nameplates.
 const face = (card, onto) => ({ gesture: { face: { card }, ...(onto ? { onto } : {}) } });
 const tab = (plate) => ({ gesture: { face: { plate } } });
@@ -72,7 +72,14 @@ const BATTLE_CLIPS = [
 const DECLARE = require("./fixtures/declare.js");
 const BOARD_CLIPS = DECLARE.CLIPS.map((c) => ({ ...c, catalog: catalogFor([c.first, ...c.beats.flatMap((b) => (b.push ? [b.push] : []))], DECLARE.catalog) }));
 
+const SET_CLIPS = Object.entries(CARD_SETS).map(([name, shot]) => {
+  const taps = [...shot.review, ...(shot.finish ? [shot.finish] : [])];
+  return byMoment(name, 650 + 650 * taps.length, shot.what, name,
+    taps.map((target, i) => [400 + 650 * i, target === shot.finish ? "Choose the target" : i === shot.review.length - 1 ? "Open the cards" : "Assign an attacker", { gesture: tap(target) }]));
+});
+
 module.exports = [
+  ...SET_CLIPS,
   ...BOARD_CLIPS,
   ...BATTLE_CLIPS,
   scripted({ name: "game", ms: 1500 * BOARDS.length + 4200, audit: true,

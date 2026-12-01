@@ -3,6 +3,8 @@
 // stop and commit it was drawn for, and an act it emits is stamped with them.
 import type { Insets } from "../platform";
 import type { Reservations } from "../layout";
+import type { OpenedZone } from "../layout/focus";
+import type { Box } from "./battle-layout";
 import type { CardId, CastCost } from "../protocol";
 import type { Act, CardAction, Carried, CommitId, Controls, Ms, Stamp, StopId } from "../play";
 import type { LogSheetView, LogStripView, LossRow, RecapView, RestoreView, WatchView } from "../narrative";
@@ -295,6 +297,24 @@ export interface GameRequest {
  * A sheet up (a pile opened, or a seat's spread): what it is, how many, its pages when it has more than fit at once, its
  * tiers' captions and its stacks' counts where the cards are on screen.
  */
+export interface CardPrintView {
+  readonly id: CardId;
+  readonly name: string;
+  readonly image: string | null;
+  readonly stats: string | null;
+  readonly statInk?: string;
+  readonly mark: string | null;
+}
+
+export interface SetPrint {
+  readonly card: CardPrintView;
+  readonly box: Box;
+  readonly tapped: boolean;
+  readonly count: number;
+  readonly damage: number;
+  readonly label: string;
+}
+
 export interface SiftView {
   /** The hit group sifted ("spread:<seat>" for a spread): its pager says which sheet it pages. */
   readonly group: string;
@@ -312,6 +332,8 @@ export interface SiftView {
   readonly top: number;
   /** The chooser play opened this sift for (its revision), or null: a card chosen here says so. */
   readonly chooser: number | null;
+  readonly prints?: readonly SetPrint[];
+  readonly readOnly?: boolean;
   /** The cards on this page, in the order laid out, each as a control for the keyboard: choosing one is a tap on it. */
   readonly cards: readonly { readonly id: CardId; readonly label: string }[];
   /** A spread's tier captions ("Ready", "Tapped", "Works", "Lands"), each at its foot-left on screen, CSS px. */
@@ -405,8 +427,9 @@ export type Order =
   /** A seat out of the game: its nameplate focus (its summary and zones), as a tap on its plate opens it in play. */
   | { readonly t: "seat"; readonly seat: string }
   /** From a nameplate focus: one of that seat's zones, opened in full (its sift). */
-  | { readonly t: "zone"; readonly seat: string; readonly zone: "graveyard" | "exile" }
+  | { readonly t: "zone"; readonly seat: string; readonly zone: OpenedZone }
   /** Another page of the sheet up: `delta` pages on (negative: back). */
+  | { readonly t: "battlePile"; readonly key: string; readonly seat: string; readonly title: string; readonly ids: readonly CardId[] }
   | { readonly t: "siftPage"; readonly group: string; readonly delta: number }
   | { readonly t: "newGame"; readonly req: GameRequest };
 

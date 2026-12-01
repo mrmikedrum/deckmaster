@@ -6,6 +6,7 @@ import type { Insets } from "../platform";
 import type { Act } from "../play";
 import type { CardId, Stamp, StopId } from "../protocol";
 import type { NewGameRequest, TransportEvent } from "../transport";
+import type { OpenedZone } from "../layout/focus";
 import type { LayerId } from "./focus";
 import type { ZoomRequest } from "../scene/stage/types";
 
@@ -26,11 +27,12 @@ export type InputMsg = (
   /** From a nameplate focus: that seat's board, brought nearer (the nameplate closes, the table leans in on it). */
   | { readonly t: "board"; readonly stamp: Stamp; readonly seat: string }
   /** From a nameplate focus: one of that seat's zones opened in full (the nameplate closes; its plate gets focus back). */
-  | { readonly t: "zone"; readonly stamp: Stamp; readonly seat: string; readonly zone: "graveyard" | "exile" }
+  | { readonly t: "zone"; readonly stamp: Stamp; readonly seat: string; readonly zone: OpenedZone }
   | { readonly t: "seat"; readonly stamp: Stamp; readonly seat: string }
   /** The player closed the loss notice beside the decision. */
   | { readonly t: "dismissRecap"; readonly stamp: Stamp }
   /** Another page of the sift up: the sift of `group` (the hit group whose pager was pressed). */
+  | { readonly t: "battlePile"; readonly stamp: Stamp; readonly key: string; readonly seat: string; readonly title: string; readonly ids: readonly CardId[] }
   | { readonly t: "siftPage"; readonly stamp: Stamp; readonly group: string; readonly delta: number }
   | { readonly t: "newGame"; readonly stamp: Stamp; readonly req: NewGameRequest }
   | { readonly t: "listDecks"; readonly stamp: Stamp }
@@ -67,6 +69,7 @@ export function rankOf(m: Msg): number {
     case "board":
     case "seat":
     case "zone":
+    case "battlePile":
     case "siftPage":
     case "hover":
     case "zoom":

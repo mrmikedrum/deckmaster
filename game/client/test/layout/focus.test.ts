@@ -112,12 +112,12 @@ describe("\"See X's board\": a seat's spread", () => {
 });
 
 describe("a pile opened", () => {
-  it("its cards singly, in the pile's order, like cards together, ready before tapped", () => {
+  it("like cards share a print in the pile’s order, ready before tapped", () => {
     const model = modelOf(corpusSnapshot("023-play-monarch.json"), catalog, viewerOf())!;
     const plan = planTable(tableInputOf(model, { viewport: VP, engine: {} }));
     const g = plan.hits.groups.find((x) => (x.kind === "pile" || x.kind === "well") && x.members.length > 1)!;
     const sh = sheetOf(model, plan, { kind: "pile", group: g.id })!;
-    expect(sh.places.every((p) => p.cards.length === 1)).toBe(true);
+    expect(sh.places.some((p) => p.cards.length > 1)).toBe(true);
     expect([...sh.cards].sort((a, b) => a - b)).toEqual([...g.members].sort((a, b) => a - b));
     expect(sh.cards).toEqual(pileCards(model, plan, g.id)!.ids);
   });

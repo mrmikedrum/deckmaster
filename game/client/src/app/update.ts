@@ -133,13 +133,20 @@ function focused(prev: AppState, s: AppState, origin: string | null): AppState {
     const z = s.model && s.plan ? pileCards(s.model, s.plan, id) : null;
     return !!z?.zone && z.ids.length > 0;
   };
-  const has = (id: string): boolean => (groups?.some((g) => g.id === id) ?? false) || zoneHas(id);
-  const pages = (id: string): number => (s.model && s.plan ? (sheetOf(s.model, s.plan, { kind: "pile", group: id })?.pages.count ?? 1) : 1);
   const blocking = live && s.session.decision?.kind === "block";
   const sight = combatSightOf(s.model, board.combat, blocking, s.focus.combat);
   // A plan of my own attack is of the picks on the board: with none left (cleared, sent, the turn gone) it closes.
   const planned = s.focus.layers.find((e) => e.layer === "clash" && e.plan);
   const stale = planned && (!sight.key || (!board.combat?.attacks.length && !sight.fighting));
+  const expanded = s.focus.layers.find((e) => e.battleSet);
+  const has = (id: string): boolean => id === expanded?.group
+    ? !!expanded.battleSet?.ids.some((card) => s.model?.cards.has(card)) &&
+      isOpen(s.focus, "clash") && sight.key === s.focus.combat?.key && (sight.wanted || !!(planned && !stale))
+    : (groups?.some((g) => g.id === id) ?? false) || zoneHas(id);
+  const pages = (id: string): number => {
+    const focus = id === expanded?.group ? sheetFocusOf(expanded)?.focus : { kind: "pile" as const, group: id };
+    return s.model && s.plan && focus ? sheetOf(s.model, s.plan, focus)?.pages.count ?? 1 : 1;
+  };
   const synced = sync(stale ? close(s.focus, "clash") : s.focus, { sheet: live && c.sheet !== null, mulligan, stack: stackKeyOf(s.model), combat: sight, groups: has, pages }, origin);
   // A seat's spread goes when there is nothing left to show (the seat out of the game, its board emptied): never an
   // empty sheet with the hand away. Its page is kept to the pages it has, as a pile's is.
@@ -190,6 +197,7 @@ function route(s: AppState, m: Msg): Step {
     case "board":
     case "seat":
     case "zone":
+    case "battlePile":
     case "siftPage":
     case "hover":
     case "zoom":
@@ -684,13 +692,24 @@ function input(s: AppState, m: InputMsg): Step {
       return { state: s, effects: [{ kind: "decks", epoch: s.epoch }] };
     case "dismissRecap":
       return { state: { ...s, narrative: narrative.dismissRecap(s.narrative) }, effects: [] };
+    case "battlePile": {
+      const at = tableTop(s.focus);
+      if (!isOpen(s.focus, "clash") || (at?.layer !== "clash" && at?.layer !== "stack")) return done(tx);
+      const seat = s.model?.seats.find((p) => String(p.id) === m.seat)?.id;
+      const ids = m.ids.filter((id) => s.model?.cards.has(id));
+      if (!seat || !ids.length) return done(tx);
+      tx.s = { ...s, focus: open(s.focus, entry("sift", {
+        group: `battle:${seat}:${m.key}`, battleSet: { seat, title: m.title, ids, readOnly: s.focus.layers.some((e) => e.layer === "clash" && e.plan) }, restore: tx.origin ?? null,
+      })) };
+      return done(tx);
+    }
     case "zone": {
       // A zone of a nameplate opened in full: its sift, as a tap on its pile at the far strip opens it (the stack set
       // aside first). The nameplate closes under it; when the sift goes, keyboard focus goes back to the seat's plate.
       // (An opponent's graveyard and exile are not on the table: the model holds them, and the sift reads it.)
       const group = `zone:${m.zone}:${m.seat}`;
       const seat = s.model?.seats.find((x) => String(x.id) === m.seat)?.id;
-      if (!seat || !s.model?.zone(seat, m.zone).length) return done(tx);
+      if (!seat || !s.model || !s.plan || !pileCards(s.model, s.plan, group)?.ids.length) return done(tx);
       const f = close(s.focus, "seat");
       const under = isOpen(f, "stack") ? setAside(f, "stack") : f;
       tx.s = { ...s, focus: open(under, entry("sift", { group, restore: `plate:${m.seat}` })) };

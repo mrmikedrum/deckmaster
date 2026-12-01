@@ -4,10 +4,10 @@
 // by `data-combat-card`, so a tap or a drag on one is the tap or drag on that card, whatever the decision.
 import type { JSX } from "preact";
 import { render } from "preact";
-import { useState } from "preact/hooks";
-import { fableFights, fablePages } from "./battle-layout";
+import { fableFights, fablePages, pileCopies } from "./battle-layout";
 import type { BattlePile, FableCard, FableLayout, FablePage, FableRoom, Pt, Strike } from "./battle-layout";
 import { MarkDefs, Marks } from "./battle-marks";
+import { CardPrint, Pile } from "./card-print";
 import { Icon } from "./plates";
 import type { PlateFight } from "./plates";
 import type { Send } from "./send";
@@ -89,33 +89,9 @@ function Card({ c, die, origin, expand }: {
   origin?: ReturnType<NonNullable<ChromePorts["boardCard"]>>;
   expand?: () => void;
 }): JSX.Element {
-  const f = c.fighter,
-    b = c.box,
-    count = c.copies.length;
+  const f = c.fighter, count = c.copies.length;
   return (
-    <div
-      class={[
-        "fable-card",
-        c.role,
-        f.fallen ? "fallen" : "",
-        f.target ? "is-target" : "",
-        f.tapped && c.role === "aside" ? "tapped" : "",
-        f.mark ? `mark-${f.mark}` : "",
-        origin ? "fable-step" : "",
-      ]
-        .filter(Boolean)
-        .join(" ")}
-      data-combat-card={f.id}
-      style={`left:${b.x.toFixed(1)}px;top:${b.y.toFixed(1)}px;width:${b.w.toFixed(1)}px;height:${b.h.toFixed(1)}px;--w:${b.w.toFixed(1)}px${
-        origin ? `;--step-x:${origin.x - b.x - b.w / 2}px;--step-y:${origin.y - b.y - b.h / 2}px;--step-scale:${origin.w / b.w}` : ""
-      }`}
-    >
-      {f.image ? <img src={f.image} alt={f.name} draggable={false} /> : <span class="name">{f.name}</span>}
-      {f.stats !== null ? (
-        <b class="pt" key={f.stats} style={{ color: f.statInk }}>
-          {f.stats}
-        </b>
-      ) : null}
+    <CardPrint card={f} box={c.box} role={`${c.role}${f.fallen ? " fallen" : ""}${f.target ? " is-target" : ""}`} origin={origin} combat>
       {count > 1 && expand ? (
         <button class={die ? "copy-die" : "copy-count"} type="button" aria-label={`Expand ${count} copies of ${f.name}`} onClick={expand}>
           {die ? <img src={die} alt="" draggable={false} /> : `×${count}`}
@@ -129,7 +105,7 @@ function Card({ c, die, origin, expand }: {
           ) : null}
         </span>
       ) : null}
-    </div>
+    </CardPrint>
   );
 }
 
@@ -175,29 +151,16 @@ export function CombatFable({
   send: Send;
 }): JSX.Element | null {
   const { u, vw, vh } = room;
-  const [opened, open] = useState<{ key: string } | null>(null);
-  const [pageNumber, go] = useState(0);
-  const spread = opened?.key ?? null;
   const flow = layout.flow;
-  const pileKey = spread?.startsWith(`${page.seat}:`) ? spread.slice(String(page.seat).length + 1) : null;
-  const group = layout.cards.find((c) => `copies:${c.id}` === pileKey && c.copies.length > 1);
-  const pile = layout.piles.find((p) => p.key === pileKey);
-  const expanded = pile?.cards ?? group?.copies;
-  const show = (key: string | null): void => {
-    open(key === null ? null : { key: `${page.seat}:${key}` });
-    go(0);
+  const show = (key: string, title: string, cards: readonly CombatFighter[], seat: string | null): void => {
+    if (seat) send({ t: "battlePile", key, seat, title, ids: cards.map((c) => c.id) });
   };
   const button = ({ key, label, cards, box }: BattlePile) => (
-    <button
-      key={key}
-      class="fable-pile"
-      type="button"
-      aria-label={`${label}, ${cards.length} cards`}
+    <Pile key={key} name={cards[0]!.name} image={cards[0]!.image} label={label} count={cards.length}
+      die={pileCopies(cards) ? copyDice.get(cards.length) : undefined}
       style={`left:${box.x}px;top:${box.y}px;width:${box.w}px;height:${box.h}px`}
-      onClick={() => show(key)}
-    >
-      {label} · {cards.length}
-    </button>
+      focusKey={`battle-pile:${key}`}
+      open={() => show(key, label, cards, key === "mine" ? view.me : page.seat)} />
   );
   // One shape per attacker.
   const groups = new Map<string, Strike[]>();
@@ -219,7 +182,8 @@ export function CombatFable({
       {layout.cards.map((c) => (
         <Card key={`c${c.id}`} c={c} die={copyDice.get(c.copies.length)}
           origin={c.role === (view.outgoing ? "attacker" : "blocker") ? boardCard?.(c.id) : undefined}
-          expand={() => show(`copies:${c.id}`)} />
+          expand={() => show(`copies:${c.id}`, c.fighter.name, c.copies,
+            c.role === "attacker" ? (view.outgoing ? view.me : view.sourceSeat) : page.seat)} />
       ))}
       {[...layout.stack].reverse().map(({ spell, box }) => (
         <div
@@ -266,11 +230,6 @@ export function CombatFable({
               }),
         )}
       </svg>
-      {layout.sign ? (
-        <span class="fable-sign" style={`left:${layout.sign.at.x.toFixed(1)}px;top:${layout.sign.at.y.toFixed(1)}px`}>
-          {layout.sign.text}
-        </span>
-      ) : null}
       {aimed.map((s) => {
         const tip = s.pts[s.pts.length - 1]!,
           r = Math.max(14 * u, s.width * 0.6);
@@ -284,80 +243,9 @@ export function CombatFable({
         );
       })}
       {layout.piles.map(button)}
-      {expanded ? (
-        <BattleSpread
-          cards={expanded}
-          title={pile?.label ?? group?.fighter.name ?? ""}
-          room={room}
-          page={pageNumber}
-          go={go}
-          close={() => show(null)}
-        />
-      ) : null}
       <button class="fable-close" type="button" aria-label={view.plan ? "Close the plan" : "Dismiss combat"} onClick={() => send({ t: "aside-battle" })}>
         ✕
       </button>
-    </section>
-  );
-}
-
-/** Expanded piles are paged like a table spread, with the same combat card hit targets. */
-function BattleSpread({
-  cards,
-  title,
-  room,
-  page,
-  go,
-  close,
-}: {
-  cards: readonly FableCard["fighter"][];
-  title: string;
-  room: Omit<FableRoom, "plateX">;
-  page: number;
-  go: (page: number) => void;
-  close: () => void;
-}): JSX.Element {
-  const { vw, vh, u } = room;
-  const w = Math.min(132 * u, (vh - 335 * u) / 2.9),
-    h = (w * 88) / 63,
-    gap = 16 * u;
-  const cols = Math.max(1, Math.floor((vw - 100 * u) / (w + gap)));
-  const size = cols * 2,
-    pages = Math.ceil(cards.length / size),
-    at = Math.min(page, pages - 1);
-  const x = (vw - (cols * (w + gap) - gap)) / 2,
-    y = 160 * u;
-  return (
-    <section class="fable-spread" aria-label={title} data-battle-spread="">
-      <header style={`top:${y - 52 * u}px`}>
-        <button type="button" onClick={close}>
-          Back to combat
-        </button>
-        <span>{title}</span>
-        {pages > 1 ? (
-          <span>
-            <button type="button" disabled={at === 0} onClick={() => go(at - 1)}>
-              Previous
-            </button>
-            {at + 1} / {pages}
-            <button type="button" disabled={at === pages - 1} onClick={() => go(at + 1)}>
-              Next
-            </button>
-          </span>
-        ) : null}
-      </header>
-      {cards.slice(at * size, (at + 1) * size).map((fighter, i) => (
-        <Card
-          key={fighter.id}
-          c={{
-            id: fighter.id,
-            fighter,
-            role: "stand",
-            copies: [fighter],
-            box: { x: x + (i % cols) * (w + gap), y: y + Math.floor(i / cols) * (h + gap), w, h },
-          }}
-        />
-      ))}
     </section>
   );
 }

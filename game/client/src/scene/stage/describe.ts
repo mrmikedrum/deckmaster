@@ -77,8 +77,8 @@ export function describe(input: DescribeInput, labels = new LabelLayout(input.pl
   const stackUp = table?.layer === "stack" && model.stack.length > 0 && !battle;
   const softSeat = model.active !== null && model.active !== me ? model.active : null;
   // A sheet up: a pile opened, or a seat's spread ("See X's board").
-  const sheet: SheetFocus | null =
-    table?.layer === "sift" && table.group !== null ? { kind: "pile", group: table.group } : table?.layer === "lean" && table.seat !== null ? { kind: "spread", seat: table.seat } : null;
+  const cardSet = table?.layer === "sift";
+  const sheet: SheetFocus | null = table?.layer === "lean" && table.seat !== null ? { kind: "spread", seat: table.seat } : null;
   /** How far a seat's things dim (h.js `dimTo`), or 0. Under the stack's scrim nothing dims again. */
   const dimOf = (seat: SeatId): number => {
     if (stackUp) return 0;
@@ -269,7 +269,7 @@ export function describe(input: DescribeInput, labels = new LabelLayout(input.pl
     lanes: sheet || battle ? [] : lanesOf(model, plan, declare ? { ...cues, combat: null } : cues, pieces),
     aims,
     tableTone: sheet ? DIM.table : 1,
-    scrim: Math.max(look ? look.dim : 0, battle ? SHADE.battle : 0),
+    scrim: Math.max(look?.dim ?? 0, battle || cardSet ? SHADE.battle : 0),
     above,
     highlight,
     highlightLook: look,
@@ -353,7 +353,7 @@ function sheetPieces(model: TableModel, plan: TablePlan, focus: SheetFocus, page
       form: `sift|${pl.top}`,
       mods: `${pl.turn}#${mark ?? ""}`,
       mark,
-      draw: { t: "sift", card: pl.top, tapped, from: focus.kind === "pile" ? focus.group : (sh.from.get(pl.top) ?? `plate:${sh.seat}`), members: target.members, region: target.region },
+      draw: { t: "sift", card: pl.top, tapped, from: sh.from.get(pl.top) ?? `plate:${sh.seat}`, members: target.members, region: target.region },
       needsMembers: false,
     });
   }

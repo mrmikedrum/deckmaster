@@ -35,9 +35,8 @@ export interface FableCard {
   /**
    * attacker, blocker: in the lines, engaged. walker: a planeswalker attacked (or one I may attack). stand: one of
    * theirs that may yet block, standing in their line.
-   * aside: one of theirs out of the fight, small in the wing.
    */
-  readonly role: "attacker" | "blocker" | "walker" | "stand" | "aside";
+  readonly role: "attacker" | "blocker" | "walker" | "stand";
   readonly box: Box;
   /** Identical tokens standing behind this one. */
   readonly copies: readonly CombatFighter[];
@@ -75,8 +74,6 @@ export interface FableLayout {
   readonly piles: readonly BattlePile[];
   /** The stack in the wing, top first. */
   readonly stack: readonly { readonly spell: BattleSpell; readonly box: Box }[];
-  /** The wing's sign: what stands in it. */
-  readonly sign: { readonly text: string; readonly at: Pt } | null;
 }
 
 export interface BattlePile {
@@ -129,6 +126,9 @@ interface Grp {
 }
 
 const twin = (a: CombatFighter): string => JSON.stringify([a.name, a.image, a.stats, a.statInk, a.keywords, a.tapped]);
+
+export const pileCopies = (cards: readonly CombatFighter[]): boolean =>
+  cards.length > 1 && cards.every((c) => twin(c) === twin(cards[0]!) && c.damage === cards[0]!.damage && c.gone === cards[0]!.gone);
 
 /** Identical unblocked copies share a face and count. Distinct assignments keep their own columns. */
 function columnsOf(front: CombatFront, resolved: boolean): Col[] {
@@ -441,23 +441,25 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
   // The wing: the stack stands in it, level with the gap between the lines.
   const wingX = vw - (24 + WING) * u,
     wingW = WING * u;
-  const stackOf = (): FableLayout["stack"] => {
-    const h = wingW * RATIO,
-      n = view.stack.length;
-    const top = bottom - h - 80 * u;
-    const step = Math.min(26 * u, Math.max(0, top - 112 * u) / Math.max(n - 1, 1));
-    const y0 = top - (n - 1) * step;
+  const wingTop = 118 * u, gap = 14 * u;
+  const pileW = (wingW - gap) / 2;
+  const stackOf = (compact = false): FableLayout["stack"] => {
+    const w = compact ? pileW : wingW, h = w * RATIO;
+    const n = view.stack.length;
+    const limit = compact ? wingTop + pileW * RATIO + 24 * u : 112 * u;
+    const top = Math.max(limit, bottom - h - 80 * u);
+    const step = Math.min(26 * u, Math.max(compact ? 12 * u : 0, (top - limit) / Math.max(n - 1, 1)));
+    const y0 = Math.max(limit, top - (n - 1) * step);
     // (top first: the top stands in front, lowest, the ones under it showing their heads above)
-    return view.stack.map((spell, i) => ({ spell, box: { x: wingX, y: y0 + (n - 1 - i) * step, w: wingW, h } }));
+    return view.stack.map((spell, i) => ({ spell, box: { x: wingX, y: y0 + (n - 1 - i) * step, w, h } }));
   };
-  let sign: FableLayout["sign"] = null;
   const pile = (key: string, label: string, cards: readonly CombatFighter[], x: number, y: number, w: number): void => {
     if (cards.length)
       piles.push({
         key,
         label,
         cards: [...cards].sort((a, b) => b.importance - a.importance || a.id - b.id),
-        box: { x, y, w, h: 32 * u },
+        box: { x, y, w, h: w * RATIO },
       });
   };
   // Up or down. The lines keep clear of the corner chips unless they need the whole width, when they start beneath
@@ -520,7 +522,7 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
       }
     }
   }
-  if (!pick) return { flow, cardW: 0, cards: [], strikes: [], piles, stack: stackOf(), sign };
+  if (!pick) return { flow, cardW: 0, cards: [], strikes: [], piles, stack: stackOf() };
   const m = pick.m,
     cardW = pick.w,
     h = cardW * RATIO,
@@ -543,51 +545,19 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
       }),
     );
 
-  const stack = stackOf();
-  const stackTop = stack.length ? Math.min(...stack.map((s) => s.box.y)) : y0 + m.cf + m.G + 48 * u;
-  const asideAll = row((them?.others ?? []).filter((f) => !stood.has(f.id)));
-  const wingTop = Math.max(112 * u, y0),
-    signH = 26 * u,
-    gap = 8 * u;
-  const w = (wingW - gap) / 2,
-    peek = w * 0.62;
-  const rows = Math.max(0, Math.floor((stackTop - wingTop - 36 * u - signH) / (peek + gap)));
-  const theirLine = (flow === "up" ? blockers.size + walkers.length : shown.size) + standVisible.size;
-  const asideShown = visible(asideAll, (x) => x.fighter, Math.max(0, Math.min(rows * 2, cap - theirLine)));
-  const word = raised ? "Out of position" : flow === "down" ? "Not attacking" : "Not blocking";
-  if (asideShown.size) sign = { text: word, at: { x: wingX + wingW / 2, y: wingTop + signH / 2 } };
-  asideAll
-    .filter((x) => asideShown.has(x))
-    .forEach((x, i) =>
-      out.cards.push({
-        id: x.fighter.id,
-        fighter: x.fighter,
-        role: "aside",
-        box: { x: wingX + (i % 2) * (w + gap), y: wingTop + signH + Math.floor(i / 2) * (peek + gap), w, h: peek },
-        copies: x.copies,
-      }),
-    );
+  const aside = (them?.others ?? []).filter((f) => !stood.has(f.id));
+  const w = pileW;
   const extraAttackers = columns.filter((c) => !shown.has(c)).flatMap((c) => c.copies);
   const extraBlockers = allBlocks.filter((b) => !blockers.has(b));
   const extraMine = flow === "up" ? extraAttackers : extraBlockers;
   const extraTheirs = [
     ...(flow === "up" ? extraBlockers : extraAttackers),
     ...standing.filter((x) => !standVisible.has(x)).flatMap((x) => x.copies),
-    ...asideAll.filter((x) => !asideShown.has(x)).flatMap((x) => x.copies),
   ];
-  pile("mine", "More of yours", extraMine, wingX, bottom - 32 * u, wingW);
-  pile(
-    "theirs",
-    "More of theirs",
-    extraTheirs,
-    wingX,
-    Math.max(
-      wingTop + (asideShown.size ? signH + Math.ceil(asideShown.size / 2) * (peek + gap) : 0),
-      Math.min(stackTop - 36 * u, y0 + m.cf + m.G + 12 * u),
-    ),
-    wingW,
-  );
-  return { flow, cardW, cards: out.cards, strikes: out.strikes, piles, stack, sign };
+  pile("theirs", flow === "up" ? "More blockers" : "More attackers", extraTheirs, wingX, wingTop, w);
+  pile("wing", raised ? "Out of position" : flow === "down" ? "Not attacking" : "Not blocking", aside, wingX + w + gap, wingTop, w);
+  pile("mine", "More of yours", extraMine, wingX + w + gap, bottom - w * RATIO, w);
+  return { flow, cardW, cards: out.cards, strikes: out.strikes, piles, stack: stackOf(piles.length > 0) };
 }
 
 /** Each opponent has a page while I look at my plan or choose a target. Otherwise page through involved opponents. */

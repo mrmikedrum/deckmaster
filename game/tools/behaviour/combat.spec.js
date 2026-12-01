@@ -238,18 +238,23 @@ test.describe("a crowded fight", () => {
     const sift = table.page.locator(".l-sift");
     if (await table.sheet().count()) return table.sheet().locator(".l-grid button").filter({ hasText: name }).first().click();
     const page = table.page;
+    let expandedBattle = false;
     if (await page.locator(".battle-focus").count()) {
       if (!await page.locator(`[data-combat-card="${id}"]`).count()) {
-        const pile = page.getByRole("button", { name: /^More of (yours|theirs),/ });
+        const pile = page.locator(".battle-focus .card-pile");
         for (const button of await pile.all()) {
           await button.click();
-          if (await page.locator(`[data-battle-spread] [data-combat-card="${id}"]`).count()) break;
-          await page.getByRole("button", { name: "Back to combat" }).click();
+          if (await page.locator(`[data-set-card="${id}"]`).count()) {
+            expandedBattle = true;
+            break;
+          }
+          await page.getByRole("button", { name: "Put back" }).click();
         }
       }
     }
     await table.tapCard(id);
-    if (await sift.isVisible()) {
+    if (expandedBattle && await sift.isVisible()) await table.press("Put back");
+    else if (await sift.isVisible()) {
       expect(table.answers()).toEqual([]);                               // nothing committed while the choice is open
       await table.tap(await table.locate({ sifted: id }));
       expect(await sift.isVisible()).toBe(false);                       // chosen: the sift goes
@@ -349,9 +354,9 @@ test("a blank tap in a plan's spread leaves the picks and the spread alone", asy
   await table.open(d);
   await table.tapCard(chosen); await table.tapPlate("ana");
   await table.press("Plan");
-  await table.page.getByRole("button", { name: /^More of theirs,/ }).click();
+  await table.page.locator('[data-fk="battle-pile:theirs"]').click();
   const blank = await table.page.evaluate(() => {
-    const cards = [...document.querySelectorAll("[data-battle-spread] [data-combat-card]")].map((el) => el.getBoundingClientRect());
+    const cards = [...document.querySelectorAll("[data-set-card]")].map((el) => el.getBoundingClientRect());
     const covers = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
     for (let y = 8; y < innerHeight; y += 4) for (let x = 8; x < innerWidth; x += 4) {
       if (document.elementFromPoint(x, y)?.id !== "stage" || cards.some((r) => covers(r, x, y))) continue;
@@ -362,7 +367,7 @@ test("a blank tap in a plan's spread leaves the picks and the spread alone", asy
   expect(blank).not.toBeNull();
   await table.tap(blank);
   expect(await table.buttons()).toContain("Attack (1)");
-  await expect(table.page.getByRole("button", { name: "Back to combat" })).toBeVisible();
+  await expect(table.page.getByRole("button", { name: "Put back" })).toBeHidden();
 });
 
 test("tapping overlapping stack prints reads the top spell", async ({ table }) => {

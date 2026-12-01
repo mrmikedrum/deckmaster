@@ -19,9 +19,18 @@ async function locate(page, what) {
 // what the page has on top at the point (the canvas, not the hand or a panel).
 function point(w) {
   const dm = window.__deckmaster, W = innerWidth, H = innerHeight;
+  if (w.selector || w.overflow) {
+    // The recorder can compare builds on either side of the pile control changing shape.
+    const el = w.selector ? document.querySelector(w.selector) :
+      document.querySelector('[data-fk="battle-pile:theirs"]') ??
+      [...document.querySelectorAll(".fable-pile")].find((b) => b.textContent.includes("More of theirs"));
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  }
   if (w.card != null) {                                    // a card the printed combat focus holds up is reached on its face there
     const battle = document.querySelector(".battle-focus:not([inert] *)");
-    const face = (battle?.querySelector("[data-battle-spread]") ?? battle)?.querySelector(`[data-combat-card="${w.card}"]`);
+    const face = document.querySelector(`[data-set-card="${w.card}"]`) ?? battle?.querySelector(`[data-combat-card="${w.card}"]`);
     if (face) { const r = face.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + Math.min(r.height / 2, 40) }; }
   }
   if (w.place != null) {
@@ -44,7 +53,10 @@ function point(w) {
     }
     return null;
   }
-  if (w.sifted != null) {                                  // the sift's piece for the card, where its own picking finds it
+  if (w.sifted != null) {
+    const print = document.querySelector(`[data-set-card="${w.sifted}"]`);
+    if (print) { const r = print.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
+                                  // the sift's piece for the card, where its own picking finds it
     const id = `sift:${w.sifted}`, b = (dm.scene.boxes() || []).find(o => o.id === id && o.visible !== false), canvas = document.getElementById("stage");
     if (!b) return null;
     const [l, t, r, btm] = b.box;

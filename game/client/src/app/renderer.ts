@@ -112,13 +112,12 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   ready.catch(() => undefined); // the cause is reported as a fault; a page with no one waiting on `ready` is no error
 
   const battleAt = (): Element | null => ports.ui.querySelector(".battle-focus:not([inert] *)");
-  // A pile spread out in the focus, or the focus up as a plan: the table under it takes no gestures, and a plan's faces
-  // are no controls either (it is looked at; the board is a press away).
+  // A plan is read-only. A tap outside an opened card set puts it back.
   const planAt = (): boolean => battleAt()?.hasAttribute("data-battle-plan") ?? false;
-  const spreadAt = (): Element | null => battleAt()?.querySelector("[data-battle-spread]") ?? (planAt() ? battleAt() : null);
+  const cardSetUp = (): boolean => !!ports.ui.querySelector("[data-card-set]:not([inert] *)");
   const faceAt = (x: number, y: number): HTMLElement | undefined => {
     if (planAt()) return undefined;
-    const scope = spreadAt() ?? battleAt();
+    const scope = battleAt();
     // The later face is painted over the earlier face, including while they move.
     return Array.from(scope?.querySelectorAll<HTMLElement>("[data-combat-card]:not(.fable-drag)") ?? [])
       .reverse().find((el) => {
@@ -134,7 +133,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
       return { id: `combat:${card}`, members: [card], kind: "card", seat: null, order: 1e6,
         quad: [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }] };
     }
-    if (!scene || spreadAt()) return null;
+    if (!scene || planAt() || cardSetUp()) return null;
     const r = ports.canvas.getBoundingClientRect();
     const p: Point = { x: x - r.left, y: y - r.top };
     return scene.pick(p);
@@ -154,7 +153,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   const act = (act: Act, at: Ms, p: Press): void => ports.emit({ t: "act", stamp: { at, commit: p.commit }, stop: p.stop, act });
   const capture = (e: PointerEvent): void => {
     const face = faceAt(e.clientX, e.clientY);
-    if (!face && spreadAt()) {
+    if (!face && planAt()) {
       press = null;
       return;
     }
@@ -199,7 +198,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
       case "tap": {
         if (!g.on) return;
         // Declaring attackers, a tap on an opponent's bare page is a tap on that player.
-        const seat = drawn.declare && !g.on.group ? landing(g.x, g.y).seat : null;
+        const seat = drawn.declare && !g.on.group && !cardSetUp() ? landing(g.x, g.y).seat : null;
         act({ a: "tap", on: seat !== null ? { seat } : targetOf(g.on.group, g.on.chooser) }, g.at, g.on);
         return;
       }
@@ -248,7 +247,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
         // stop and commit are the press's.
         if (g.on?.group) {
           const { hit, seat } = landing(g.x, g.y);
-          if (seat === null && !hit && spreadAt()) return;
+          if (seat === null && !hit && (planAt() || cardSetUp())) return;
           act({ a: "drag", from: targetOf(g.on.group), onto: seat === null ? targetOf(hit) : { seat } }, g.at, g.on);
         }
         return;

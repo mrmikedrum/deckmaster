@@ -159,7 +159,7 @@ export interface TablePlan {
   /** A fight between opponents whose duels do not fit the middle, so its fighters stay home. */
   readonly crowded: boolean;
   /** The decision up, as the focus sheets read it: what it offers, and whether it is choosing cards (not priority). */
-  readonly decision: { readonly offered: ReadonlySet<CardId>; readonly choosing: boolean };
+  readonly decision: { readonly offered: ReadonlySet<CardId>; readonly choosing: boolean; readonly declaring?: boolean };
 }
 
 function fnv(s: string): number {
@@ -310,7 +310,7 @@ export function planTable(input: TableInput): TablePlan {
 /** What the decision up offers, and whether it is choosing cards: priority's plays are usable, not chosen. */
 function decisionOf(input: TableInput): TablePlan["decision"] {
   const d = input.engine.mine ?? input.engine.leaves[0];
-  return { offered: d?.offered ?? new Set(), choosing: !!d?.decision && d.decision !== "play" };
+  return { offered: d?.offered ?? new Set(), choosing: !!d?.decision && d.decision !== "play", declaring: d?.decision === "attack" };
 }
 
 /** Something on an opponent's leaf, as the parting measures it: its box on screen and the cards it holds. */

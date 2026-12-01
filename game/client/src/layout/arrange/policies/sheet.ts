@@ -80,8 +80,22 @@ export function spreadUnits(cards: readonly ArrCard[], rank: (id: CardId) => num
   return out;
 }
 
-/** A pile (§2.8): its cards singly, in the pile's order; while choosing, what the decision offers first. */
+/** A pile keeps its order. Group identical neighbors, except when a choice needs a specific copy. */
 export function pileUnits(cards: readonly ArrCard[], ctx: SheetCtx): SheetUnit[] {
-  const units = cards.map((c) => ({ key: `c${c.id}`, cards: [c.id], tapped: c.tapped, tier: null, cls: rowClassOf([c]), offered: ctx.offered.has(c.id) }));
+  const units: SheetUnit[] = [];
+  let previousKey = "";
+  let previousIds: CardId[] = [];
+  for (const c of cards) {
+    const offered = ctx.offered.has(c.id);
+    const key = `${c.lookKey}|${c.owner}|${c.tapped}|${offered}`;
+    if (previousKey === key && !(ctx.choosing && offered)) {
+      previousIds.push(c.id);
+      continue;
+    }
+    const ids = [c.id];
+    previousKey = key;
+    previousIds = ids;
+    units.push({ key: `c${c.id}`, cards: ids, tapped: c.tapped, tier: null, cls: rowClassOf([c]), offered });
+  }
   return offeredFirst(units, ctx);
 }

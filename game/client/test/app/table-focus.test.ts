@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import type { CardId } from "../../src/protocol";
 import { seatId } from "../../src/model";
-import { SHEET_STEPS, sheetOf } from "../../src/layout";
+import { sheetOf } from "../../src/layout";
 import { bounds } from "../../src/layout/shape";
 import { describe as describeTable } from "../../src/scene/stage";
 import * as play from "../../src/play";
@@ -67,19 +67,15 @@ describe("a tap opens the table's layers", () => {
     expect(layers(r)).toEqual([]);
   });
 
-  it("a graveyard of 100 cards is laid a page at a time at the sheet's smallest step, never smaller; its caption pages it", () => {
+  it("a graveyard of 100 distinct cards pages at one print size", () => {
     const yard = Array.from({ length: 100 }, (_, i) => ({ id: 200 + i, name: `Card ${i}`, owner: "You", controller: "You", type: "Instant" }));
     const r = started(board({ v: 1, graveyard: yard }));
     const g = myZone(r);
     const f = () => r.commits.at(-1)!.frame!;
-    const sifted = () => {
-      const d = describeTable({ model: f().model, plan: f().plan, cues: f().cues, focus: f().focus, hover: null });
-      return [...d.pieces.values()].filter((p) => p.draw.t === "sift" && p.face !== null);
-    };
+    const sifted = () => r.commits.at(-1)!.view.sift!.prints!;
     const first = sheetOf(f().model, f().plan, { kind: "pile", group: g.id }, 0)!;
     const per = first.places.length, pages = first.pages.count;
     expect(pages).toBeGreaterThan(1);
-    expect(first.step).toBe(SHEET_STEPS.at(-1));
     expect(sifted()).toHaveLength(per);
     for (const pl of first.places) expect(bounds(pl.quad).r - bounds(pl.quad).l).toBeGreaterThanOrEqual(44);
     const caption = () => r.commits.at(-1)!.view.sift!;
@@ -90,7 +86,8 @@ describe("a tap opens the table's layers", () => {
     };
     page(1);
     expect(caption().range).toBe(`${per + 1}–${2 * per} of 100`);
-    expect(sifted().map((p) => p.face)).toEqual(yard.slice(per, 2 * per).map((c) => c.id));
+    expect(sifted().every((p) => Math.abs(p.box.w - sifted()[0]!.box.w) < 0.01)).toBe(true);
+    expect(sifted().map((p) => p.card.id)).toEqual(yard.slice(per, 2 * per).map((c) => c.id));
     page(pages + 2);
     expect(caption()).toMatchObject({ page: pages - 1, range: `${per * (pages - 1) + 1}–100 of 100` });
     expect(sifted()).toHaveLength(100 - per * (pages - 1));
@@ -291,6 +288,29 @@ describe("a chooser for a gesture", () => {
     r.send({ a: "tap", on: { card: 21 as CardId } }, stop);
     r.frame((r.now += 10));
     expect(play.present(r.state.play).board.combat).toBeNull();
+  });
+
+  it("opening a pile leaves assigned attackers and their beams in place", () => {
+    const fixture = bears(1);
+    const player = (fixture["view"] as { players: Json[] }).players[0]!;
+    player["graveyard"] = [{ id: 900, name: "Opt", owner: "You", controller: "You", type: "Instant" }];
+    const r = started(fixture);
+    r.send({ a: "tap", on: { card: 20 as CardId } });
+    r.frame((r.now += 10));
+    r.send({ a: "tap", on: { seat: seatId("Dack") } });
+    r.frame((r.now += 10));
+    const view = () => {
+      const f = r.commits.at(-1)!.frame!;
+      return describeTable({ model: f.model, plan: f.plan, cues: f.cues, focus: f.focus, hover: null });
+    };
+    const before = view();
+    expect(before.aims.some((a) => a.id.startsWith("beam:"))).toBe(true);
+    tap(r, myZone(r));
+    const after = view();
+    expect(r.commits.at(-1)!.view.sift?.prints?.length).toBeGreaterThan(0);
+    expect(after.aims).toEqual(before.aims);
+    const attacker = before.home.get(20 as CardId)!;
+    expect(after.pieces.get(attacker)?.pose).toEqual(before.pieces.get(attacker)?.pose);
   });
 
   it("put away (Escape), it lets the gesture go: a later tap on one of its cards is that tap alone", () => {

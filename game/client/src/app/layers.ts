@@ -1,14 +1,16 @@
 // What the chrome's layers show, projected from the model and play's controls: the inspector (common.js `inspect`
 // with live.js `inspectWith`'s actions), the opening hand (live.js `mulligan`), the hand as a list (`handSheet`), the
 // stack's rules (`openStackRules`), the chips of set-aside layers and the Game menu's decks. Pure.
-import type { CardAction, Controls } from "../play";
+import type { CardAction, Controls, Mark } from "../play";
 import type { CardId } from "../protocol";
 import { abilityTargetNames, abilityText, asides, handOrder, isCreature, stackValues } from "../model";
 import type { Card, SeatId, TableModel } from "../model";
 import type { ChipView, HandSheetView, InspectorView, MenuView, MulliganView, SiftView, StackRow } from "../chrome";
 import { sheetOf } from "../layout";
 import type { SheetFocus, TablePlan } from "../layout";
+import { statInk } from "../theme";
 import type { SeatPlace } from "../theme";
+import { faceOfCard } from "../scene";
 import type { FocusState } from "./focus";
 import type { AppState } from "./state";
 
@@ -165,7 +167,7 @@ const CAPTION: Readonly<Record<string, string>> = { ready: "Ready", tapped: "Tap
  * how many and how many are tapped; a seat's spread by whose board it is; its pages when its cards do not fit at once,
  * and where the rest of what the decision offers is. Null when there is nothing to show.
  */
-export function siftViewOf(model: TableModel, plan: TablePlan, focus: SheetFocus, page: number, chooser: number | null = null): SiftView | null {
+export function siftViewOf(model: TableModel, plan: TablePlan, focus: SheetFocus, page: number, chooser: number | null = null, marks: ReadonlyMap<CardId, Mark> = new Map()): SiftView | null {
   const sh = sheetOf(model, plan, focus, page);
   if (!sh || !sh.places.length) return null;
   const n = sh.cards.length;
@@ -176,7 +178,7 @@ export function siftViewOf(model: TableModel, plan: TablePlan, focus: SheetFocus
   else {
     const names = new Set(cards.map((c) => c.face.name));
     const kind = cards.every((c) => /\bLand\b/.test(c.face.type)) ? "lands" : cards.every(isCreature) ? "creatures" : "cards";
-    const what = sh.zone ? `${whose} ${sh.zone}` : names.size === 1 ? [...names][0]! : `${whose} ${kind}`;
+    const what = focus.battle?.title ?? (sh.zone ? `${whose} ${sh.zone}` : names.size === 1 ? [...names][0]! : `${whose} ${kind}`);
     title = n > 1 ? `${what} ×${n}` : what;
   }
   const shown = sh.places.flatMap((p) => p.cards), first = sh.cards.indexOf(shown[0]!);
@@ -192,11 +194,28 @@ export function siftViewOf(model: TableModel, plan: TablePlan, focus: SheetFocus
     range: pages > 1 ? `${first + 1}–${first + shown.length} of ${n}${elsewhere}` : null,
     top: sh.box.top,
     chooser,
+    ...(focus.kind === "pile" ? { readOnly: focus.battle?.readOnly ?? false, prints: sh.places.map((pl) => {
+      const c = model.cards.get(pl.top)!;
+      const foot = faceOfCard(model, c).foot;
+      const stats = foot.kind === "creature" ? `${foot.power}/${foot.toughness}`
+        : foot.kind === "walker" ? foot.loyalty : foot.kind === "battle" ? foot.defense : null;
+      const [a, b, d] = pl.quad;
+      const w = Math.hypot(b.x - a.x, b.y - a.y), h = Math.hypot(d.x - b.x, d.y - b.y);
+      const x = (a.x + d.x - w) / 2, y = (a.y + d.y - h) / 2;
+      return {
+        card: { ...tile(c), stats: stats || null, ...(foot.kind === "creature" ? { statInk: statInk(foot) } : {}), mark: marks.get(c.id) ?? null },
+        box: { x, y, w, h },
+        tapped: pl.turn === "notch",
+        count: pl.cards.length,
+        damage: sh.damage.get(c.id) ?? 0,
+        label: [c.face.name + (pl.cards.length > 1 ? ` ×${pl.cards.length}` : ""), ...asides(model, c)].join(", "),
+      };
+    }) } : {}),
     cards: sh.places.flatMap((pl) => {
       const c = model.cards.get(pl.top);
       return c ? [{ id: pl.top, label: [c.face.name + (pl.cards.length > 1 ? ` ×${pl.cards.length}` : ""), ...asides(model, c)].join(", ") }] : [];
     }),
     captions: sh.captions.map((c) => ({ text: c.kind === "lands" && !sh.landsOnly ? "Mana" : CAPTION[c.kind]!, x: c.at.x, y: c.at.y })),
-    counts: sh.places.flatMap((pl) => (pl.count ? [{ text: `×${pl.count.n}`, x: pl.count.at.x, y: pl.count.at.y }] : [])),
+    counts: focus.kind === "pile" ? [] : sh.places.flatMap((pl) => (pl.count ? [{ text: `×${pl.count.n}`, x: pl.count.at.x, y: pl.count.at.y }] : [])),
   };
 }
