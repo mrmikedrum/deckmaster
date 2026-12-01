@@ -93,7 +93,7 @@ const boxOf = (l: FableLayout, f: CombatFighter): Box => l.cards.find((c) => c.i
 
 /** A leg of a mark's centre line runs through a card in the lines (a hair inside its edge). */
 function crosses(l: FableLayout): boolean {
-  const faces = l.cards.filter((c) => c.role !== "bench" && c.role !== "aside");
+  const faces = l.cards.filter((c) => c.role !== "aside");
   return l.strikes.some((a) =>
     a.pts.slice(1).some((q, i) => {
       const p = a.pts[i]!;
@@ -138,17 +138,15 @@ describe("the battle focus's layout", () => {
     for (const s of l.strikes) expect(s.pts.at(-1)!.y).toBeLessThan(edge - 4);
   });
 
-  it("anchors overflow to its own rows and lifts the reserve clear of the hand", () => {
-    const others = Array.from({ length: 18 }, () => fighter());
+  it("leaves eligible creatures on the table and anchors opponent overflow inside the focus", () => {
+    const mine = Array.from({ length: 18 }, () => fighter());
+    const theirs = Array.from({ length: 18 }, () => fighter());
     const l = lay(
-      view("You", [], { stage: "attackers", choosing: "attack", sides: [side("You", others), side("Marath", others)] }),
+      view("You", [], { stage: "attackers", choosing: "attack", sides: [side("You", mine), side("Marath", theirs)] }),
     );
-    const reserve = l.cards.find((c) => c.role === "bench")!.box;
     const stand = l.cards.find((c) => c.role === "stand")!.box;
-    expect(reserve.y + reserve.h).toBeLessThanOrEqual(580);
-    const pile = l.piles.find((p) => p.key === "mine")!.box;
-    expect(pile.y).toBeGreaterThanOrEqual(reserve.y);
-    expect(pile.y + pile.h).toBeCloseTo(reserve.y + reserve.h);
+    expect(l.cards.some((c) => mine.some((f) => f.id === c.id))).toBe(false);
+    expect(l.piles.some((p) => p.key === "mine")).toBe(false);
     expect(l.piles.find((p) => p.key === "theirs")?.box.y).toBeGreaterThanOrEqual(stand.y);
   });
 
@@ -202,12 +200,12 @@ describe("the battle focus's layout", () => {
     expect(l.cards.find((c) => c.id === walker.id)?.role).toBe("walker");
     expect(l.cards.find((c) => c.id === spent[0]!.id)?.role).toBe("aside");
     expect(l.sign?.text).toBe("Out of position");
-    expect(l.cards.filter((c) => c.role === "bench").map((c) => c.id)).toEqual(mine.map((f) => f.id));
+    expect(l.cards.some((c) => mine.some((f) => f.id === c.id))).toBe(false);
     // every opponent has a page while I plan
     expect(fablePages(v, fableFights(v), ORDER).map((p) => p.seat)).toEqual(["Marath", "Atraxa", "Dack"]);
   });
 
-  it("nothing of mine moves from declaring, through waiting and blocks, to damage; their blockers walk out once", () => {
+  it("my attackers keep their slots after declaration; their blockers walk out once", () => {
     const mine = [fighter(), fighter(), fighter()],
       theirs = [fighter(), fighter(), fighter()];
     const sides = (others: CombatFighter[]): BattleSide[] => [
@@ -242,9 +240,9 @@ describe("the battle focus's layout", () => {
       ),
     );
     for (const a of mine) {
-      expect(boxOf(waiting, a)).toEqual(boxOf(declaring, a));
-      expect(boxOf(blocked, a)).toEqual(boxOf(declaring, a));
-      expect(boxOf(dealt, a)).toEqual(boxOf(declaring, a));
+      expect(boxOf(declaring, a).y + boxOf(declaring, a).h).toBeLessThan(boxOf(waiting, a).y + boxOf(waiting, a).h);
+      expect(boxOf(blocked, a)).toEqual(boxOf(waiting, a));
+      expect(boxOf(dealt, a)).toEqual(boxOf(waiting, a));
     }
     // before blocks the marks are raised over my attackers, short of their line
     expect(waiting.strikes.every((s) => s.state === "raised")).toBe(true);

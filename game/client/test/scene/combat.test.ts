@@ -62,6 +62,18 @@ suite("describe", () => {
     for (const p of d.pieces.values()) expect(p.pose).toEqual(calm.pieces.get(p.id)?.pose);
   });
 
+  it("a combat option keeps its table pose and wears the option rim above the focus dim", () => {
+    const m = model("037-attack-poison.json");
+    const f = frame(m, null);
+    const input = { model: m, plan: f.plan, focus: { ...NO_FOCUS, layer: "clash" as const }, hover: null };
+    const calm = describe({ ...input, cues: f.cues });
+    const offered = describe({ ...input, cues: { ...f.cues, combatOptions: new Set([id(871)]) } });
+    const piece = offered.home.get(id(871))!;
+    expect(offered.above).toEqual(new Set([piece]));
+    expect(offered.pieces.get(piece)).toMatchObject({ mark: "option", pose: calm.pieces.get(piece)!.pose });
+    expect(offered.scrim).toBe(calm.scrim);
+  });
+
 });
 
 suite("the stage", () => {

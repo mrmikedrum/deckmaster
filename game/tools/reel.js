@@ -80,8 +80,9 @@ async function gesture(p, g) {
   } else if (g.face) {
     // The printed combat focus: a tap on a face or a nameplate tab, or a face dragged onto another face or a plate.
     const spot = async w => {
-      const r = await p.locator(w.plate ? `.l-plate[data-plate="${w.plate}"]` : `[data-combat-card="${w.card}"]`).first().boundingBox();
-      return { x: r.x + r.width * (w.plate ? 0.3 : 0.5), y: r.y + Math.min(r.height / 2, 44) };
+      const face = p.locator(w.plate ? `.l-plate[data-plate="${w.plate}"]` : `[data-combat-card="${w.card}"]`).first();
+      const r = (await face.count()) ? await face.boundingBox() : null;
+      return r ? { x: r.x + r.width * (w.plate ? 0.3 : 0.5), y: r.y + Math.min(r.height / 2, 44) } : locate(p, w);
     };
     const from = await spot(g.face), m = p.mouse;
     if (!g.onto) await p.touchscreen.tap(from.x, from.y);

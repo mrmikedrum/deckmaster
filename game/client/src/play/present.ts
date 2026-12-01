@@ -55,11 +55,18 @@ const sheetView = (v: SheetOf | null): SheetView | null => (v ? { ...v, buttons:
 function build(s: S): Presentation {
   const c = ctxOf(s);
   const busy = !!s.inflight;
+  const combat = c && (!busy || c.d.kind === "attack") ? kindOf(c.d).combat(c) : null;
+  const combatOptions = c && !busy && c.f.mayAnswer && (c.d.kind === "attack" || c.d.kind === "block")
+    ? new Set(c.d.refs.map((r) => r.card))
+    : null;
+  for (const a of combat?.attacks ?? []) combatOptions?.delete(a.attacker);
+  for (const b of combat?.blocks ?? []) combatOptions?.delete(b.blocker);
   return {
     board: {
       stop: s.stop,
       marks: marksOf(s),
-      combat: c && (!busy || c.d.kind === "attack") ? kindOf(c.d).combat(c) : null,
+      combat,
+      ...(combatOptions ? { combatOptions } : {}),
       handAway: !!c && kindOf(c.d).handAway,
     },
     controls: {

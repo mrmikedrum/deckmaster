@@ -7,6 +7,7 @@ const fs = require("fs"), path = require("path");
 const { chromium } = require("playwright");
 const { TRACK, AUDIT } = require("./scene-audit.js");
 const { serve } = require("./serve.js");
+const { locate } = require("./behaviour/locate.js");
 
 const design = JSON.parse(fs.readFileSync(path.join(__dirname, "../../tests/fixtures/boards/design-pass.json"), "utf8"));
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -322,6 +323,23 @@ const BATTLE = {
 const WALKER_ATTACK = [[1089, TEZZERET], [1027, TEZZERET], [1057, "Atraxa"], [1090, "Atraxa"]];
 const BATTLE_MOMENTS = {
   "battle-1-plan": { what: "I may attack: my creatures below, Marath's untapped creatures above; nothing picked yet", env: BATTLE.plan },
+  "declare-crowd": {
+    what: "Fifteen creatures can attack, including a heap of Illusions lit on the table",
+    env: (() => {
+      const e = clone(BATTLE.plan);
+      const me = e.view.players.find((p) => p.name === "You");
+      const illusion = me.battlefield.find((c) => c.name === "Illusion" && !c.tapped);
+      const aims = e.decision.refs.filter((r) => r.card === 1089);
+      for (let i = 0; i < 8; i++) {
+        const id = 91000 + i;
+        me.battlefield.push({ ...illusion, id });
+        e.decision.refs.push(...aims.map((r) => ({ ...r, card: id })));
+      }
+      e.decision.options = e.decision.refs.map(() => "attack");
+      e.decision.max = e.decision.refs.length;
+      return e;
+    })(),
+  },
   "battle-percentile": {
     what: "A group of 24 Beasts in the focus reads as 20 and 4 on the board's percentile dice",
     env: battle(20, {
@@ -589,9 +607,7 @@ async function tapCard(page, card) {
     await page.mouse.click(printed.x + printed.width / 2, printed.y + printed.height / 2);
     return settle(page);
   }
-  const g = await page.evaluate((c) => window.__deckmaster.hits().filter((h) => h.members.includes(c)).sort((a, b) => b.order - a.order)[0], card);
-  if (!g) throw new Error(`no hit group for ${card}`);
-  const x = g.quad.reduce((t, p) => t + p.x, 0) / 4, y = g.quad.reduce((t, p) => t + p.y, 0) / 4;
+  const { x, y } = await locate(page, { card });
   await page.mouse.click(x, y);
   await settle(page);
 }

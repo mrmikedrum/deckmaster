@@ -2,10 +2,8 @@
 // my creatures on the bottom and an opponent's on top, so my attack flows up and an attack on me flows down; a fight
 // between opponents stays on the table.
 //
-// One geometry holds through a combat's states, so nothing jumps: their line and my line with the marks' gap between
-// them, my reserve (my other creatures, as heads) under my line, their creatures out of the fight in the wing on the
-// right, where the stack also stands. What moves, once each: a creature of mine steps up from the reserve when it
-// attacks or blocks, and their blockers walk out of their line to face the attackers they block.
+// Their line and my line frame the marks. While I pick, leave the table's creature rows in reach below my line.
+// Non-blockers and the stack stand in the wing on the right.
 import type { CardId } from "../protocol";
 import type { BattleSpell, CombatFighter, CombatFront, CombatPairing, BattleView } from "./view";
 
@@ -36,15 +34,13 @@ export interface FableCard {
   readonly fighter: CombatFighter;
   /**
    * attacker, blocker: in the lines, engaged. walker: a planeswalker attacked (or one I may attack). stand: one of
-   * theirs that may yet block, standing in their line. bench: one of mine out of the fight, a head in my reserve.
+   * theirs that may yet block, standing in their line.
    * aside: one of theirs out of the fight, small in the wing.
    */
-  readonly role: "attacker" | "blocker" | "walker" | "stand" | "bench" | "aside";
+  readonly role: "attacker" | "blocker" | "walker" | "stand" | "aside";
   readonly box: Box;
   /** Identical tokens standing behind this one. */
   readonly copies: readonly CombatFighter[];
-  /** A creature of mine attacking a defender on another page: whose. */
-  readonly away?: string;
 }
 
 /** An attack's mark: from an attacker toward what it meets. */
@@ -436,7 +432,8 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
   const flow = view.outgoing ? "up" : "down";
   const out: Sink = { cards: [], strikes: [] };
   const piles: BattlePile[] = [];
-  const bottom = vh - 254 * u,
+  const choosingOnTable = view.choosing || (view.targeting && view.sides.some((s) => s.mine && s.others.some((f) => f.mark)));
+  const bottom = choosingOnTable ? Math.min(vh * 0.49, vh - 254 * u) : vh - 315 * u,
     wMax = 150 * u,
     wMin = 54 * u;
 
@@ -513,12 +510,11 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
   let pick: { w: number; m: Metrics; top: number; lo: number } | null = null;
   for (const rm of rooms) {
     for (let w = wMax; w >= wMin; w -= 1) {
-      const h = w * RATIO,
-        G = Math.max(58 * u, Math.min(74 * u, w * 0.54));
+      const G = Math.max(58 * u, Math.min(74 * u, w * 0.54));
       const m = metrics(w, G, dense, resolved, raised, u);
       const wide = lines.reduce((n, l) => n + placeLine(l, m).extent, 0);
       const stand = standVisible.size * (w + m.g) - m.g;
-      if (Math.max(wide, stand) <= hi - rm.lo && flowLength(m) + h * 0.38 + 10 * u <= bottom - rm.top) {
+      if (Math.max(wide, stand) <= hi - rm.lo && flowLength(m) <= bottom - rm.top) {
         if (!pick || w > pick.w) pick = { w, m, top: rm.top, lo: rm.lo };
         break;
       }
@@ -530,8 +526,7 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
     h = cardW * RATIO,
     F = flowLength(m),
     lo = pick.lo;
-  const benchH = h * 0.38;
-  const y0 = bottom - benchH - 10 * u - F;
+  const y0 = bottom - F;
   const line = placeLine(lines[0]!, m);
   const centre = (seat: string | null): number => room.plateX(seat) ?? (lo + hi) / 2;
   const x0 = flow === "up" ? lo : Math.max(lo, Math.min(hi - line.extent, centre(view.me) - line.extent / 2));
@@ -547,44 +542,6 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
         copies: x.copies,
       }),
     );
-
-  // My reserve: my creatures out of this fight, as heads under my line. While I declare attackers it also holds the
-  // ones I have sent at someone on another page.
-  const mine = view.sides.find((s) => s.mine);
-  const here = new Set(out.cards.map((c) => c.id));
-  const elsewhere =
-    view.choosing === "attack"
-      ? fableFights(view)
-          .filter((f) => !fights.some((x) => x.seat === f.seat))
-          .flatMap((f) => f.fronts.flatMap((fr) => fr.pairings.map((p) => ({ fighter: p.attacker, away: f.name }))))
-      : [];
-  const others = (mine?.others ?? []).filter((f) => (f.creature || f.mark) && !here.has(f.id));
-  const reserve = [
-    ...elsewhere.map((e) => ({ ...e, copies: [e.fighter] })),
-    ...row(others).map((x) => ({ ...x, away: undefined })),
-  ];
-  const ownLine = flow === "up" ? shown.size : blockers.size + walkers.length;
-  const reserveShown = visible(reserve, (r) => r.fighter, Math.max(0, cap - ownLine));
-  const reserveTop = y0 + F + 10 * u;
-  if (reserveShown.size) {
-    const n = reserveShown.size,
-      gap = 10 * u;
-    const w = Math.min(cardW, (hi - lo - (n - 1) * gap) / n);
-    const wide = n * w + (n - 1) * gap;
-    const start = flow === "down" ? Math.max(lo, Math.min(hi - wide, centre(view.me) - wide / 2)) : lo;
-    reserve
-      .filter((r) => reserveShown.has(r))
-      .forEach((r, i) =>
-        out.cards.push({
-          id: r.fighter.id,
-          fighter: r.fighter,
-          role: "bench",
-          box: { x: start + i * (w + gap), y: reserveTop, w, h: benchH },
-          copies: r.copies,
-          ...(r.away ? { away: r.away } : {}),
-        }),
-      );
-  }
 
   const stack = stackOf();
   const stackTop = stack.length ? Math.min(...stack.map((s) => s.box.y)) : y0 + m.cf + m.G + 48 * u;
@@ -612,16 +569,13 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
     );
   const extraAttackers = columns.filter((c) => !shown.has(c)).flatMap((c) => c.copies);
   const extraBlockers = allBlocks.filter((b) => !blockers.has(b));
-  const extraMine = [
-    ...(flow === "up" ? extraAttackers : extraBlockers),
-    ...reserve.filter((r) => !reserveShown.has(r)).flatMap((r) => r.copies),
-  ];
+  const extraMine = flow === "up" ? extraAttackers : extraBlockers;
   const extraTheirs = [
     ...(flow === "up" ? extraBlockers : extraAttackers),
     ...standing.filter((x) => !standVisible.has(x)).flatMap((x) => x.copies),
     ...asideAll.filter((x) => !asideShown.has(x)).flatMap((x) => x.copies),
   ];
-  pile("mine", "More of yours", extraMine, wingX, bottom - Math.min(benchH, 32 * u), wingW);
+  pile("mine", "More of yours", extraMine, wingX, bottom - 32 * u, wingW);
   pile(
     "theirs",
     "More of theirs",

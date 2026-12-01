@@ -144,6 +144,8 @@ export interface BoardCues {
   readonly stop: StopId | null;
   readonly marks: Marks;
   readonly combat: CombatDraft | null;
+  /** Creatures still on the table that can be picked for this combat decision. */
+  readonly combatOptions?: ReadonlySet<CardId>;
   readonly handAway: boolean;
 }
 

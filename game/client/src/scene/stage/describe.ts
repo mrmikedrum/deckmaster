@@ -54,8 +54,9 @@ export function describe(input: DescribeInput, labels = new LabelLayout(input.pl
   const home = new Map<CardId, string>();
   // What a pending sweep would harm is in danger as plainly as a target is (h.js `swept`): the blood band and the sigil.
   const sweepers = model.stack.filter((it) => sweepHarms(entryText(it, model), it.controller) !== null);
+  const ownTarget = (id: CardId): boolean => !!input.highlight?.cards.has(id) && model.cards.get(id)?.controller === me;
   const markOf = (id: CardId): Mark | undefined => {
-    if (battle) return undefined;
+    if (battle) return cues.combatOptions?.has(id) ? "option" : ownTarget(id) ? cues.marks.cards.get(id) : undefined;
     const m = cues.marks.cards.get(id);
     if (m || !sweepers.length) return m;
     const c = model.cards.get(id);
@@ -225,6 +226,10 @@ export function describe(input: DescribeInput, labels = new LabelLayout(input.pl
   // A highlight lays one scrim over the table and steps what it holds out of the light, each in its own place (one dim,
   // never a second one per piece): the stack as the focus, its cards and what they aim at; else what the app asked for.
   const { highlight, look } = highlightOf(input, pieces, home, aims, stackUp, me);
+  const above = new Set(highlight.keys());
+  if (battle) {
+    for (const [card, id] of home) if (cues.combatOptions?.has(card) || ownTarget(card)) above.add(id);
+  }
   return {
     pieces,
     home,
@@ -232,7 +237,7 @@ export function describe(input: DescribeInput, labels = new LabelLayout(input.pl
     aims,
     tableTone: sheet ? DIM.table : 1,
     scrim: Math.max(look ? look.dim : 0, battle ? SHADE.battle : 0),
-    above: new Set(highlight.keys()),
+    above,
     highlight,
     highlightLook: look,
     perspective: me,
@@ -370,7 +375,8 @@ function unitPiece(
   const { model, plan } = input;
   const members = [...u.members, ...u.dressing];
   // The moment's light: what it leaves out goes a little darker (never darker than a dim already is).
-  const dim = u.light === "down" && !u.fighting ? Math.max(fade, DIM.down) : fade;
+  const decisionLight = u.members.some((id) => input.cues.combatOptions?.has(id) && markOf(id) === "option");
+  const dim = decisionLight ? 0 : u.light === "down" && !u.fighting ? Math.max(fade, DIM.down) : fade;
   const news = !!input.news?.some((id) => u.members.includes(id) || u.dressing.includes(id));
   const top = model.cards.get(u.top);
   const mark = strongest(u.members.map(markOf));

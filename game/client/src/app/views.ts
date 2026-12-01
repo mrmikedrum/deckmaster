@@ -27,7 +27,7 @@ export function sceneFrame(s: AppState): SceneFrame | null {
   if (!s.model || !s.plan) return null;
   const moments: MomentView[] = s.moments.open.map((m) => ({ id: m.id, card: m.key.card, pose: m.from, owner: m.owner }));
   const cues = play.present(s.play).board;
-  const highlight = isOpen(s.focus, "clash") ? null : targetsHighlight(s, cues);
+  const highlight = targetsHighlight(s, cues);
   return {
     model: s.model,
     plan: s.plan,

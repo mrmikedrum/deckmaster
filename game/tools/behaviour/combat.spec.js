@@ -43,8 +43,12 @@ test.describe("attack", () => {
   test("tap creatures to toggle them; Attack (n) sends the picked options in order", async ({ table }) => {
     const s = snapshot("attack");
     await table.open(s);
+    const meloku = idOf(s, ATTACKERS[0]);
+    const print = table.page.locator(`[data-combat-card="${meloku}"]`);
+    await expect(print).toHaveCount(0);
     await expect.poll(() => table.buttons()).toEqual(["All attack", "No attack", "Auto"]);
-    await table.tapCard(idOf(s, ATTACKERS[0]));
+    await table.tapCard(meloku);
+    await expect(print).toHaveClass(/attacker/);
     await table.tapCard(idOf(s, ATTACKERS[1]));
     expect(await table.buttons()).toEqual(["All attack", "Clear", "Attack (2)", "Auto"]);
     expect(table.answers()).toEqual([]);
@@ -170,7 +174,13 @@ test.describe("block", () => {
   test("tapping a picked blocker takes it back; Clear and \"No blocks\"", async ({ table }) => {
     const s = snapshot("block");
     await table.open(decide(s));
-    await table.tapCard(mine(s, "Meloku the Clouded Mirror")); await table.tapCard(mine(s, "Meloku the Clouded Mirror"));
+    const meloku = mine(s, "Meloku the Clouded Mirror");
+    const print = table.page.locator(`[data-combat-card="${meloku}"]`);
+    await expect(print).toHaveCount(0);
+    await table.tapCard(meloku);
+    await expect(print).toHaveClass(/blocker/);
+    await table.tapCard(meloku);
+    await expect(print).toHaveCount(0);
     expect(await table.buttons()).toContain("No blocks");
     await table.press("No blocks");
     expect((await table.answered(1))[0].answer).toEqual([]);
@@ -296,13 +306,13 @@ test("a blank tap in a combat spread leaves the draft and spread alone", async (
   const s = snapshot("attack");
   const chosen = idOf(s, ATTACKERS[0]);
   const d = withDecision(s, s.decision, (v) => {
-    const me = v.players[0];
-    me.battlefield.push(...Array.from({ length: 12 }, (_, i) => ({
-      ...me.battlefield.find((c) => c.id === chosen), id: 600 + i, name: `Reserve ${i}`,
+    const marath = v.players.find((p) => p.name === "Marath");
+    marath.battlefield.push(...Array.from({ length: 12 }, (_, i) => ({
+      ...marath.battlefield.find((c) => c.name === "Herd Baloth"), id: 600 + i, name: `Creature ${i}`,
     })));
   });
   await table.open(d);
-  await table.page.getByRole("button", { name: /^More of yours,/ }).click();
+  await table.page.getByRole("button", { name: /^More of theirs,/ }).click();
   const blank = await table.page.evaluate((id) => {
     const cards = [...document.querySelectorAll("[data-battle-spread] [data-combat-card]")].map((el) => el.getBoundingClientRect());
     const covers = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;

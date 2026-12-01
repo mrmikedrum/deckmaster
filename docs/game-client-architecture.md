@@ -469,7 +469,8 @@ pile, lit, and a tap opens it.
 **Combat** stays on the table as lanes (layout/combat.ts). Blocked fights between opponents can stand as duels
 in the parted middle (layout/arrange/gathering.ts), or stay on their leaves when the row is full. For my attack decision,
 my attack or an attack on me, app/battle.ts reads Forge's pairings, blocked verdicts and damage facts into the
-battle focus. My creatures stand below the opponent's, whose nameplate turns to their page. The right wing holds the
+battle focus. Eligible attackers and blockers stay lit in their table positions until picked. My committed creatures
+stand below the opponent's, whose nameplate turns to their page. The right wing holds the
 stack. Up to seven independent groups per side stand in the open at the standard viewport. The layout keeps the most
 important candidates in each row according to the arrangement engine and opens the remaining cards from a pile.
 Copy groups show their count and expand to individual cards. A printed face sends its card id through the usual play

@@ -5,7 +5,7 @@ import type { Camera, Scene, WebGLRenderer, WebGLRenderTarget } from "three";
 import { FullScreenQuad, Pass } from "three/addons/postprocessing/Pass.js";
 import { materials } from "../../theme";
 
-/** The layer the focus draws above its scrim. */
+/** Drawing layer for full-colour focus subjects, including eligible combat picks in their table positions. */
 export const ABOVE = 1;
 
 /**

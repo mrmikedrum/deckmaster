@@ -29,7 +29,7 @@ import { Inspector } from "./inspector";
 import { LogSheet, LogStrip, LossSheet } from "./log";
 import { Chips, GameButton, HandList, Menu, Mulligan, SheetMarks, SiftBar } from "./layers";
 import { Plates, SeatFocus } from "./plates";
-import { CombatFable, fableStateOf, plateSpots } from "./battle";
+import { CombatFable, dragCombatPrint, fableStateOf, plateSpots } from "./battle";
 import type { PlateSpots } from "./battle";
 import { layoutFable } from "./battle-layout";
 import { Prompt, WaitingPrompt } from "./prompt";
@@ -41,6 +41,7 @@ import type { ChromeIntent, ChromeLayer, ChromePorts, ChromeReport, ChromeView, 
 import "./chrome.css";
 
 export interface ChromeRenderer {
+  dragCombatCard(id: CardId, x: number, y: number, w: number): HTMLElement | null;
   /** Measures a card in the current fan, including any in-progress CSS movement. */
   handPose(card: CardId): ScreenPose | undefined;
   show(view: ChromeView, now: Ms): ChromeReport;
@@ -292,9 +293,16 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
     if (top && top !== beforeTop) intoTop();
   };
 
+  let drawnBattle: ChromeView["battle"] = null;
   return {
     handPose: (card) => handPose(card),
+    dragCombatCard(id, x, y, w) {
+      const fighter = drawnBattle?.sides.find((s) => s.mine)?.others.find((c) => c.id === id);
+      const focus = layer.querySelector(".battle-focus:not([inert] *)");
+      return fighter && focus ? dragCombatPrint(focus, fighter, x, y, w) : null;
+    },
     show(view, t) {
+      drawnBattle = view.battle;
       handPose = () => undefined;
       try {
         if (cut) {
@@ -496,7 +504,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
             {battle && battleState && battleLayout ? (
               <div inert={base}>
                 <CombatFable key={battle.key} view={battle} page={battleState.page} layout={battleLayout} copyDice={copyDice}
-                  room={room} plates={battlePlates} send={send} />
+                  room={room} plates={battlePlates} boardCard={ports.boardCard} send={send} />
               </div>
             ) : null}
             {view.waiting === null ? (

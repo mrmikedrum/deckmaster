@@ -434,6 +434,8 @@ export interface ChromePorts {
   readonly measure?: (text: string, font: string) => number;
   /** A rendered row of the table's dice for a combat copy group. */
   readonly diceImage?: (count: number) => string | undefined;
+  /** Centre and width of a combat pick on the last drawn table. */
+  readonly boardCard?: (id: CardId) => { readonly x: number; readonly y: number; readonly w: number } | undefined;
 }
 
 /** What a commit reports: the app's RenderReport. */

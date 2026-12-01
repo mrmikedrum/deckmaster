@@ -3,6 +3,7 @@
 // say who strikes whom (battle-focus-marks.tsx). The faces take no pointer events: the canvas's gesture path picks them
 // by `data-combat-card`, so a tap or a drag on one is the tap or drag on that card, whatever the decision.
 import type { JSX } from "preact";
+import { render } from "preact";
 import { useState } from "preact/hooks";
 import { fableFights, fablePages } from "./battle-layout";
 import type { BattlePile, FableCard, FableLayout, FablePage, FableRoom, Pt, Strike } from "./battle-layout";
@@ -10,7 +11,7 @@ import { MarkDefs, Marks } from "./battle-marks";
 import { Icon } from "./plates";
 import type { PlateFight } from "./plates";
 import type { Send } from "./send";
-import type { BattleView } from "./view";
+import type { BattleView, ChromePorts, CombatFighter } from "./view";
 import "./battle.css";
 
 /** What a seat's nameplate is in the combat shown: the tab of a fight, the attacker, or out of it. */
@@ -88,7 +89,12 @@ export function plateSpots(root: ParentNode): PlateSpots {
   return out;
 }
 
-function Card({ c, die, expand }: { c: FableCard; die?: string | undefined; expand?: () => void }): JSX.Element {
+function Card({ c, die, origin, expand }: {
+  c: FableCard;
+  die?: string | undefined;
+  origin?: ReturnType<NonNullable<ChromePorts["boardCard"]>>;
+  expand?: () => void;
+}): JSX.Element {
   const f = c.fighter,
     b = c.box,
     count = c.copies.length;
@@ -99,14 +105,16 @@ function Card({ c, die, expand }: { c: FableCard; die?: string | undefined; expa
         c.role,
         f.fallen ? "fallen" : "",
         f.walker ? "is-walker" : "",
-        f.tapped && (c.role === "aside" || c.role === "bench") ? "tapped" : "",
+        f.tapped && c.role === "aside" ? "tapped" : "",
         f.mark ? `mark-${f.mark}` : "",
-        c.away ? "away" : "",
+        origin ? "fable-step" : "",
       ]
         .filter(Boolean)
         .join(" ")}
       data-combat-card={f.id}
-      style={`left:${b.x.toFixed(1)}px;top:${b.y.toFixed(1)}px;width:${b.w.toFixed(1)}px;height:${b.h.toFixed(1)}px;--w:${b.w.toFixed(1)}px`}
+      style={`left:${b.x.toFixed(1)}px;top:${b.y.toFixed(1)}px;width:${b.w.toFixed(1)}px;height:${b.h.toFixed(1)}px;--w:${b.w.toFixed(1)}px${
+        origin ? `;--step-x:${origin.x - b.x - b.w / 2}px;--step-y:${origin.y - b.y - b.h / 2}px;--step-scale:${origin.w / b.w}` : ""
+      }`}
     >
       {f.image ? <img src={f.image} alt={f.name} draggable={false} /> : <span class="name">{f.name}</span>}
       {f.stats !== null ? (
@@ -127,9 +135,21 @@ function Card({ c, die, expand }: { c: FableCard; die?: string | undefined; expa
           ) : null}
         </span>
       ) : null}
-      {c.away ? <span class="away-to">{c.away}</span> : null}
     </div>
   );
+}
+
+/** A table pick under the pointer uses the same print it will wear in the line. */
+export function dragCombatPrint(root: Element, fighter: CombatFighter, x: number, y: number, w: number): HTMLElement {
+  const host = root.ownerDocument.createElement("div");
+  const h = w * 88 / 63;
+  render(<Card c={{ id: fighter.id, fighter, role: "stand", copies: [fighter], box: { x: x - w / 2, y: y - h / 2, w, h } }} />, host);
+  const print = host.firstElementChild as HTMLElement;
+  print.removeAttribute("data-combat-card");
+  print.classList.add("fable-drag");
+  print.inert = true;
+  root.append(print);
+  return print;
 }
 
 /** A spell's line to what it aims at: the pale thread of the stack's own focus. */
@@ -148,6 +168,7 @@ export function CombatFable({
   copyDice,
   room,
   plates,
+  boardCard,
   send,
 }: {
   view: BattleView;
@@ -156,6 +177,7 @@ export function CombatFable({
   copyDice: ReadonlyMap<number, string>;
   room: Omit<FableRoom, "plateX">;
   plates: PlateSpots;
+  boardCard: ChromePorts["boardCard"];
   send: Send;
 }): JSX.Element | null {
   const { u, vw, vh } = room;
@@ -202,7 +224,9 @@ export function CombatFable({
       style={`--card:${layout.cardW.toFixed(1)}px`}
     >
       {layout.cards.map((c) => (
-        <Card key={`c${c.id}`} c={c} die={copyDice.get(c.copies.length)} expand={() => show(`copies:${c.id}`)} />
+        <Card key={`c${c.id}`} c={c} die={copyDice.get(c.copies.length)}
+          origin={c.role === (view.outgoing ? "attacker" : "blocker") ? boardCard?.(c.id) : undefined}
+          expand={() => show(`copies:${c.id}`)} />
       ))}
       {[...layout.stack].reverse().map(({ spell, box }) => (
         <div
