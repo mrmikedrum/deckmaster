@@ -7,7 +7,7 @@ const ATTACKERS = ["Meloku the Clouded Mirror", "Master of Waves", "Faerie Maste
 const idOf = (s, n) => find(s, "You", n).id;
 
 test.describe("attack", () => {
-  test("declaring stays on the board: no focus and no printed cards; a plan's copy die opens the individual cards", async ({ table }) => {
+  test("declaring stays on the board and a plan’s copy die opens a card set", async ({ table }) => {
     const s = snapshot("attack");
     await table.open(s);
     await expect(table.page.locator(".battle-focus")).toHaveCount(0);
@@ -21,8 +21,9 @@ test.describe("attack", () => {
     await expect(die.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
     await die.tap();
     const spread = table.page.getByRole("region", { name: "Beast" });
-    await expect(spread.locator("[data-combat-card]")).toHaveCount(2);
-    await table.page.getByRole("button", { name: "Back to combat" }).click();
+    await expect(spread.locator("[data-set-card]")).toHaveCount(1);
+    await expect(spread.locator(".copy-die img")).toHaveAttribute("src", /^data:image\/png;base64,/);
+    await table.page.getByRole("button", { name: "Put back" }).click();
     // a plan is looked at: a tap on a face in it changes nothing, and the board has every pick when I go back
     await table.page.touchscreen.tap(...Object.values(await table.page.locator(`[data-combat-card="${meloku}"]`).boundingBox().then((r) => ({ x: r.x + r.width / 2, y: r.y + 30 }))));
     await table.step(100);
@@ -342,7 +343,7 @@ test("a combat target on another opponent's page is chosen with the focus open",
   expect((await table.answered(1))[0].answer).toEqual([1]);
 });
 
-test("a blank tap in a plan's spread leaves the picks and the spread alone", async ({ table }) => {
+test("a blank tap closes a plan’s card set and preserves the attack picks", async ({ table }) => {
   const s = snapshot("attack");
   const chosen = idOf(s, ATTACKERS[0]);
   const d = withDecision(s, s.decision, (v) => {

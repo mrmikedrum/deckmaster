@@ -194,7 +194,7 @@ export function siftViewOf(model: TableModel, plan: TablePlan, focus: SheetFocus
     range: pages > 1 ? `${first + 1}–${first + shown.length} of ${n}${elsewhere}` : null,
     top: sh.box.top,
     chooser,
-    ...(focus.kind === "pile" ? { readOnly: focus.battle?.readOnly ?? false, prints: sh.places.map((pl) => {
+    ...(focus.kind === "pile" ? { centre: (sh.box.left + sh.box.right) / 2, readOnly: focus.battle?.readOnly ?? false, prints: sh.places.map((pl) => {
       const c = model.cards.get(pl.top)!;
       const foot = faceOfCard(model, c).foot;
       const stats = foot.kind === "creature" ? `${foot.power}/${foot.toughness}`

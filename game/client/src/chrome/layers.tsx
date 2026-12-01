@@ -233,7 +233,7 @@ export function Chips({ chips, send }: { chips: readonly ChipView[]; send: Send 
  */
 export function SiftBar({ view, send }: { view: SiftView; send: Send }): JSX.Element {
   return (
-    <div class={view.prints ? "l-sift pile-slip" : "l-sift"} data-focus="" data-layer={view.prints ? "sift" : undefined} tabIndex={view.prints ? -1 : undefined} style={`top:${view.top.toFixed(1)}px`}>
+    <div class={view.prints ? "l-sift pile-slip" : "l-sift"} data-focus="" data-layer={view.prints ? "sift" : undefined} tabIndex={view.prints ? -1 : undefined} style={{ top: view.top, left: view.centre }}>
       <span>
         <b>
           {view.title}

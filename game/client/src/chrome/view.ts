@@ -330,6 +330,7 @@ export interface SiftView {
   readonly range: string | null;
   /** The top of the fanned cards, CSS px: the caption sits just above them. */
   readonly top: number;
+  readonly centre?: number;
   /** The chooser play opened this sift for (its revision), or null: a card chosen here says so. */
   readonly chooser: number | null;
   readonly prints?: readonly SetPrint[];
