@@ -32,6 +32,58 @@ async function compare(page, label) {
   expect(off, `${label}: drawn face vs plan, audit floor vs engine floor`).toEqual([]);
 }
 
+test("settled waits for the first table draw when startup textures are held", async ({ page }) => {
+  const { promise: held, resolve: release } = Promise.withResolvers();
+  await page.route("**/assets/tome-*.jpg", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const texture = page.waitForRequest("**/assets/tome-*.jpg");
+  try {
+    await page.goto("/?script", { waitUntil: "domcontentloaded" });
+    await texture;
+    // With no board to draw, the waiting page can settle even while the texture loads.
+    await page.waitForFunction(() => window.__deckmaster?.settled());
+    await page.evaluate(({ first, catalog }) => {
+      const { script } = window.__deckmaster;
+      script.catalog(catalog);
+      script.push(first);
+    }, { first: clip.first, catalog: clip.catalog });
+    await page.waitForFunction(() => window.__deckmaster.plan()?.seats.size > 0);
+    expect(await page.evaluate(() => window.__deckmaster.settled())).toBe(false);
+  } finally {
+    release();
+  }
+  await compare(page, "after the first draw");
+});
+
+test("settled waits for a redraw after WebGL context restoration", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Exercises Chromium's WebGL context restoration");
+  test.setTimeout(120_000);
+  await page.route("**/floors.json", (route) => route.fulfill({ json: { envelopes: [clip.first], catalog: clip.catalog } }));
+  await page.goto("/?script=floors.json");
+  await page.waitForFunction(() => window.__deckmaster?.seats().length > 0);
+  await compare(page, "before context loss");
+
+  const context = await page.evaluateHandle(() => document.getElementById("stage").getContext("webgl2").getExtension("WEBGL_lose_context"));
+  await context.evaluate((extension) => new Promise((resolve) => {
+    const canvas = document.getElementById("stage");
+    canvas.addEventListener("webglcontextlost", () => resolve(), { once: true });
+    extension.loseContext();
+  }));
+  const restored = await context.evaluate((extension) => new Promise((resolve) => {
+    const canvas = document.getElementById("stage");
+    // The renderer's earlier listener clears the scene and requests a redraw.
+    canvas.addEventListener("webglcontextrestored", () => {
+      const dm = window.__deckmaster;
+      resolve({ settled: dm.settled(), faces: Object.keys(dm.scene.faces()).length });
+    }, { once: true });
+    extension.restoreContext();
+  }));
+  expect(restored).toEqual({ settled: false, faces: 0 });
+  await compare(page, "after context restoration");
+});
+
 for (const [width, height] of [[1180, 820], [1210, 834]])
   test.describe(`${width} x ${height}`, () => {
     test.use({ viewport: { width, height }, deviceScaleFactor: 2 });
