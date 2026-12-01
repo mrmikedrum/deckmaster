@@ -21,7 +21,7 @@ describe("copy-pile dice", () => {
 
   it("includes only the highlighted pile's dice in the focus pass", () => {
     const texture = new Texture(), deck = new DiceDeck(texture), scene = new Scene();
-    const host = { dieSolid: deck.solid.bind(deck), painter: { drop: () => ({ texture, release() {} }) } } as unknown as Host;
+    const host = { dieSolid: deck.solid.bind(deck) } as unknown as Host;
     const regular = new Dice(host, 1), highlighted = new Dice(host, 2);
     regular.set(37);
     highlighted.set(24);
@@ -35,21 +35,18 @@ describe("copy-pile dice", () => {
     highlighted.group.traverse((o) => o.layers.set(0));
     deck.sync(scene);
     expect(batches.map((m) => m.count)).toEqual([4, 0]);
-    regular.dispose();
-    highlighted.dispose();
     deck.dispose();
     texture.dispose();
   });
 
   it("batches different numbers together and marks only the level top face for the numeric atlas offset", () => {
     const texture = new Texture(), deck = new DiceDeck(texture), scene = new Scene();
-    const host = { dieSolid: deck.solid.bind(deck), painter: { drop: () => ({ texture, release() {} }) } } as unknown as Host;
-    const piles = [2, 6, 7, 20, 24, 104].map((count) => {
+    const host = { dieSolid: deck.solid.bind(deck) } as unknown as Host;
+    for (const count of [2, 6, 7, 20, 24, 104]) {
       const pile = new Dice(host, count);
       pile.set(count);
       scene.add(pile.group);
-      return pile;
-    });
+    }
     scene.updateMatrixWorld();
     deck.sync(scene);
     const batches = deck.group.children as InstancedMesh[];
@@ -77,7 +74,6 @@ describe("copy-pile dice", () => {
       const actualCells = Array.from({ length: mesh.count }, (_, i) => Math.round(dieNumberOffset!.getX(i) * cols) - cols * Math.round(dieNumberOffset!.getY(i) * rows));
       expect(actualCells).toEqual([2, 6, 7, 20, 24, 104].flatMap(diceFor).filter((d) => d.kind === (["d6", "d20", "d10"] as const)[index]).map(numberCell));
     }
-    for (const pile of piles) pile.dispose();
     deck.dispose();
     texture.dispose();
   });

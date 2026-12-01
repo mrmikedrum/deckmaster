@@ -47,8 +47,6 @@ export const colour = {
   standee: 0x3a2a18,
   /** The shade a sift lays over the table (old h.js `sift`: near-black, a little blue). */
   siftShade: 0x05080c,
-  /** The scrim the stack lays over the table while it is the focus: warm near-black. */
-  stackScrim: 0x0c0704,
 } as const;
 
 /** Seat colours say whose things are whose. */

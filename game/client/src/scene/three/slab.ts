@@ -1,6 +1,6 @@
 // A card's presence on the table besides its own slab: the block of stock under a pile's top card (the same slab as a
-// card, stretched to its count's true height, a line per card on its walls), and the soft contact shade where a card, a
-// block or a standing card's foot meets the vellum (the lamp's shadow map does the rest).
+// card, stretched to its count's true height, a line per card on its walls), and the soft contact shade under a lying
+// card too thin to throw a shadow the lamp's map can hold. Heaps, dice and standing cards are shaded by the lamp alone.
 import { Group, Mesh, MeshBasicMaterial } from "three";
 import { materials } from "../../theme";
 import { batched } from "./batch";

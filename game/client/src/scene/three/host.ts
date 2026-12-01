@@ -21,7 +21,7 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import type { CameraSpec } from "../../layout/projector";
 import type { Viewport } from "../../layout/types";
-import { colour, materials } from "../../theme";
+import { materials } from "../../theme";
 import type { FaceEnv } from "../../theme";
 import { ArtCache } from "../resources";
 import type { ArtLoader, ArtStats, CacheStats } from "../resources";
@@ -42,7 +42,7 @@ import { Painter } from "./painter";
 import { TextureCache } from "./textures";
 import type { Lease } from "./textures";
 import { FocusPass } from "./focus-pass";
-import { createWorld } from "./world";
+import { createWorld, fitLampShadow, screenReach } from "./world";
 import type { World } from "./world";
 
 const MB = 1024 * 1024;
@@ -246,12 +246,19 @@ export class Host {
     this.composer.setPixelRatio(composerDpr);
     this.composer.setSize(s.width, s.height);
     applyCamera(this.camera, this.override ?? cameraParams(this.spec, viewport));
-    this.shadowStale = true;
+    this.fitShadow();
   }
 
   setCamera(spec: CameraSpec): void {
     this.spec = spec;
     applyCamera(this.camera, this.override ?? cameraParams(spec, this.viewport));
+    this.fitShadow();
+  }
+
+  /** The lamp's shadow map holds the table and what the table's camera shows on this screen (a zoom shows less). */
+  private fitShadow(): void {
+    fitLampShadow(this.world.lamp, screenReach(this.spec, this.viewport));
+    this.shadowStale = true;
   }
 
   /** Draw from a composed camera (a zoom), or the table's own again (null). */
@@ -408,8 +415,8 @@ export class Host {
     });
     const composer = new EffectComposer(this.renderer, target);
     composer.addPass(new RenderPass(this.scene, this.camera));
-    // The stack's scrim, and what stands above it (focus-pass.ts).
-    this.focusPass = new FocusPass(this.scene, this.camera, colour.stackScrim);
+    // A focus's dim over the table, and what stands above it (focus-pass.ts).
+    this.focusPass = new FocusPass(this.scene, this.camera);
     composer.addPass(this.focusPass);
     composer.addPass(new OutputPass());
     return composer;

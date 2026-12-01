@@ -29,7 +29,7 @@ describe("disposeComposer", () => {
   it("disposes every pass it owns, then the composer", () => {
     const renderer = { getPixelRatio: () => 1, getSize: (v: Vector2) => v.set(8, 8) };
     const composer = new EffectComposer(renderer as never, new WebGLRenderTarget(8, 8));
-    const focus = new FocusPass(new Scene(), new PerspectiveCamera(), 0);
+    const focus = new FocusPass(new Scene(), new PerspectiveCamera());
     const output = new OutputPass();
     composer.addPass(focus);
     composer.addPass(output);

@@ -321,7 +321,7 @@ const WELL_TURN = Math.PI / 12;
 
 class UnitView implements PieceView {
   readonly group = new Group();
-  /** What lies under the cards and turns with the pile's tap: its block and its contact shadow. */
+  /** What lies under the cards and turns with the pile's tap: its block, and a single lying card's contact shade. */
   private readonly pile = new Group();
   private readonly cardsAt = new Group();
   private readonly heapGround: Ground | null;
@@ -336,9 +336,6 @@ class UnitView implements PieceView {
    */
   private heap: CardPart[] = [];
   private readonly heapAt = new Group();
-  private heapContact: Contact | null = null;
-  /** A standing card's foot: the soft dark where it meets the page (the lamp's shadow falls behind it). */
-  private foot: Contact | null = null;
   private lift = 0;
   /** How high the heap (its block and its loose cards) rises off the page. */
   private heapTop = 0;
@@ -526,15 +523,17 @@ class UnitView implements PieceView {
   }
 
   /**
-   * The light under it: a presented (standing) card is lifted on a pale pool, or stands in mist while it is not yet
+   * The light under it: a presented (standing) card is lifted on a pale pool (unless it stands on a heap of its copies), or stands in mist while it is not yet
    * awake; the moment brightens the pool under what answers it (and lights its edge: `look`) and puts out the light of
    * what it leaves out; a pile holding something that matters glows low under it and a mote rises from it.
    */
   private light(d: Extract<Draw, { t: "unit" }>, mark: ActorView["mark"]): void {
     // (a lying card's moment light is on its edge alone: a pool under it would show through it)
     const stands = d.posture === "stand";
+    // (A copy standing on its heap stands on cards, not on the page: no pale pool is painted under it, so the lamp's
+    // shadows round its foot show and nothing glows behind it. What says something stays: mist, a moment's light, embers.)
     const tone: StandTone | null =
-      mark === "option" ? "ember" : !stands ? null : d.light === "forward" ? "lit" : d.light === "down" ? null : d.sick ? "mist" : "pale";
+      mark === "option" ? "ember" : !stands ? null : d.light === "forward" ? "lit" : d.light === "down" ? null : d.sick ? "mist" : this.heap.length ? null : "pale";
     if (this.stand && this.stand.tone !== tone) {
       this.ground.group.remove(this.stand.effect.object);
       this.stand.effect.dispose();
@@ -615,12 +614,6 @@ class UnitView implements PieceView {
     // and everything over it rides up on it.
     if (this.block) this.block.mesh.position.z = upright && !heaped ? base - slab.depth * Math.max(0, ready - 1) : base + h;
     this.heap.forEach((c, i) => (c.obj.group.position.z = base + h + slab.depth * (i + 1)));
-    if (heaped && !this.heapContact) {
-      this.heapContact = new Contact(this.host);
-      this.heapContact.mesh.position.z = base - 0.002;
-      this.heapAt.add(this.heapContact.mesh);
-    }
-    if (this.heapContact) this.heapContact.mesh.visible = heaped;
     this.heapTop = h + slab.depth * loose;
     const lift = upright ? 0 : this.heapTop;
     if (lift !== this.lift) {
@@ -631,13 +624,10 @@ class UnitView implements PieceView {
       this.contact = new Contact(this.host);
       this.pile.add(this.contact.mesh);
     }
-    if (this.contact) this.contact.mesh.position.z = base - 0.002;
-    if (upright && !this.foot) {
-      // Lying on the page along the foot, a little behind it, where the card's weight is.
-      this.foot = new Contact(this.host, slab.foot.opacity);
-      this.foot.mesh.rotation.x = -Math.PI / 2;
-      this.foot.mesh.position.set(0, 0.0005, -slab.foot.depth * 0.2);
-      this.ground.group.add(this.foot.mesh);
+    if (this.contact) {
+      this.contact.mesh.position.z = base - 0.002;
+      // A heap of copies has height: the lamp's own shadow seats it.
+      this.contact.mesh.visible = !loose;
     }
   }
 
@@ -803,25 +793,17 @@ class UnitView implements PieceView {
         this.dice.group.position.y = page + this.heapTop;
       }
     }
-    this.heapContact?.fade(1 - 0.5 * s.fade);
     this.well?.effect.tick(clock.t, level, clock.still);
     // The block and the contact shadow turn with the pile; the cast shadow is the lamp's own.
     this.pile.rotation.z = d.well ? 0 : -s.tap * (Math.PI / 2);
     this.block?.tone(1 - 0.75 * s.fade);
     this.contact?.fade(1 - 0.5 * s.fade);
-    if (this.foot) {
-      // As wide as the edge it stands on: its width, or its height turned a quarter (tapped).
-      const across = CW + (CH - CW) * Math.min(1, Math.max(0, d.well ? 0 : s.tap));
-      this.foot.mesh.scale.set(across / CW, slab.foot.depth / (CH * 1.43 * slab.contact.grow) / 0.7, 1);
-      this.foot.fade(1 - 0.6 * s.fade);
-    }
   }
 
   dispose(): void {
     for (const c of this.cards) c.dispose();
     for (const c of this.heap) c.dispose();
     for (const c of this.dress) c.dispose();
-    this.heapContact?.dispose();
     this.sign?.dispose();
     this.wellSign?.dispose();
     for (const a of this.wellAlts) a.dispose();
@@ -832,8 +814,6 @@ class UnitView implements PieceView {
     this.well?.effect.dispose();
     this.block?.dispose();
     this.contact?.dispose();
-    this.foot?.dispose();
-    this.dice?.dispose();
   }
 }
 
