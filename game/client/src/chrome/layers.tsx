@@ -266,7 +266,7 @@ export function SiftBar({ view, send }: { view: SiftView; send: Send }): JSX.Ele
 
 export function CardSet({ view, send, diceImage, boardCard }: { view: SiftView; send: Send; diceImage: ChromePorts["diceImage"]; boardCard: ChromePorts["boardCard"] }): JSX.Element {
   return (
-    <section class="card-set" data-card-set="" aria-label={view.title}>
+    <section class="card-set" data-card-set={view.group} aria-label={view.title}>
       {view.prints?.map(({ card, box, tapped, count, damage, label }) => {
         const die = count > 1 ? diceImage?.(count) : undefined;
         return (

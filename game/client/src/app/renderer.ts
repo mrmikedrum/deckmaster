@@ -64,6 +64,7 @@ interface Press {
   readonly stop: StopId | null;
   readonly group: HitGroup | null;
   readonly face?: HTMLElement;
+  readonly cardSet?: string;
   /** The chooser the sift on screen was opened for (its revision), or null. */
   readonly chooser: number | null;
 }
@@ -114,7 +115,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   const battleAt = (): Element | null => ports.ui.querySelector(".battle-focus:not([inert] *)");
   // A plan is read-only. A tap outside an opened card set puts it back.
   const planAt = (): boolean => battleAt()?.hasAttribute("data-battle-plan") ?? false;
-  const cardSetUp = (): boolean => !!ports.ui.querySelector("[data-card-set]:not([inert] *)");
+  const cardSetAt = (): string | null => ports.ui.querySelector("[data-card-set]:not([inert] *)")?.getAttribute("data-card-set") ?? null;
   const faceAt = (x: number, y: number): HTMLElement | undefined => {
     if (planAt()) return undefined;
     const scope = battleAt();
@@ -133,7 +134,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
       return { id: `combat:${card}`, members: [card], kind: "card", seat: null, order: 1e6,
         quad: [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }] };
     }
-    if (!scene || planAt() || cardSetUp()) return null;
+    if (!scene || planAt() || cardSetAt()) return null;
     const r = ports.canvas.getBoundingClientRect();
     const p: Point = { x: x - r.left, y: y - r.top };
     return scene.pick(p);
@@ -157,7 +158,9 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
       press = null;
       return;
     }
-    press = { commit: drawn.commit, stop: drawn.stop, group: pick(e.clientX, e.clientY), chooser: drawn.chooser, ...(face ? { face } : {}) };
+    const cardSet = cardSetAt();
+    press = { commit: drawn.commit, stop: drawn.stop, group: pick(e.clientX, e.clientY), chooser: drawn.chooser,
+      ...(face ? { face } : {}), ...(cardSet ? { cardSet } : {}) };
   };
   const hover = (group: string | null): void => {
     if (group === hovered) return;
@@ -197,8 +200,12 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
     switch (g.g) {
       case "tap": {
         if (!g.on) return;
+        if (g.on.cardSet) {
+          if (cardSetAt() === g.on.cardSet) ports.emit({ t: "dismiss", stamp: { at: g.at, commit: g.on.commit } });
+          return;
+        }
         // Declaring attackers, a tap on an opponent's bare page is a tap on that player.
-        const seat = drawn.declare && !g.on.group && !cardSetUp() ? landing(g.x, g.y).seat : null;
+        const seat = drawn.declare && !g.on.group ? landing(g.x, g.y).seat : null;
         act({ a: "tap", on: seat !== null ? { seat } : targetOf(g.on.group, g.on.chooser) }, g.at, g.on);
         return;
       }
@@ -247,7 +254,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
         // stop and commit are the press's.
         if (g.on?.group) {
           const { hit, seat } = landing(g.x, g.y);
-          if (seat === null && !hit && (planAt() || cardSetUp())) return;
+          if (seat === null && !hit && (planAt() || cardSetAt())) return;
           act({ a: "drag", from: targetOf(g.on.group), onto: seat === null ? targetOf(hit) : { seat } }, g.at, g.on);
         }
         return;

@@ -239,23 +239,26 @@ test.describe("a crowded fight", () => {
     const sift = table.page.locator(".l-sift");
     if (await table.sheet().count()) return table.sheet().locator(".l-grid button").filter({ hasText: name }).first().click();
     const page = table.page;
-    let expandedBattle = false;
     if (await page.locator(".battle-focus").count()) {
       if (!await page.locator(`[data-combat-card="${id}"]`).count()) {
         const pile = page.locator(".battle-focus .card-pile");
         for (const button of await pile.all()) {
           await button.click();
-          if (await page.locator(`[data-set-card="${id}"]`).count()) {
-            expandedBattle = true;
-            break;
+          await expect(page.locator("[data-card-set]")).toBeVisible();
+          const print = page.locator(`[data-set-card="${id}"]`);
+          if (await print.count()) {
+            await table.step(320);
+            await print.tap({ timeout: 5000 });
+            await table.step(150);
+            if (await sift.isVisible()) await table.press("Put back");
+            return;
           }
-          await page.getByRole("button", { name: "Put back" }).click();
+          await table.press("Put back");
         }
       }
     }
     await table.tapCard(id);
-    if (expandedBattle && await sift.isVisible()) await table.press("Put back");
-    else if (await sift.isVisible()) {
+    if (await sift.isVisible()) {
       expect(table.answers()).toEqual([]);                               // nothing committed while the choice is open
       await table.tap(await table.locate({ sifted: id }));
       expect(await sift.isVisible()).toBe(false);                       // chosen: the sift goes
@@ -356,6 +359,7 @@ test("a blank tap closes a plan’s card set and preserves the attack picks", as
   await table.tapCard(chosen); await table.tapPlate("ana");
   await table.press("Plan");
   await table.page.locator('[data-fk="battle-pile:theirs"]').click();
+  await table.step(320);
   const blank = await table.page.evaluate(() => {
     const cards = [...document.querySelectorAll("[data-set-card]")].map((el) => el.getBoundingClientRect());
     const covers = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
