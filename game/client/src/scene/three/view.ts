@@ -102,7 +102,6 @@ interface Entry {
   up: boolean;
   /** Drawn above the stack's scrim. */
   above: boolean;
-  /** Standing on the clash's plane (no shadow). */
   labelSample?: Sample;
 }
 

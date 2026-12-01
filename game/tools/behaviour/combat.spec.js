@@ -212,6 +212,7 @@ test.describe("a crowded fight", () => {
     await table.open(withDecision(s, { kind: "attack", prompt: "Declare attackers", options: to.map(t => `${melo} -> ${t}`), refs: to.map(t => ({ card: melo, to: t })), min: 0, max: 1 }));
     await table.tapPlate("bo");                                        // Atraxa's side
     await choose(table, IDS[4], "Walker E");                             // the defender first
+    await expect(table.page.locator("[data-battle-spread]")).toHaveCount(0);
     await table.tapCard(melo);
     await table.press("Attack (1)");
     expect((await table.answered(1))[0].answer).toEqual([8]);

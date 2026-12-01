@@ -484,7 +484,7 @@ export interface CardState {
   stock: number;
   readonly transparent: boolean;
   readonly order: number;
-  /** Throws a shadow (off for a fighter on the clash's plane, whose shadow would land far off on the table). */
+  /** Throws a shadow on the table. */
   shadow: boolean;
 }
 

@@ -161,8 +161,11 @@ export function CombatFable({
 }): JSX.Element | null {
   const { u, vw, vh } = room,
     page = state.page;
-  const [opened, open] = useState<string | null>(null);
+  const [opened, open] = useState<{ key: string; aimCard: BattleView["aimCard"] } | null>(null);
   const [pageNumber, go] = useState(0);
+  // After aiming at a planeswalker, the next pick is an attacker back in the fight.
+  const spread = opened?.aimCard === view.aimCard ? opened.key : null;
+  if (opened && spread === null) open(null);
   const seals = [...state.tabs.values()].some((t) => t.seal !== null);
   const layout = layoutFable(view, page, {
     ...room,
@@ -170,12 +173,12 @@ export function CombatFable({
     plateX: (seat) => (seat !== null ? (plates[seat]?.x ?? null) : null),
   });
   const flow = layout.flow;
-  const pileKey = opened?.startsWith(`${page.seat}:`) ? opened.slice(String(page.seat).length + 1) : null;
+  const pileKey = spread?.startsWith(`${page.seat}:`) ? spread.slice(String(page.seat).length + 1) : null;
   const group = layout.cards.find((c) => `copies:${c.id}` === pileKey && c.copies.length > 1);
   const pile = layout.piles.find((p) => p.key === pileKey);
   const expanded = pile?.cards ?? group?.copies;
   const show = (key: string | null): void => {
-    open(key === null ? null : `${page.seat}:${key}`);
+    open(key === null ? null : { key: `${page.seat}:${key}`, aimCard: view.aimCard });
     go(0);
   };
   const button = ({ key, label, cards, box }: BattlePile) => (

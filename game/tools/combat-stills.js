@@ -1,9 +1,8 @@
 // Stills of table moments on the design pass's tables (tests/fixtures/boards/design-pass.json), for judging by eye: the
-// table at rest (turns 4, 9 and 15), the stack at rest, combat (the clash, duels in the parted middle), a seat leaving.
+// table at rest (turns 4, 9 and 15), the stack at rest, the battle focus, combat on the table, a seat leaving.
 // Each moment is its envelopes on the scripted transport, then the taps and keys it names, then a screenshot once the
 // table is settled.
 //   npm run build && node tools/combat-stills.js <outdir> [only,names] [--audit] [--viewport WxH]
-//   npm run build && node tools/combat-stills.js --demo
 const fs = require("fs"), path = require("path");
 const { chromium } = require("playwright");
 const { TRACK, AUDIT } = require("./scene-audit.js");
