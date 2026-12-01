@@ -192,11 +192,12 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
 
   function waitForOpeningPrint(state: AppState): boolean {
     const model = state.model;
-    if (drewScene || !model || state.session.decision?.kind !== "mulligan"
-        || !state.focus.layers.some((layer) => layer.layer === "mulligan")) return false;
+    if (drewScene || !model) return false;
+    const mulligan = state.session.decision?.kind === "mulligan";
+    if (mulligan ? !state.focus.layers.some((layer) => layer.layer === "mulligan") : model.phase !== "setup") return false;
     const hand = model.zone(model.viewer.perspective, "hand").map((id) => model.cards.get(id)?.face);
     const print = hand.find((face) => face?.img?.startsWith("cache/card-large/"))?.img;
-    if (!print && !hand.some((face) => face && !face.catalogued)) return false;
+    if (!print && hand.length && !hand.some((face) => face && !face.catalogued)) return false;
 
     if (opening?.gen !== model.gen) {
       opening?.cancel();
@@ -209,7 +210,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
       opening = wait;
     }
     const wait = opening;
-    if (print && !wait.requested && !wait.released) {
+    if (mulligan && print && !wait.requested && !wait.released) {
       wait.requested = true;
       void preloadHandImage(print).then(() => {
         nextFrame(() => nextFrame(() => {
