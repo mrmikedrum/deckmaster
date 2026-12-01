@@ -7,7 +7,7 @@ import { bounds } from "../../../src/layout/shape";
 import type { Quad } from "../../../src/layout/shape";
 import { CH } from "../../../src/layout/geometry";
 import { S_TABLE } from "../../../src/layout/arrange/scale";
-import { arrangeSheet, referenceHeight } from "../../../src/layout/arrange/sheet";
+import { PRINT_LEAN, arrangeSheet, referenceHeight } from "../../../src/layout/arrange/sheet";
 import type { Sheet, SheetInput, SheetPlace } from "../../../src/layout/arrange/sheet";
 import { pileUnits, spreadUnits } from "../../../src/layout/arrange/policies/sheet";
 import type { SheetUnit } from "../../../src/layout/arrange/policies/sheet";
@@ -70,11 +70,17 @@ describe("a pile's sheet", () => {
     // a page past the last is the last
     expect(sheet(units, { page: 99 }).pages.current).toBe(s.pages.count - 1);
   });
-  it("a tapped card lies a notch turned, at the same size as the rest", () => {
+  it("tapped and upright prints use the same grid and a slight lean", () => {
     resetIds();
     const s = sheet(pileUnits([ac({ name: "A" }), ac({ name: "B", tapped: true })], NOTHING));
     expect(s.places.map((p) => p.turn)).toEqual(["none", "notch"]);
     expect(tall(s.places[1]!.quad)).toBeCloseTo(tall(s.places[0]!.quad), 6);
+    const [a, b] = s.places[1]!.quad;
+    expect(Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI).toBeCloseTo(PRINT_LEAN);
+    const mixed = Array.from({ length: 10 }, (_, i) => ac({ name: `Card ${i}`, tapped: i % 2 === 0 }));
+    const rows = sheet(pileUnits(mixed, NOTHING)).places;
+    expect(proj.project(rows[0]!.mid).x).toBeCloseTo(proj.project(rows[5]!.mid).x);
+    expect(proj.project(rows[4]!.mid).y).toBeLessThan(proj.project(rows[5]!.mid).y);
   });
   it("a mixed pile shares a row when it fits", () => {
     resetIds();

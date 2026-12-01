@@ -608,9 +608,10 @@ const overflow = (() => {
 
 const CARD_SETS = {
   "set-pile-rest": { what: "A mixed permanent pile opened at rest", env: rest(19), review: [{ pile: "bo" }] },
-  "set-pile-declare": { what: "A pile opened above an assigned attacker and its attack beam", env: BATTLE.plan,
-    review: [{ card: 1089 }, { plate: "ana" }, { pile: "bo" }] },
-  "set-pile-target": { what: "A target inside a pile", env: target(19), review: [{ card: 1102 }], finish: { sifted: 1102 } },
+  "set-pile-declare": { what: "The planeswalker pile opened above an assigned attacker and its attack beam",
+    env: { ...BATTLE.plan, decision: { ...BATTLE.plan.decision, ...attackDecision([TEZZERET, 1118]) } },
+    review: [{ card: 1089 }, { plate: "ana" }, { card: 1043 }] },
+  "set-pile-target": { what: "A target inside a pile", env: target(19), review: [{ card: 1102 }], finish: { sifted: 1104 } },
   "set-graveyard": { what: "The near seat’s graveyard opened from the nameplate", env: rest(19),
     review: [{ selector: '[data-plate="You"] [data-zone="graveyard"]' }] },
   "set-copies": { what: "Nineteen copies opened as a set", env: nineteen, review: [{ card: firstIllusion }] },

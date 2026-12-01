@@ -7,11 +7,12 @@ import type { ChromeMode } from "../layout";
 import { NO_DECISION, planTable, reservations, tableInputOf } from "../layout";
 import type { DecisionFacts } from "../layout";
 import type { TableModel } from "../model";
+import { copyStandings } from "../play";
 import type { BoardCues } from "../play";
 import type { CardId, Decision } from "../protocol";
 import type { AppState } from "./state";
 import { blockedOf } from "./combat";
-import { stackKeyOf, tableTop } from "./focus";
+import { isOpen, stackKeyOf, tableTop } from "./focus";
 
 /** The chrome's mode for layout's reservations: the mulligan puts the hand away, a sheet too (a pile, a seat's spread). */
 export function chromeMode(s: AppState, cues: BoardCues): ChromeMode {
@@ -35,7 +36,7 @@ function pairsKey(cues: BoardCues): string {
 
 function keyOf(model: TableModel, s: AppState, mode: ChromeMode, pairs: string, settling: boolean, d: DecisionFacts): string {
   const { w, h, safe } = s.viewport;
-  return `${model.gen}|${model.rev}|${w}x${h}|${safe.top},${safe.right},${safe.bottom},${safe.left}|${mode}|${pairs}|${stackHeldOf(s, model) ? "held" : ""}|${blockedOf(model).join(",")}|${d.kind ?? ""}:${d.options.join(",")}:${d.draft.join(",")}|${settling ? "settling" : ""}`;
+  return `${model.gen}|${model.rev}|${w}x${h}|${safe.top},${safe.right},${safe.bottom},${safe.left}|${mode}|${pairs}|${stackHeldOf(s, model) ? "held" : ""}|${blockedOf(model).join(",")}|${s.session.stop ?? ""}|${d.kind ?? ""}:${d.options.join(",")}:${d.draft.join(",")}|${settling ? "settling" : ""}`;
 }
 
 /**
@@ -93,7 +94,8 @@ export function replan(s: AppState, cues: BoardCues, settling = false): Replanne
   }
   const involved = drafted(cues);
   const decision = decisionFactsOf(s.session.decision, cues);
-  const key = keyOf(model, s, mode, pairsKey(cues), settling, decision);
+  const setOpen = isOpen(s.focus, "sift");
+  const key = `${keyOf(model, s, mode, pairsKey(cues), settling, decision)}|${setOpen}`;
   if (key === s.planKey) return { state: s, error: null };
   try {
     const plan = planTable(
@@ -114,7 +116,10 @@ export function replan(s: AppState, cues: BoardCues, settling = false): Replanne
         stackHeld: stackHeldOf(s, model),
       }),
     );
-    return { state: { ...s, plan, planKey: key, layoutMemory: plan.memory, reserve: plan.reserve }, error: null };
+    const pileOffered = new Set(decision.options);
+    const copyKeys = setOpen && plan.decision.choosing ? copyStandings(s.play, decision.options) : null;
+    const choices = { ...plan.decision, pileOffered, ...(copyKeys ? { copyKeys } : {}) };
+    return { state: { ...s, plan: { ...plan, decision: choices }, planKey: key, layoutMemory: plan.memory, reserve: plan.reserve }, error: null };
   } catch (e) {
     return { state: { ...s, plan: null, planKey: key, reserve }, error: e instanceof Error ? e.message : String(e) };
   }

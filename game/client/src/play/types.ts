@@ -69,7 +69,7 @@ export type Event =
 export type Target =
   /** `chooser`: the card was chosen in the chooser of that revision (`Controls.choosing.rev`): refused once it is gone. */
   | { readonly card: CardId; readonly chooser?: number }
-  | { readonly group: HitGroupId; readonly members: readonly CardId[] }
+  | { readonly group: HitGroupId; readonly members: readonly CardId[]; readonly chooser?: number }
   | { readonly seat: SeatId }
   | { readonly nothing: true };
 

@@ -4,6 +4,7 @@
 // on one of my cards holds it up, chrome/inspector.tsx.) Pure projections; each
 // sends an act for play or an order for the app.
 import type { JSX } from "preact";
+import { PRINT_LEAN } from "../layout";
 import type { Button, Ms, PromptView } from "../play";
 import { CardPrint } from "./card-print";
 import type { ChromePorts } from "./view";
@@ -266,8 +267,10 @@ export function SiftBar({ view, send }: { view: SiftView; send: Send }): JSX.Ele
 
 export function CardSet({ view, send, diceImage, boardCard }: { view: SiftView; send: Send; diceImage: ChromePorts["diceImage"]; boardCard: ChromePorts["boardCard"] }): JSX.Element {
   return (
-    <section class="card-set" data-card-set={view.group} aria-label={view.title}>
-      {view.prints?.map(({ card, box, tapped, count, damage, label }) => {
+    <section class="card-set" data-card-set={view.group} aria-label={view.title} style={`--set-lean:${PRINT_LEAN}deg`}>
+      {view.prints?.map(({ card, box, tapped, members, damage, label }) => {
+        const count = members.length;
+        const chooser = view.chooser === null ? {} : { chooser: view.chooser };
         const die = count > 1 ? diceImage?.(count) : undefined;
         return (
           <CardPrint key={card.id} card={card} box={box} role="set-print" origin={boardCard?.(card.id)} tapped={tapped}>
@@ -277,7 +280,7 @@ export function CardSet({ view, send, diceImage, boardCard }: { view: SiftView; 
             <button type="button" class="set-tap" data-set-card={card.id} data-fk={`sift:card:${card.id}`}
               aria-label={label} onClick={() => send(view.readOnly
                 ? { t: "open", layer: "inspector", card: card.id }
-                : { a: "tap", on: view.chooser === null ? { card: card.id } : { card: card.id, chooser: view.chooser } })} />
+                : { a: "tap", on: count > 1 ? { group: `sheet:${card.id}`, members, ...chooser } : { card: card.id, ...chooser } })} />
           </CardPrint>
         );
       })}

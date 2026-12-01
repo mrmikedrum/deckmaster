@@ -489,7 +489,8 @@ A printed face sends its card id through the usual play gesture path.
 
 **The card set** opens a pile from the table, nameplate or battle. The sheet arranger (`arrange/sheet.ts`) places
 the same prints used in the battle focus over the board’s ink wash. The prompt and the declared attackers stay visible.
-The set pages in place and a tap on a print sends that card’s ID, including the chooser revision when one is waiting.
+The set pages in place. A tap sends the card’s ID or the group of interchangeable copies, with the chooser revision
+when a gesture is waiting.
 
 **A seat’s spread** (“See X’s board”) lays every permanent under its tier’s caption (Ready, Tapped, Works, Lands or
 Mana), in the order its leaf shows them, with copies stacked and an Aura right after its host. Each card stays at the

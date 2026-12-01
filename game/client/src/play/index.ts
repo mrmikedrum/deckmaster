@@ -7,11 +7,19 @@
 //   cardsWanted(model, d)   -> the card names a decision is about: the host has their data before it offers it
 //
 // Pure: no DOM, no three.js, no platform, no clock (time arrives in events); imports protocol, model and layout.
-import { INITIAL, seal } from "./state";
+import type { CardId } from "../protocol";
+import { standing } from "./resolve";
+import { INITIAL, open, seal } from "./state";
 import type { State } from "./types";
 
 export const initial: State = seal(INITIAL);
 export { step } from "./step";
+/** What the same decision offers each card, with the card’s own ID removed. */
+export function copyStandings(state: State, cards: readonly CardId[]): ReadonlyMap<CardId, string> {
+  const { decision, facts } = open(state);
+  return new Map(decision && facts ? cards.map((id) => [id, standing(decision, facts, id)]) : []);
+}
+
 export { present } from "./present";
 export { AUTO_PASS_MS } from "./auto";
 export { HAND_PLAY_DY } from "./kinds/play";

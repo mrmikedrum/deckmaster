@@ -10,7 +10,7 @@ import { sheetOf } from "../layout";
 import type { SheetFocus, TablePlan } from "../layout";
 import { statInk } from "../theme";
 import type { SeatPlace } from "../theme";
-import { faceOfCard } from "../scene";
+import { faceOfCard, strongest } from "../scene";
 import type { FocusState } from "./focus";
 import type { AppState } from "./state";
 
@@ -203,10 +203,10 @@ export function siftViewOf(model: TableModel, plan: TablePlan, focus: SheetFocus
       const w = Math.hypot(b.x - a.x, b.y - a.y), h = Math.hypot(d.x - b.x, d.y - b.y);
       const x = (a.x + d.x - w) / 2, y = (a.y + d.y - h) / 2;
       return {
-        card: { ...tile(c), stats: stats || null, ...(foot.kind === "creature" ? { statInk: statInk(foot) } : {}), mark: marks.get(c.id) ?? null },
+        card: { ...tile(c), stats: stats || null, ...(foot.kind === "creature" ? { statInk: statInk(foot) } : {}), mark: strongest(pl.cards.map((id) => marks.get(id))) },
         box: { x, y, w, h },
         tapped: pl.turn === "notch",
-        count: pl.cards.length,
+        members: pl.cards,
         damage: sh.damage.get(c.id) ?? 0,
         label: [c.face.name + (pl.cards.length > 1 ? ` ×${pl.cards.length}` : ""), ...asides(model, c)].join(", "),
       };

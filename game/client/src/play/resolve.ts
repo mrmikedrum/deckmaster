@@ -126,7 +126,14 @@ export const still = (p: Pending, f: Facts): boolean => Object.entries(p.where).
  * A tap on a card while a gesture waits: the gesture completed with it ("done"), a card of the group that has left it
  * since ("stale": refused), or another card altogether ("other": an ordinary tap).
  */
-export function completed(p: Pending, card: CardId, members: readonly CardId[] | undefined): { done: Gesture } | "stale" | "other" {
-  if (members?.includes(card)) return { done: withEnd(p.gesture, p.end, { card }) };
-  return p.members.includes(card) ? "stale" : "other";
+export function completed(p: Pending, target: Target, members: readonly CardId[] | undefined): { done: Gesture } | "stale" | "other" {
+  if ("card" in target) {
+    if (members?.includes(target.card)) return { done: withEnd(p.gesture, p.end, { card: target.card }) };
+    return p.members.includes(target.card) ? "stale" : "other";
+  }
+  if (!("group" in target) || target.chooser !== p.rev) return "other";
+  const first = target.members[0];
+  if (first === undefined || !target.members.every((id) => members?.includes(id))) return "stale";
+  // A drag already asked which one card it meant. A tap uses the same next-copy rule as the board.
+  return { done: withEnd(p.gesture, p.end, p.gesture.a === "tap" ? target : { card: first }) };
 }

@@ -232,8 +232,8 @@ describe("a chooser for a gesture", () => {
     return e;
   }
   const choosing = (r: Rig) => play.present(r.state.play).controls.choosing?.group ?? null;
-  const opened = () => {
-    const r = started(paying(1));
+  const opened = (fixture = paying(1)) => {
+    const r = started(fixture);
     const g = islands(r);
     tap(r, g);
     expect(layers(r)).toEqual([["sift", g.id]]);
@@ -241,9 +241,26 @@ describe("a chooser for a gesture", () => {
     return { r, g };
   };
 
-  it("its cards are named for the keyboard with what sets them apart (whose, tapped, counters, what is attached)", () => {
+  it("uses one print for interchangeable payment sources and one tap selects a single copy", () => {
     const { r } = opened();
-    expect(r.commits.at(-1)!.view.sift!.cards.map((c) => c.label)).toEqual(["Island", "Island", "Island", "Island", "Island, owned by Atraxa"]);
+    const sift = r.commits.at(-1)!.view.sift!;
+    expect(sift.cards.map((c) => c.label)).toEqual(["Island ×4", "Island, owned by Atraxa"]);
+    const copies = sift.prints![0]!;
+    expect(copies.members).toHaveLength(4);
+    r.send({ a: "tap", on: { group: `sheet:${copies.card.id}`, members: copies.members, chooser: sift.chooser! } });
+    r.frame((r.now += 10));
+    expect(choosing(r)).toBeNull();
+    r.send({ a: "press", button: "pay" });
+    r.frame((r.now += 10));
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [1] }]);
+  });
+
+  it("keeps identical-looking sources with different engine options distinct", () => {
+    const fixture = paying(1);
+    const decision = fixture["decision"] as { options: string[] };
+    decision.options[1] = "Island (C)";
+    const { r } = opened(fixture);
+    expect(r.commits.at(-1)!.view.sift!.prints?.map((p) => p.members)).toEqual([[10, 12, 13], [11], [14]]);
   });
 
   it("a new decision closes it, and the gesture goes with it", () => {

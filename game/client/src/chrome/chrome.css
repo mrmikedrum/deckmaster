@@ -950,15 +950,15 @@
     pointer-events: none;
   }
   .set-print.tapped {
-    rotate: 15deg;
+    rotate: var(--set-lean);
   }
   .set-print.tapped > img {
-    filter: brightness(0.7);
+    filter: brightness(0.83);
   }
   .set-print .tap-badge {
     position: absolute;
-    right: 6%;
-    top: 39%;
+    right: 4%;
+    top: 4%;
     display: grid;
     place-items: center;
     width: 1.3em;
@@ -966,10 +966,13 @@
     border: 1px solid var(--card-edge);
     border-radius: 50%;
     background: var(--sheet);
-    font: 700 calc(var(--w) * 0.23) / 1 var(--num);
+    font: 700 clamp(11px, calc(var(--w) * 0.11), 18px) / 1 var(--num);
   }
   .set-print :is(.copy-die, .copy-count) {
     pointer-events: none;
+  }
+  .set-print .copy-die img {
+    height: clamp(28px, calc(var(--w) * 0.32), 72px);
   }
   .set-tap {
     position: absolute;

@@ -141,7 +141,12 @@ function make(model: TableModel, plan: TablePlan, focus: SheetFocus, page: numbe
     if (!pc || !pc.ids.length) return null;
     const cs = pc.ids.flatMap((x) => card(x, pc.zone !== null) ?? []);
     [seat, zone, id] = [pc.seat, pc.zone, `pile:${focus.group}`];
-    units = pileUnits(cs, ctx);
+    units = pileUnits(cs, {
+      ...ctx,
+      offered: plan.decision.pileOffered ?? ctx.offered,
+      ordered: pc.zone !== null,
+      ...(plan.decision.copyKeys ? { copyKeys: plan.decision.copyKeys } : {}),
+    });
   } else {
     const sp = plan.seats.get(focus.seat);
     if (!sp) return null;
@@ -168,8 +173,8 @@ function make(model: TableModel, plan: TablePlan, focus: SheetFocus, page: numbe
     }
   }
   // The prints keep one size within the available room, including as the page or membership changes.
-  const height = Math.min(182 * u, (room.area.bottom - room.area.top) / 1.16, (room.area.right - room.area.left) / 1.25);
-  const prints = focus.kind === "pile" ? { height, near: mine && !plan.decision.declaring } : undefined;
+  const height = Math.min((units.length === 1 ? 320 : 182) * u, (room.area.bottom - room.area.top) / 1.08, (room.area.right - room.area.left) / 1.25);
+  const prints = focus.kind === "pile" ? { height, near: mine } : undefined;
   const laid = arrangeSheet({ id, role: focus.kind, units, projector: plan.projector, ...room, u, ref, page, choosing: ctx.choosing, ...(prints ? { prints } : {}) });
   const rests = new Map<CardId, string>();
   for (const sp of plan.seats.values()) for (const un of sp.units) for (const c of [...un.members, ...un.dressing]) if (!rests.has(c)) rests.set(c, un.id);

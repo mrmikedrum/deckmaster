@@ -27,6 +27,8 @@ export interface SheetUnit {
 export interface SheetCtx {
   readonly offered: ReadonlySet<CardId>;
   readonly choosing: boolean;
+  readonly copyKeys?: ReadonlyMap<CardId, string>;
+  readonly ordered?: boolean;
 }
 
 /** The spread's captions, in the order its tiers stand (designer §7.2: Ready, Tapped, Works, Lands). */
@@ -80,22 +82,24 @@ export function spreadUnits(cards: readonly ArrCard[], rank: (id: CardId) => num
   return out;
 }
 
-/** A pile keeps its order. Group identical neighbors, except when a choice needs a specific copy. */
+/** A zone keeps its order. A board pile groups cards with the same state and the same decision options. */
 export function pileUnits(cards: readonly ArrCard[], ctx: SheetCtx): SheetUnit[] {
   const units: SheetUnit[] = [];
+  const stacks = new Map<string, CardId[]>();
   let previousKey = "";
-  let previousIds: CardId[] = [];
   for (const c of cards) {
     const offered = ctx.offered.has(c.id);
-    const key = `${c.lookKey}|${c.owner}|${c.tapped}|${offered}`;
-    if (previousKey === key && !(ctx.choosing && offered)) {
-      previousIds.push(c.id);
+    const choice = offered && ctx.choosing ? (ctx.copyKeys?.get(c.id) ?? c.id) : "";
+    const key = JSON.stringify([c.lookKey, c.owner, c.controller, c.attachedTo, c.tapped, offered, choice]);
+    const ids = ctx.ordered && previousKey !== key ? undefined : stacks.get(key);
+    previousKey = key;
+    if (ids) {
+      ids.push(c.id);
       continue;
     }
-    const ids = [c.id];
-    previousKey = key;
-    previousIds = ids;
-    units.push({ key: `c${c.id}`, cards: ids, tapped: c.tapped, tier: null, cls: rowClassOf([c]), offered });
+    const members = [c.id];
+    stacks.set(key, members);
+    units.push({ key: `c${c.id}`, cards: members, tapped: c.tapped, tier: null, cls: rowClassOf([c]), offered });
   }
   return offeredFirst(units, ctx);
 }

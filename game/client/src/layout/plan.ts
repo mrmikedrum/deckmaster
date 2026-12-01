@@ -159,7 +159,14 @@ export interface TablePlan {
   /** A fight between opponents whose duels do not fit the middle, so its fighters stay home. */
   readonly crowded: boolean;
   /** The decision up, as the focus sheets read it: what it offers, and whether it is choosing cards (not priority). */
-  readonly decision: { readonly offered: ReadonlySet<CardId>; readonly choosing: boolean; readonly declaring?: boolean };
+  readonly decision: {
+    readonly offered: ReadonlySet<CardId>;
+    readonly choosing: boolean;
+    readonly declaring?: boolean;
+    /** The whole decision, including options on other leaves. */
+    readonly pileOffered?: ReadonlySet<CardId>;
+    readonly copyKeys?: ReadonlyMap<CardId, string>;
+  };
 }
 
 function fnv(s: string): number {
