@@ -2,6 +2,7 @@
 serving and building the client at /. The engine is stubbed at `engine.request`."""
 import collections
 import http.client
+import io
 import json
 import os
 import pathlib
@@ -230,6 +231,63 @@ class CardImageTest(unittest.TestCase):
             self.assertEqual(front.result(timeout=2), {"Forest": {"name": "Forest"}})
             self.assertEqual(search.call_count, 1)
             self.assertIn("Forest", search.call_args.args[0])
+
+    def test_finished_table_skips_fallback_after_pacing(self):
+        active = threading.Event()
+        active.set()
+
+        def pace(seconds):
+            self.now += seconds
+            active.clear()
+
+        with mock.patch.multiple(game, SCRYFALL_NEXT=0, SCRYFALL_RETRY_AT=0), \
+                mock.patch.object(game.time, "sleep", side_effect=pace) as sleep, \
+                mock.patch.object(game.urllib.request, "urlopen", return_value=io.BytesIO(b'{"data":[]}')) as upstream:
+            self.assertEqual(game.lookup_cards(["Forest"], active.is_set), {})
+        sleep.assert_called_once()
+        self.assertEqual(upstream.call_count, 1)
+        self.assertTrue(upstream.call_args.args[0].full_url.endswith("/cards/collection"))
+
+    def test_active_fill_retries_lookup_canceled_during_table_pacing(self):
+        active, pacing, release, joined = (threading.Event() for _ in range(4))
+        active.set()
+        requested = []
+
+        def pace(seconds):
+            pacing.set()
+            if not release.wait(5):
+                raise AssertionError("test never released pacing")
+            self.now += seconds
+
+        def fetch(request, timeout):
+            requested.append(request.full_url)
+            data = [] if len(requested) == 1 else [{"name": "Forest"}]
+            return io.BytesIO(json.dumps({"data": data}).encode())
+
+        with mock.patch.multiple(game, SCRYFALL_NEXT=0, SCRYFALL_RETRY_AT=0), \
+                mock.patch.object(game.time, "sleep", side_effect=pace), \
+                mock.patch.object(game.urllib.request, "urlopen", side_effect=fetch), ThreadPoolExecutor(2) as pool:
+            table_lookup = pool.submit(game.lookup_cards, ["Forest"], active.is_set)
+            try:
+                self.assertTrue(pacing.wait(2))
+                job = game.CARD_LOOKUPS["Forest"][0]
+                result = job.result
+
+                def join():
+                    joined.set()
+                    return result()
+
+                with mock.patch.object(job, "result", side_effect=join):
+                    fill = pool.submit(game.lookup_cards, ["Forest"], lambda: True)
+                    self.assertTrue(joined.wait(2))
+                    active.clear()
+                    release.set()
+                    self.assertEqual(table_lookup.result(timeout=2), {})
+                    self.assertEqual(fill.result(timeout=2), {"Forest": {"name": "Forest"}})
+            finally:
+                release.set()
+        self.assertEqual(len(requested), 2)
+        self.assertTrue(all(url.endswith("/cards/collection") for url in requested))
 
     def test_fill_status_counts_prints_completed_by_another_warmer(self):
         key = "a" * 64 + ".jpg"

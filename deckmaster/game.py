@@ -360,7 +360,7 @@ def slug(name):
     return re.sub(r"-+", "-", "".join(ch.lower() if ch.isalnum() else "-" for ch in name)).strip("-")
 
 
-def api_json(req):
+def api_json(req, demand=None):
     # Collection and fallback lookups share pacing, even when foreground and warm requests overlap.
     global SCRYFALL_NEXT, SCRYFALL_RETRY_AT
     while True:
@@ -373,6 +373,8 @@ def api_json(req):
                 SCRYFALL_NEXT = now + 0.12
                 break
         time.sleep(delay)
+    if demand is not None and not demand():
+        return None
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             return json.load(r)
@@ -385,10 +387,10 @@ def api_json(req):
         raise
 
 
-def get(url, raw=False):
+def get(url, raw=False, demand=None):
     req = urllib.request.Request(url, headers=UA if not raw else dict(UA, Accept="image/*"))
     if not raw and url.startswith(SCRYFALL_API):
-        return api_json(req)
+        return api_json(req, demand) if demand is not None else api_json(req)
     with urllib.request.urlopen(req, timeout=30) as r:
         data = r.read()
     return data if raw else json.loads(data)
@@ -424,7 +426,10 @@ def scryfall(names, needed=lambda name: True):
         base = n[:-6] if n.endswith(" Token") else n  # Forge names tokens "Treasure Token"
         q = urllib.parse.quote(f'!"{base}" include:extras')
         try:
-            res = get(f"https://api.scryfall.com/cards/search?q={q}&unique=prints&order=released&dir=desc")
+            res = get(f"https://api.scryfall.com/cards/search?q={q}&unique=prints&order=released&dir=desc",
+                      demand=lambda: needed(n))
+            if res is None:
+                continue
             tokens = [c for c in res["data"] if "Token" in c.get("type_line", "")] or res["data"]
             found[n] = tokens[0] if tokens else None
         except urllib.error.HTTPError as error:
@@ -583,9 +588,9 @@ def lookup_cards(names, active=None):
             canceled.append(name)
         elif card is not LOOKUP_FAILED:
             found[name] = card
-    if canceled and active is None:
-        # A foreground request may have joined just after a warmer skipped this name.
-        found.update(lookup_cards(canceled))
+    if canceled and (active is None or active()):
+        # A caller that still needs the name can take over a canceled warm lookup.
+        found.update(lookup_cards(canceled, active))
     return found
 
 
