@@ -36,7 +36,7 @@ const tap = target => ({ tap: target });
 const key = key => ({ key });
 const board = (plate, name) => [tap({ plate }), { button: `See ${name}'s board` }];
 
-const { MOMENTS, design, BATTLE } = require("./combat-stills.js");
+const { MOMENTS, design } = require("./combat-stills.js");
 // Combat declared by gestures on printed faces and nameplates.
 const face = (card, onto) => ({ gesture: { face: { card }, ...(onto ? { onto } : {}) } });
 const tab = (plate) => ({ gesture: { face: { plate } } });
@@ -54,47 +54,8 @@ const battle = (name, ms, about, first, beats) => {
 };
 const press = (button) => ({ gesture: { button } });
 const at = (key, v) => ({ ...moment(key), v });
-const splitAttack = (beat, attackers) => {
-  const e = H.clone(BATTLE[beat]);
-  const byId = new Map(attackers);
-  e.view.combat.attackers = e.view.combat.attackers.filter((a) => byId.has(a.id))
-    .map((a) => ({ ...a, defender: byId.get(a.id) }));
-  e.view.combat.blockers = e.view.combat.blockers.filter((b) => byId.has(b.blocking));
-  const mine = e.view.players.find((p) => p.name === "You").battlefield;
-  for (const card of mine) if (BATTLE.wait.view.combat.attackers.some((a) => a.id === card.id)) card.tapped = byId.has(card.id);
-  return e;
-};
-const plainAttackers = [[1089, "Marath"], [1057, "Marath"]];
-const splitAttackers = [...plainAttackers, [1027, "Atraxa"]];
+// (Declaring attackers is on the board now: fixtures/declare.js. These are the fights the focus still shows.)
 const BATTLE_CLIPS = [
-  battle("declare-v2-plain", 7800, "Pick three creatures on the table, take one back, then declare and see the blockers.", BATTLE.plan, [
-    [700, "Pick Meloku", face(1089)], [1430, "Pick Master of Waves", face(1057)], [2200, "Pick Faerie Mastermind", face(1027)],
-    [3000, "Withdraw Faerie Mastermind", face(1027)], [4150, "Declare two attackers", press("Attack (2)")],
-    [4700, "Waiting for Marath", splitAttack("wait", plainAttackers)], [6150, "Marath's blockers", splitAttack("blocks", plainAttackers)],
-  ]),
-  battle("declare-v2-split", 8200, "Pick at Marath and Atraxa, paging back and forth with their plates, then declare a split attack.", BATTLE.plan, [
-    [650, "Pick Meloku at Marath", face(1089)], [1350, "Aim at Atraxa", tab("Atraxa")], [2050, "Pick Faerie Mastermind at Atraxa", face(1027)],
-    [2900, "Back to Marath", tab("Marath")], [3600, "Pick Master of Waves at Marath", face(1057)],
-    [4400, "Back to Atraxa", tab("Atraxa")], [5200, "Declare split attack", press("Attack (3)")],
-    [5700, "Hold on Atraxa's page", splitAttack("wait", splitAttackers)], [6900, "Marath's declared attackers", tab("Marath")],
-  ]),
-  battle("declare-v2-crowd", 5900, "Fifteen legal picks on a crowded table, including an Illusion heap.", moment("declare-crowd"), [
-    [1450, "Pick Meloku on the table", face(1089)], [2820, "Pick an Illusion from its heap", face(91000)],
-    [4350, "Pick Master of Waves", face(1057)],
-  ]),
-  battle("battle-attack", 15400, "One combat in one focus: I pick four attackers at Marath and declare; the focus holds while Marath decides; two blockers walk out; I cast Snap from my hand on a blocker, it resolves; damage.", BATTLE.plan, [
-    [700, "Meloku", face(1089)], [1250, "Master of Waves", face(1057)], [1800, "Faerie Mastermind", face(1027)], [2350, "Whirler Rogue", face(1090)],
-    [3500, "Attack (4)", press("Attack (4)")], [3900, "Declared: waiting for Marath", BATTLE.wait],
-    [5900, "Blockers declared", BATTLE.blocks],
-    [7700, "Snap, from my hand", { gesture: { drag: { hand: 1004, dy: 320 } } }], [8100, "Choose its target", BATTLE.target],
-    [9300, "Herd Baloth", face(1064)], [9700, "Snap on the stack", BATTLE.trick],
-    [11500, "Resolve", press("Resolve")], [11900, "Herd Baloth returns to its owner's hand", BATTLE.resolved],
-    [13200, "Pass", press("Pass")], [13600, "Combat damage", BATTLE.damage]]),
-  battle("battle-walker", 9000, "I look at Atraxa's side, send two at her planeswalker and two at her, and declare; her block comes in and one mark lands on the planeswalker.", BATTLE.plan, [
-    [700, "Atraxa's side", tab("Atraxa")], [1700, "Tezzeret", face(1073)], [2300, "Meloku", face(1089)], [2850, "Drag Faerie Mastermind onto Tezzeret", face(1027, { card: 1073 })],
-    [3700, "Atraxa herself", tab("Atraxa")], [4300, "Master of Waves", face(1057)], [4850, "Whirler Rogue", face(1090)],
-    [5800, "Attack (4)", press("Attack (4)")], [6200, "Declared", { ...MOMENTS["walker-2-wait"].envs[1], v: 21 }],
-    [7600, "Atraxa blocks", { ...MOMENTS["walker-3-blocks"].envs[2], v: 22 }]]),
   battle("battle-attacked", 9800, "Atraxa attacks me with six; I block in the focus, a double block on Atraxa among them; the blocks are declared; damage.", { ...moment("before-combat"), v: 20 }, [
     [500, "Atraxa attacks", at("attacked-by-six", 21)], [2200, "My block decision", at("declare-blocks", 22)],
     [3000, "Master of Waves", face(1057)], [3500, "on Atraxa", face(1019)], [4300, "Mulldrifter", face(1141)], [4800, "on Atraxa too", face(1019)],
