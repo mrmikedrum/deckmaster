@@ -36,7 +36,7 @@ function pairsKey(cues: BoardCues): string {
 
 function keyOf(model: TableModel, s: AppState, mode: ChromeMode, pairs: string, settling: boolean, d: DecisionFacts): string {
   const { w, h, safe } = s.viewport;
-  return `${model.gen}|${model.rev}|${w}x${h}|${safe.top},${safe.right},${safe.bottom},${safe.left}|${mode}|${pairs}|${stackHeldOf(s, model) ? "held" : ""}|${blockedOf(model).join(",")}|${s.session.stop ?? ""}|${d.kind ?? ""}:${d.options.join(",")}:${d.draft.join(",")}|${settling ? "settling" : ""}`;
+  return `${model.gen}|${model.rev}|${w}x${h}|${safe.top},${safe.right},${safe.bottom},${safe.left}|${mode}|${pairs}|${stackHeldOf(s, model) ? "held" : ""}|${blockedOf(model).join(",")}|${s.session.stop ?? ""}|${isOpen(s.focus, "sift")}|${d.kind ?? ""}:${d.options.join(",")}:${d.draft.join(",")}|${settling ? "settling" : ""}`;
 }
 
 /**
@@ -95,7 +95,7 @@ export function replan(s: AppState, cues: BoardCues, settling = false): Replanne
   const involved = drafted(cues);
   const decision = decisionFactsOf(s.session.decision, cues);
   const setOpen = isOpen(s.focus, "sift");
-  const key = `${keyOf(model, s, mode, pairsKey(cues), settling, decision)}|${setOpen}`;
+  const key = keyOf(model, s, mode, pairsKey(cues), settling, decision);
   if (key === s.planKey) return { state: s, error: null };
   try {
     const plan = planTable(
