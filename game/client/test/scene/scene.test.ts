@@ -46,6 +46,7 @@ vi.mock("../../src/scene/three/view", () => ({
       if (drawThrows) throw new Error("lost");
       drawnViews.push(view);
     }
+    pickAt() { return null; }
     artArrived() {}
     clear() {}
     dispose() {}
