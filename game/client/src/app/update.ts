@@ -603,7 +603,7 @@ function snapshot(s: AppState, m: Extract<TransportEvent, { t: "snapshot" }>): S
   keepRecaps(tx, recaps, "queue.recap");
   const stopBefore = tx.s.session.stop;
   const g = gate(tx, model, model ? snap.decision : null, at);
-  toPlay(tx, { t: "snapshot", at, model, decision: g.decision, held: g.held, continuity }, at);
+  toPlay(tx, { t: "snapshot", at, model, decision: g.decision, held: g.held, continuity, reconnecting: snap.state === "reconnecting" }, at);
   observe(tx, snap, continuity, m.asked, at);
   // A held card seen on the table notes the change set that brings it: the scene takes it over once it takes that set.
   if (model) tx.s = { ...tx.s, moments: observeModel(tx.s.moments, model, tx.s.changes.seq) };

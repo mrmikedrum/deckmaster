@@ -38,6 +38,7 @@ export type Event =
       readonly model: TableModel | null;
       readonly decision: Decision | null;
       readonly continuity: Continuity;
+      readonly reconnecting?: boolean;
       /**
        * A decision is parked that the host is not offering yet (its cards' data is on its way; `decision` is null): the
        * prompt waits with no buttons, and nothing is armed. The host offers it in a later snapshot event.
@@ -138,7 +139,7 @@ export interface Marks {
 
 /** The attacks and blocks picked so far, drawn as lanes before they are sent. Null: show the engine's combat. */
 export interface CombatDraft {
-  readonly attacks: readonly { readonly attacker: CardId; readonly defender: ModelTarget }[];
+  readonly attacks: readonly { readonly attacker: CardId; readonly defender: ModelTarget; readonly defending?: SeatId }[];
   readonly blocks: readonly { readonly blocker: CardId; readonly attacker: CardId }[];
 }
 

@@ -90,7 +90,7 @@ const SHOTS = {
       view.active = "You";
       const atk = [find({ view }, "You", "Meloku the Clouded Mirror"), find({ view }, "You", "Master of Waves"), find({ view }, "You", "Whirler Rogue")];
       atk.forEach((c) => (c.tapped = true));
-      view.combat = { attackers: [{ id: atk[0].id, defender: "Marath" }, { id: atk[1].id, defender: "Marath" }, { id: atk[2].id, defender: "Atraxa" }], blockers: [] };
+      view.combat = { blocksDeclared: true, attackers: [{ id: atk[0].id, defender: "Marath" }, { id: atk[1].id, defender: "Marath" }, { id: atk[2].id, defender: "Atraxa" }], blockers: [] };
     },
     decision: { kind: "play", prompt: "", options: ["Pass"], refs: [{}], min: 1, max: 1 },
   },

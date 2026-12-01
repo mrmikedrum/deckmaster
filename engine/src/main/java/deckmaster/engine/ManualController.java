@@ -430,8 +430,8 @@ public class ManualController extends PlayerControllerAi {
     }
 
     /**
-     * A person's own combat, through a client: beginning of combat when they could attack (the client merges that stop
-     * with the attack: see {@link #attackAhead}), and once they have attacked, after attackers and after blockers are
+     * A person's own combat, through a client: beginning of combat (the client can merge that stop
+     * with an available attack: see {@link #attackAhead}), and once they have attacked, after attackers and after blockers are
      * declared. Each is a decision only when there is something to do there (see chooseSpellAbilityToPlay).
      */
     private boolean combatStop(PhaseHandler ph) {
@@ -439,7 +439,7 @@ public class ManualController extends PlayerControllerAi {
             return false;
         }
         if (ph.is(PhaseType.COMBAT_BEGIN)) {
-            return !attackPairs(new Combat(getPlayer())).isEmpty();
+            return true;
         }
         Combat combat = getGame().getCombat();
         return (ph.is(PhaseType.COMBAT_DECLARE_ATTACKERS) || ph.is(PhaseType.COMBAT_DECLARE_BLOCKERS))
@@ -466,7 +466,15 @@ public class ManualController extends PlayerControllerAi {
     /** An attack pair as a client reads it: the creature, and the player or permanent it would attack. */
     private Map<String, Object> attackRef(AttackPair pair) {
         Map<String, Object> ref = ref(pair.creature());
-        ref.put("to", pair.defender() instanceof Card permanent ? permanent.getId() : pair.defender().getName());
+        if (pair.defender() instanceof Card permanent) {
+            ref.put("to", permanent.getId());
+            Player defending = permanent.isBattle() ? permanent.getProtectingPlayer() : permanent.getController();
+            if (defending != null) {
+                ref.put("defending", defending.getName());
+            }
+        } else {
+            ref.put("to", pair.defender().getName());
+        }
         return ref;
     }
 
@@ -541,7 +549,7 @@ public class ManualController extends PlayerControllerAi {
             boolean manaOnly = playable.stream().allMatch(SpellAbility::isManaAbility);
             // In a person's own combat steps too: those stops are for something to do, never for mana alone.
             boolean emptyPriority = manaOnly && (!session.myTurn() || !getGame().getStack().isEmpty()
-                    || !getGame().getPhaseHandler().getPhase().isMain());
+                    || combatStop(getGame().getPhaseHandler()));
             if ((playable.isEmpty() || emptyPriority) && !reasking && !watched) {
                 // a later decision with nothing played before it (an attack, blocks once attackers are declared) is
                 // looked ahead on from a copy made here

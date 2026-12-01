@@ -113,6 +113,7 @@ export const StackItemSchema = v.object({
 export const CombatSchema = v.object({
   /** Forge's ordinal of this combat in its turn (1 for the first); null from an engine that does not say. */
   ordinal: v.nullish(count, null),
+  blocksDeclared: v.nullish(v.boolean(), null),
   /** defender: a player's name, a planeswalker's or battle's card id, or null. blocked: Forge's verdict (it stays true
    *  when the blockers leave, and turns false when an effect unblocks); null from an engine that does not say. */
   attackers: v.array(
@@ -206,7 +207,7 @@ export const ChoiceRefSchema = v.object({
 /** pay: the mana ability's source; `repeats` when its cost does not tap it, so the same option may be picked again (one
  *  activation each: Workhorse's counters). */
 export const PayRefSchema = v.object({ ...ChoiceRefSchema.entries, repeats: flag });
-export const AttackRefSchema = v.object({ card: cardId, to: cardOrPlayer });
+export const AttackRefSchema = v.object({ card: cardId, to: cardOrPlayer, defending: v.optional(playerName) });
 export const BlockRefSchema = v.object({ card: cardId, blocks: cardId });
 
 const common = {

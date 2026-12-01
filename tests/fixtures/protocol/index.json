@@ -45,6 +45,7 @@
     "turn"
    ],
    "optional": [
+    "ahead",
     "details",
     "refs"
    ]
@@ -177,6 +178,7 @@
     "blockers"
    ],
    "optional": [
+    "blocksDeclared",
     "damage",
     "ordinal"
    ]
@@ -187,7 +189,8 @@
    ],
    "optional": [
     "blocked",
-    "defender"
+    "defender",
+    "defending"
    ]
   },
   "blocker": {
@@ -202,7 +205,9 @@
     "card",
     "to"
    ],
-   "optional": []
+   "optional": [
+    "defending"
+   ]
   }
  },
  "coverage": {

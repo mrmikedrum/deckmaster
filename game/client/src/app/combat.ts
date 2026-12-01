@@ -85,7 +85,9 @@ export function combatSightOf(
     model.combat?.damage.some((d) => d.defender && involved(d.defender));
   const continuing = previous?.key === key && previous.fighting && model.phase !== "COMBAT_DECLARE_ATTACKERS";
   const remembered = !!fighting || continuing;
-  const blocksIn = model.phase !== "COMBAT_BEGIN" && model.phase !== "COMBAT_DECLARE_ATTACKERS";
+  const blocksIn = model.phase === "COMBAT_DECLARE_BLOCKERS"
+    ? model.combat?.blocksDeclared === true || (!engine && previous?.key === key && previous.wanted)
+    : model.phase !== "COMBAT_BEGIN" && model.phase !== "COMBAT_DECLARE_ATTACKERS";
   return { key, wanted: me !== null && remembered && (blocksIn || blocking), fighting: remembered };
 }
 

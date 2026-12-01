@@ -28,6 +28,7 @@ function fight({ active, attackers, blockers = [], phase = "COMBAT_DECLARE_BLOCK
   if (tap) for (const [id] of attackers) if (!/Vigilance/.test(card(id).text || "")) card(id).tapped = true;
   e.view = { ...e.view, active, priority, phase, combat: {
     ordinal: 1,
+    blocksDeclared: phase === "COMBAT_DECLARE_BLOCKERS" && decision?.kind !== "block",
     // Forge's verdict per attacker, as the engine sends it
     attackers: attackers.map(([id, defender]) => ({ id, defender, blocked: blockers.some(([, a]) => a === id) })),
     blockers: blockers.map(([id, blocking]) => ({ id, blocking })),
@@ -471,7 +472,7 @@ const MOMENTS = {
   },
   "seat-leaves": { what: "Dack has lost: two opponents share the width three had; Dack's plate is a small chip", envs: [rest(19), gone(20, ["Dack"])] },
   "one-opponent": { what: "Dack and Marath have lost: Atraxa's leaf takes the whole width", envs: [rest(19), gone(20, ["Dack"]), gone(21, ["Dack", "Marath"])] },
-  "attacked-by-six": { what: "Atraxa attacks me with six; no blocks yet, nothing to decide", env: fight({ active: "Atraxa", attackers: atraxa6, priority: "Atraxa" }) },
+  "attacked-by-six": { what: "Atraxa attacks me with six; no blockers declared", env: fight({ active: "Atraxa", attackers: atraxa6, priority: "Atraxa" }) },
   "choosing-blocks": {
     what: "My block decision: Master of Waves on Steel Overseer, Mulldrifter on Chrome Host Seedshark, Meloku held",
     env: fight({ active: "Atraxa", attackers: atraxa6, decision: blockDecision(atraxa6) }),

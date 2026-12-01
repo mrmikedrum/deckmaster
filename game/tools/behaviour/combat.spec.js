@@ -1,7 +1,7 @@
 // 4. attack and 5. block. Option numbers are 1-based positions in decision.options/refs.
 //    attack refs: one per (creature, defender), creature-major: option = 3 * creatureIndex + defenderIndex + 1, with the
 //    defenders Marath (plate "ana"), Atraxa ("bo"), Dack ("cy").
-const { test, expect, snapshot, withDecision, find, STATES } = require("./harness.js");
+const { test, expect, snapshot, withDecision, find, keyOf, STATES } = require("./harness.js");
 
 const ATTACKERS = ["Meloku the Clouded Mirror", "Master of Waves", "Faerie Mastermind", "Whirler Rogue"];
 const idOf = (s, n) => find(s, "You", n).id;
@@ -126,12 +126,18 @@ test.describe("attack", () => {
   test("a stop merged with the attack: stated there, the pass and then the attack are sent marked stated", async ({ table }) => {
     const s = snapshot("attack");
     const refs = s.decision.refs, [a] = ATTACKERS.map((n) => idOf(s, n));
-    const begin = withDecision(s, { kind: "play", prompt: "", options: ["pass"], refs: [{}], min: 1, max: 1, ahead: { kind: "attack", refs } }, (v) => { v.phase = "COMBAT_BEGIN"; });
+    const begin = withDecision(s, { kind: "play", prompt: "", options: ["pass"], refs: [{}], min: 1, max: 1, ahead: { kind: "attack", refs } }, (v) => {
+      v.phase = "COMBAT_BEGIN";
+      v.combat = { ordinal: 1, attackers: [], blockers: [] };
+    });
     await table.open(begin);
     await table.tapCard(a); await table.tapPlate("ana");
     expect(await table.page.locator(".l-note").innerText()).toBe("Opponents may respond before you declare attackers");
     await table.press("Attack (1)");
     expect((await table.answered(1))[0]).toMatchObject({ answer: [1], stated: true });
+    const pass = table.snapshot.decision;
+    s.answer = { id: pass.id, key: keyOf(pass), attempt: 1, state: "applied" };
+    s.view.combat = { ordinal: 1, attackers: [], blockers: [] };
     await table.push(s, { gen: table.snapshot.gen });                  // the engine asks for attackers
     await table.step(2500);
     expect((await table.answered(2))[1]).toMatchObject({ answer: [1], stated: true });
@@ -306,7 +312,7 @@ test.describe("a crowded fight", () => {
       ten(v, "Atraxa");
       v.active = "Atraxa";
       v.phase = "COMBAT_DECLARE_BLOCKERS";
-      v.combat = { attackers: IDS.map(id => ({ id, defender: "You" })), blockers: [] };
+      v.combat = { blocksDeclared: true, attackers: IDS.map(id => ({ id, defender: "You" })), blockers: [] };
     });
     await table.open(withDecision(s, { kind: "targets", prompt: "target for Reality Shift (Reality Shift)", options: NAMES, refs: IDS.map(card => ({ card })), min: 1, max: 1 }));
     await choose(table, IDS[9], NAMES[9]);
@@ -318,6 +324,7 @@ test.describe("a crowded fight", () => {
 test("a combat target on another opponent's page is chosen with the focus open", { tag: "@cast" }, async ({ table }) => {
   const s = snapshot("block");
   const target = find(s, "Dack", "Restoration Angel");
+  s.view.combat.blocksDeclared = true;
   const d = withDecision(s, {
     kind: "targets", prompt: "Choose any target", options: [target.name, "Dack"],
     refs: [{ card: target.id }, { player: "Dack" }], min: 1, max: 1,
@@ -362,6 +369,7 @@ test("tapping overlapping stack prints reads the top spell", async ({ table }) =
   const s = snapshot("block");
   const names = ["Snap", "Arcane Denial"];
   const d = withDecision(s, null, (v) => {
+    v.combat.blocksDeclared = true;
     v.stack = names.map((name, i) => ({
       id: 800 + i, source: { id: 900 + i, name, type: "Instant", owner: "You", controller: "You" },
       controller: "You", spell: true, text: name, targets: [],
@@ -396,7 +404,7 @@ test("a split attack stays on the board through submission and confirmation: no 
   await expect(battle).toHaveCount(0);
   await table.release();
   const declared = (blockers) => withDecision(s, null, (v) => {
-    v.combat = { ordinal: 1, attackers: [{ id: first, defender: "Marath" }, { id: last, defender: "Dack" }], blockers };
+    v.combat = { ordinal: 1, blocksDeclared: blockers.length > 0, attackers: [{ id: first, defender: "Marath" }, { id: last, defender: "Dack" }], blockers };
     v.priority = "Dack";
     if (blockers.length) v.phase = "COMBAT_DECLARE_BLOCKERS";
   });

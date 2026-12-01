@@ -68,6 +68,7 @@ export interface Block {
 export interface Combat {
   /** Forge's ordinal of this combat in its turn; null when the engine does not say. */
   readonly ordinal: number | null;
+  readonly blocksDeclared: boolean | null;
   readonly attackers: readonly Attack[];
   readonly blockers: readonly Block[];
   /** The combat damage dealt in this combat so far (Forge's facts, after prevention), by source and target. */
@@ -231,6 +232,7 @@ export function modelOf(
   const combat: Combat | null = view.combat
     ? {
         ordinal: view.combat.ordinal,
+        blocksDeclared: view.combat.blocksDeclared,
         attackers: view.combat.attackers.map((a) => {
           // A defender gone from the game (a planeswalker that died of the hit: Forge says -1) is the one its hits
           // recorded when they landed.

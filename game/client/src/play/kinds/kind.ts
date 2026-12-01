@@ -6,7 +6,6 @@ import type { Answer, CardId, Decision } from "../../protocol";
 import type { SeatId } from "../../model";
 import type { Facts } from "../facts";
 import type { Reached } from "../reach";
-import type { Stated } from "../intent";
 import { EMPTY_DRAFT } from "../state";
 import type { Draft, Pending, S, Sheet } from "../state";
 import type { Button, Carried, CombatDraft, DeclareCues, Mark, ScreenPose, SheetView } from "../types";
@@ -35,8 +34,8 @@ export interface Reaction {
   readonly choose?: string;
   /** The gesture the choice completes (step.ts's resolution of a group; never a kind's). */
   readonly pending?: Omit<Pending, "rev"> | null;
-  /** State an answer ahead of its decision (intent.ts), or keep one across this stop; null forgets it. */
-  readonly intent?: Stated | null;
+  /** Pass the current stop for the attack picked against its preview. */
+  readonly stateAttack?: boolean;
   /** The answer comes from what was stated earlier, not from a press now: the record says so. */
   readonly stated?: boolean;
   /** Open the battle focus on the picks so far, to look at and not to act in. */

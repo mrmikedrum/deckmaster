@@ -41,11 +41,12 @@ KNOWN_OPTIONAL = {
     "player": {"poison", "monarch", "lost", "commanderDamage", "hand", "handCount"},
     "stack": {"source", "controller", "targets", "modes", "x", "abilityTargets"},
     "view": {"active", "priority", "combat", "over"},
-    "decision": {"details", "refs"},
+    "decision": {"ahead", "details", "refs"},
     "log": {"card"},
-    "attacker": {"defender", "blocked"},
-    # the combat facts (its ordinal, the damage dealt in it) are newer than the checked-in envelopes
-    "combat": {"ordinal", "damage"},
+    "attacker": {"defender", "defending", "blocked"},
+    # The combat facts are newer than the checked-in envelopes.
+    "combat": {"ordinal", "damage", "blocksDeclared"},
+    "ref:attack": {"defending"},
     "ref:play": {"mana"},
 }
 

@@ -2,6 +2,7 @@
 // up every creature for one tap on a target; Clear; Plan looks at the picks in the battle focus; "Attack (n)" or
 // "No attack" sends.
 import type { AttackDecision } from "../../protocol";
+import { playLabel } from "../text";
 import { EMPTY_DRAFT } from "../state";
 import { declareButtons, declareCombat, declareCues, declareDrag, declareHint, declareMarks, declareTap } from "./declare";
 import type { Declare } from "./declare";
@@ -16,7 +17,7 @@ export const attack: Kind<AttackDecision> = {
   // "Auto" hands the whole attack to Forge: offered until I have started on one of my own.
   defers: (c) => !c.draft.sel.length && !c.draft.held.length,
   words(c) {
-    const hint = declareHint(of(c));
+    const hint = [c.draft.then ? `Then: ${playLabel(c.draft.then.label)}` : null, declareHint(of(c))].filter(Boolean).join(" · ");
     // Picks kept from an attack stated earlier that could not go unasked: say why this is being asked.
     if (c.s.changed) return { headline: "The table changed: check your attack", ...(hint ? { hint } : {}) };
     return { headline: "Declare attackers", ...(hint ? { hint } : {}) };

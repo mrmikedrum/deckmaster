@@ -16,7 +16,7 @@ const decision = (id, kind, turn, refs, more = {}) => ({ gen: 1, id, kind, turn,
 /** My turn, in `phase`, with `edit` applied to the table first. */
 function mine(v, phase, edit) {
   const e = F.rest(v);
-  e.view = { ...e.view, active: "You", priority: "You", phase, combat: null };
+  e.view = { ...e.view, active: "You", priority: "You", phase, combat: { ordinal: 1, attackers: [], blockers: [] } };
   if (edit) edit(e);
   return e;
 }
@@ -39,6 +39,12 @@ function begin(v, edit, id = 6) {
 }
 /** My attack declared: `attackers` as [id, defender], `blockers` as [blocker, attacker]. */
 const declared = (v, attackers, o = {}) => Object.assign(F.fight({ active: "You", attackers, phase: "COMBAT_DECLARE_ATTACKERS", priority: "Marath", ...o }), { v });
+
+/** A bridge status for the preceding answer, when a scene depends on its confirmation. */
+function status(e, previous, attempt, state = "applied") {
+  const { id, kind, turn, prompt, options } = previous.decision;
+  return { ...e, answer: { id, key: [kind, turn, prompt, options.length, ...options.slice(0, 6)].join("|"), attempt, state } };
+}
 
 const tap = (card) => ({ gesture: { face: { card } } });
 const plate = (seat) => ({ gesture: { face: { plate: seat } } });
@@ -113,8 +119,8 @@ const CLIPS = [
     [1500, "Beginning of combat: I may attack, or use Insight Engine (pale ring)", drag(MELOKU, "Marath")],
     [4200, "", drag(WAVES, "Marath"), { caption: false }],
     [7000, "Attack (2): the stop is passed for me", press("Attack (2)")],
-    [7600, "Waiting: opponents may respond", mine(21, "COMBAT_BEGIN", (e) => { e.view.priority = "Marath"; })],
-    [10200, "No one did. The engine asks for attackers: answered from what I stated", declare(22)],
+    [7600, "Waiting: opponents may respond", status(mine(21, "COMBAT_BEGIN", (e) => { e.view.priority = "Marath"; }), begin(20), 1, "working")],
+    [10200, "No one did. The engine asks for attackers: answered from what I stated", status(declare(22), begin(20), 1)],
     [10800, "Declared without another press", declared(23, TWO), { caption: false }],
   ]),
   clip("08b-merged-changed", "The same, but Dack responds: a creature arrives at instant speed. Nothing is sent for me; my picks are kept to confirm or adjust.", begin(20), [
@@ -141,8 +147,8 @@ const CLIPS = [
     [13400, "After: it waits until attackers are declared", press("After")],
     [16200, "I can keep assigning", drag(FAERIE, "Atraxa")],
     [19000, "Attack (3)", press("Attack (3)")],
-    [19600, "Attackers are asked for and answered", declare(21)],
-    [20200, "Declared; I have priority, and the ability is played for me", Object.assign(declared(22, [...TWO, [FAERIE, "Atraxa"]], { priority: "You" }), { decision: { gen: 1, id: 44, kind: "play", turn: "T15 attackers", prompt: "", repeat: false, mine: true, options: ["pass", "Insight Engine: put a charge counter on it"], refs: [{}, { card: INSIGHT, spell: false }], min: 1, max: 1 } })],
+    [19600, "Attackers are asked for and answered", status(declare(21), begin(20), 1)],
+    [20200, "Declared; I have priority, and the ability is played for me", status(Object.assign(declared(22, [...TWO, [FAERIE, "Atraxa"]], { priority: "You" }), { decision: { gen: 1, id: 44, kind: "play", turn: "T15 attackers", prompt: "", repeat: false, mine: true, options: ["pass", "Insight Engine: put a charge counter on it"], refs: [{}, { card: INSIGHT, spell: false }], min: 1, max: 1 } }), declare(21), 2)],
     [20800, "On the stack", Object.assign(declared(23, [...TWO, [FAERIE, "Atraxa"]], { priority: "You", edit: (e) => {
       e.view.stack = [{ id: 9400, source: { ...me(e).battlefield.find((c) => c.id === INSIGHT) }, controller: "You", spell: false, text: "Insight Engine - Put a charge counter on Insight Engine.", targets: [] }];
     } }), { decision: { gen: 1, id: 45, kind: "play", turn: "T15 attackers", prompt: "", repeat: false, mine: true, options: ["pass"], refs: [{}], min: 1, max: 1 } }), { caption: false }],

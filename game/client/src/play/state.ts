@@ -1,9 +1,9 @@
 // Play's state, behind the opaque `State`: the current decision and its stop, the player's draft, the open sheet, the
 // answer in flight and the auto-pass countdown. Plain data only (no maps, sets or functions), so it serialises.
-import type { CardId, Decision, StackId } from "../protocol";
+import type { AttackRef, CardId, Decision, StackId } from "../protocol";
 import type { SeatId } from "../model";
 import type { Facts } from "./facts";
-import type { Stated, Then } from "./intent";
+import type { CombatWindow, Stated, Then } from "./intent";
 import type { AnswerToken, Carried, HitGroupId, Ms, State, StopId, Target } from "./types";
 
 /** A hit group as play keeps it: what it holds, not where it is. */
@@ -25,7 +25,7 @@ export interface Draft {
   /** play at a merged stop, with attackers assigned: the play asked for, waiting on "before or after". */
   readonly ask: number | null;
   /** And the play to make after attackers are declared, once chosen. */
-  readonly then: number | null;
+  readonly then: Then | null;
   /** number: the stepper's value. */
   readonly value: number;
   /** targets, choose: board or sheet, fixed once the player has picked. */
@@ -94,9 +94,9 @@ export interface S {
   /** Stack items labelled with who chose them (live.js `st.actor`), for the stack summary's `who`. */
   readonly actors: readonly { readonly item: StackId; readonly label: string }[];
   /** An answer stated ahead of its decision (intent.ts), waiting for it. */
-  readonly intent: Stated | null;
+  readonly intent: (Stated & { readonly token: AnswerToken | null }) | null;
   /** The play to make once the stated decision is answered, at my next priority in its step. */
-  readonly after: (Then & { readonly gen: number; readonly turn: number }) | null;
+  readonly after: (Then & CombatWindow & { readonly token: AnswerToken | null; readonly pairs: readonly AttackRef[] }) | null;
   /** This stop's picks were kept from an intent that could not go unasked (the table changed): the prompt says so. */
   readonly changed: boolean;
 }

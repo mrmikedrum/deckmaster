@@ -2,7 +2,7 @@
 // model's readings (threat, the sweep) computed once per snapshot. Kept in play's state, so the state stays
 // JSON-serialisable while the model (maps, functions) does not.
 import type { CardId } from "../protocol";
-import type { Card, SeatId, StackItem, TableModel, Zone } from "../model";
+import type { Attack, Card, SeatId, StackItem, TableModel, Zone } from "../model";
 import { asides, isCreatureSweep, threatens, topOf } from "../model";
 
 export interface CardFact {
@@ -42,6 +42,8 @@ export interface Facts {
   readonly me: SeatId;
   readonly mayAnswer: boolean;
   readonly turn: number;
+  readonly combat: number | null;
+  readonly attacks: readonly Attack[];
   readonly phase: string;
   readonly active: SeatId | null;
   readonly over: boolean;
@@ -112,7 +114,7 @@ export function factsOf(m: TableModel): Facts {
   }
   const attackersAtMe =
     m.phase === "COMBAT_DECLARE_ATTACKERS"
-      ? (m.combat?.attackers ?? []).filter((a) => a.defender !== null && "seat" in a.defender && a.defender.seat === me).map((a) => a.attacker)
+      ? (m.combat?.attackers ?? []).filter((a) => a.defending === me).map((a) => a.attacker)
       : [];
   const blockerSeats =
     m.phase === "COMBAT_DECLARE_BLOCKERS"
@@ -125,6 +127,8 @@ export function factsOf(m: TableModel): Facts {
     me,
     mayAnswer: m.viewer.mayAnswer,
     turn: m.turn,
+    combat: m.combat?.ordinal ?? null,
+    attacks: m.combat?.attackers ?? [],
     phase: m.phase,
     active: m.active,
     over: m.over,

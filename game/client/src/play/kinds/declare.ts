@@ -5,9 +5,9 @@
 // are the refs' and nothing else's.
 import type { AttackRef, CardId } from "../../protocol";
 import { seatId } from "../../model";
-import type { Target as ModelTarget } from "../../model";
 import type { Facts } from "../facts";
 import { cardOf, inPlay } from "../facts";
+import { attackOf } from "../intent";
 import { aimAt, assignedOf, attackersOf, everyone, isTarget, pickUp, targetsOf } from "../interactions/declare";
 import type { Reached } from "../reach";
 import type { Draft } from "../state";
@@ -24,7 +24,6 @@ export interface Declare {
 
 /** A player a ref names who is still in the game: one who has left is no target. */
 const seated = (f: Facts, name: string): boolean => f.seats.some((s) => s.id === name && !s.out);
-const defenderOf = (to: string | number): ModelTarget => (typeof to === "number" ? { card: to as CardId } : { seat: seatId(to) });
 const mineIn = (x: Declare, ids: readonly CardId[]): CardId[] => ids.filter((id) => inPlay(x.f, id) && x.refs.some((r) => r.card === id));
 const CANT = (n: number, all: boolean): string => (n === 1 ? (all ? "It can't attack there" : "One of them can't attack there") : all ? "They can't attack there" : `${n} of them can't attack there`);
 
@@ -85,7 +84,7 @@ export function declareButtons(x: Declare): Btn[] {
   const all = everyone(draft, refs);
   if (all.some((id) => !draft.held.includes(id))) out.push(btn("everyone", "All attack", () => ({ draft: { ...draft, held: all } })));
   if (draft.sel.length || draft.held.length) out.push(btn("clear", "Clear", () => ({ draft: { ...draft, sel: [], held: [], then: null } }), { role: "clear" }));
-  if (draft.sel.length) out.push(btn("plan", "Plan", () => ({ draft: { ...draft, held: [] }, plan: true }), { role: "plan" }));
+  if (draft.sel.length) out.push(btn("plan", "Plan", () => ({ plan: true }), { role: "plan" }));
   return out;
 }
 
@@ -94,7 +93,7 @@ export function declareCombat(x: Declare): CombatDraft | null {
   return {
     attacks: x.draft.sel.flatMap((o) => {
       const r = x.refs[o - 1];
-      return r ? [{ attacker: r.card, defender: defenderOf(r.to) }] : [];
+      return r ? [attackOf(r)] : [];
     }),
     blocks: [],
   };

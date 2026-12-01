@@ -326,7 +326,7 @@ describe("the clash, a table layer", () => {
     e.view["phase"] = o.phase ?? "COMBAT_DECLARE_BLOCKERS";
     const blocked = o.blocked ?? (o.blocks ?? []).map(([, a]) => a);
     e.view["combat"] = o.at
-      ? { ordinal: o.ordinal ?? 1, attackers: (o.attackers ?? [40, 41]).map((id) => ({ id, defender: o.at, blocked: blocked.includes(id) })), blockers: (o.blocks ?? []).map(([id, blocking]) => ({ id, blocking })), damage: [] }
+      ? { ordinal: o.ordinal ?? 1, blocksDeclared: e.view["phase"] === "COMBAT_DECLARE_BLOCKERS", attackers: (o.attackers ?? [40, 41]).map((id) => ({ id, defender: o.at, blocked: blocked.includes(id) })), blockers: (o.blocks ?? []).map(([id, blocking]) => ({ id, blocking })), damage: [] }
       : null;
     return e;
   }
@@ -411,10 +411,38 @@ describe("the clash, a table layer", () => {
     expect(battle(r).fronts[0]?.pairings[0]?.blockers.map((x) => x.id)).toEqual([40]);
   });
 
-  it("a stop merged with the attack: stated there, the attack decision is answered in the frame it arrives, marked stated", () => {
+  it.each(([{ blocks: [] }, { blocks: [[40, 30]] }] as { blocks: [number, number][] }[]))("waits for Forge to finish declaring blocks ($blocks)", ({ blocks }) => {
+    const pending = fight({ v: 1, at: "Atraxa", attackers: [30] });
+    (pending.view as Json).active = "You";
+    ((pending.view as Json).combat as Json).blocksDeclared = false;
+    const r = started(pending);
+    expect(layers(r)).toEqual([]);
+    const done = fight({ v: 2, at: "Atraxa", attackers: [30], blocks });
+    (done.view as Json).active = "You";
+    ((done.view as Json).combat as Json).blocksDeclared = true;
+    r.transport.push(done);
+    r.frame((r.now += 400));
+    expect(layers(r)).toEqual([["clash", null]]);
+  });
+
+  it("Plan pages a Siege I control under the player Forge says protects it", () => {
+    const e = declaring(1);
+    const field = ((e.view as Json).players as Json[])[0]!.battlefield as Json[];
+    field.push({ id: 31, name: "Invasion of Zendikar", owner: "You", controller: "You", type: "Battle — Siege" });
+    Object.assign(e.decision as Json, { options: ["Guard at Siege"], refs: [{ card: 30, to: 31, defending: "Dack" }], max: 1 });
+    const r = started(e);
+    r.send({ a: "drag", from: { card: 30 as CardId }, onto: { card: 31 as CardId } });
+    r.frame((r.now += 10));
+    r.send({ a: "press", button: "plan" });
+    r.frame((r.now += 10));
+    expect(battle(r).fronts.map((f) => f.targetSeat)).toEqual(["Dack"]);
+  });
+
+  it.each(["applied", "refused"] as const)("waits for the stated pass to settle as %s before answering the attack", (settlement) => {
     const pairs = [{ card: 30, to: "Atraxa" }, { card: 30, to: "Dack" }];
     const begin = fight({ v: 1, at: null, phase: "COMBAT_BEGIN" });
     (begin.view as Json).active = "You";
+    (begin.view as Json).combat = { ordinal: 1, attackers: [], blockers: [] };
     begin.decision = { id: 9, kind: "play", turn: "combat", prompt: "", repeat: false, options: ["pass"], refs: [{}], min: 1, max: 1, ahead: { kind: "attack", refs: pairs } };
     const r = started(begin);
     r.send({ a: "drag", from: { card: 30 as CardId }, onto: { seat: seatId("Dack") } });
@@ -423,15 +451,22 @@ describe("the clash, a table layer", () => {
     r.send({ a: "press", button: "attack" });
     r.frame((r.now += 10));
     expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ id: 9, answer: [1], stated: true }]);
-    // the attack decision arrives with the pass still out: the ledger settles that one, then the stated answer goes
+    // The attack arrives while the bridge is still working on the pass.
     const ask = fight({ v: 2, at: null, phase: "COMBAT_DECLARE_ATTACKERS" });
     (ask.view as Json).active = "You";
+    (ask.view as Json).combat = { ordinal: 1, attackers: [], blockers: [] };
     ask.decision = { id: 10, kind: "attack", turn: "attackers", prompt: "Attackers", repeat: false, options: ["a", "b"], refs: pairs, min: 0, max: 2 };
-    r.transport.push(ask);
+    const status = { id: 9, key: r.transport.answers[0]!.body.key, attempt: 7 };
+    r.transport.push({ ...ask, answer: { ...status, state: "working" } });
     r.frame((r.now += 400));
-    r.frame((r.now += 2000)); // (its cards' data is waited for a moment first, as for any decision)
-    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ id: 9 }, { id: 10, answer: [2], stated: true }]);
-    expect(r.state.narrative.toasts).toEqual([]);
+    r.frame((r.now += 2000));
+    expect(r.transport.answers.map((a) => a.body.id)).toEqual([9]);
+    r.transport.push({ ...ask, v: 3, answer: { ...status, state: settlement } });
+    r.frame((r.now += 400));
+    if (settlement === "applied") {
+      expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ id: 9 }, { id: 10, answer: [2], stated: true }]);
+      expect(r.state.narrative.toasts).toEqual([]);
+    } else expect(r.transport.answers.map((a) => a.body.id)).toEqual([9]);
   });
 
   it("attacked: the board until I go to my blocks; Plan looks at the fight first; the block decision brings the focus", () => {

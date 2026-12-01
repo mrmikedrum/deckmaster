@@ -1,9 +1,8 @@
 // What play shows: board cues for the scene (marks, the combat draft, the hand away) and controls for the chrome (the
 // prompt, the sheet, the inspector's actions), memoised per state so the app can ask every commit.
 import type { CardId } from "../protocol";
-import { seatId } from "../model";
 import type { SeatId } from "../model";
-import { waits } from "./intent";
+import { attackOf, waits } from "./intent";
 import { kindOf } from "./kinds";
 import type { MarkSink } from "./kinds/kind";
 import { optsFor } from "./kinds/play";
@@ -61,7 +60,7 @@ function build(s: S): Presentation {
   // An attack stated ahead stays on the board until its decision is answered, whatever is asked meanwhile.
   const it = s.intent, f = s.facts;
   const stated: CombatDraft | null = it && f && waits(it, f) && it.pairs.length
-    ? { attacks: it.pairs.map((p) => ({ attacker: p.card, defender: typeof p.to === "number" ? { card: p.to as CardId } : { seat: seatId(p.to) } })), blocks: [] }
+    ? { attacks: it.pairs.map(attackOf), blocks: [] }
     : null;
   const combat = (c ? kindOf(c.d).combat(c) : null) ?? stated;
   const declare = (live ? kindOf(c.d).declare(c) : null) ?? (stated ? { free: new Set<CardId>(), held: [], targets: { cards: new Set<CardId>(), seats: new Set<SeatId>() }, acts: new Set<CardId>(), waiting: true } : null);

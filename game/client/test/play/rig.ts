@@ -182,6 +182,7 @@ export class Table {
       at: this.now,
       model: m,
       decision: m ? snap.decision : null,
+      reconnecting: snap.state === "reconnecting",
       continuity: o.continuity ?? (this.effects.length || this.commit ? "advance" : "first"),
     });
     if (!o.noHits) fx.push(...this.hits(o.piles ?? []));

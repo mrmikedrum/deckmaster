@@ -290,7 +290,7 @@ class Table:
 
 
 def snapshot(reply, gen, pilots):
-    """The snapshot the browser polls for, from the engine's `view` reply."""
+    """Forward the engine view and decision intact, including combat facts and preview refs."""
     return {"state": "over" if "over" in reply else "playing", "gen": gen, "view": reply.get("view"),
             "decision": reply.get("decision"), "over": reply.get("over"), "pilots": pilots}
 

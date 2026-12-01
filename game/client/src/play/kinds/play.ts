@@ -10,7 +10,7 @@
 import type { CardId, PlayDecision } from "../../protocol";
 import type { Facts } from "../facts";
 import { cardOf, seatName, topItem } from "../facts";
-import { respondNote, stated } from "../intent";
+import { respondNote } from "../intent";
 import { costOf, itemLine, phaseName, playLabel } from "../text";
 import type { SheetItem } from "../types";
 import { declareButtons, declareCombat, declareCues, declareDrag, declareHint, declareMarks, declareTap } from "./declare";
@@ -58,10 +58,6 @@ const ahead = (c: Ctx<PlayDecision>): Declare | null => (c.d.ahead ? { refs: c.d
 const drafting = (c: Ctx<PlayDecision>): boolean => !!c.d.ahead && (c.draft.sel.length > 0 || c.draft.held.length > 0);
 const thenOf = (c: Ctx<PlayDecision>, o: number | null): { card: CardId | null; label: string } | null =>
   o === null ? null : { card: c.d.refs[o - 1]?.card ?? null, label: c.d.options[o - 1] ?? "" };
-/** The attack as picked so far, kept for the decision it answers. `passed`: the stop is passed for it. */
-const intentOf = (c: Ctx<PlayDecision>, passed: boolean, then: number | null = c.draft.then) =>
-  stated(c.d.ahead!.refs, c.draft.sel, c.f, passed, thenOf(c, then));
-
 /**
  * A play asked for while attackers are assigned at a merged stop is not sent at once: the prompt asks whether it goes
  * before or after they are declared. (A mana ability is not a play, and goes as ever.)
@@ -86,7 +82,7 @@ export const play: Kind<PlayDecision> = {
     const x = ahead(c);
     if (x && c.draft.ask !== null) return { headline: `${playLabel(c.d.options[c.draft.ask - 1] ?? "")}: before or after attackers are declared?`, note: respondNote("attack") };
     if (x) {
-      const hint = [c.draft.then !== null ? `Then: ${playLabel(c.d.options[c.draft.then - 1] ?? "")}` : null, declareHint(x)].filter(Boolean).join(" · ");
+      const hint = [c.draft.then !== null ? `Then: ${playLabel(c.draft.then.label)}` : null, declareHint(x)].filter(Boolean).join(" · ");
       return {
         headline: c.s.changed ? "The table changed: check your attack" : "Declare attackers",
         ...(hint ? { hint } : {}),
@@ -110,15 +106,15 @@ export const play: Kind<PlayDecision> = {
       const o = draft.ask;
       return [
         // Before: it is played now, and the picks wait for this stop to come round again (or for the attack itself).
-        btn("before", "Before", () => ({ draft: { ...draft, ask: null }, intent: intentOf(c, false, null), answer: { answer: [o] } })),
-        btn("after", "After", () => ({ draft: { ...draft, ask: null, then: o } })),
+        btn("before", "Before", () => ({ draft: { ...draft, ask: null, then: null }, answer: { answer: [o] } })),
+        btn("after", "After", () => ({ draft: { ...draft, ask: null, then: thenOf(c, o) } })),
         btn("cancel", "Cancel", () => ({ draft: { ...draft, ask: null } })),
       ];
     }
     if (x) {
       const n = draft.sel.length, plays = opts.length ? [btn("plays", `All plays (${opts.length})`, () => asked(c, offer(opts, "Everything you can play", null, false)), { role: "choice" as const })] : [];
       // "Attack (n)" and "No attack" state the attack and pass this stop for it: its decision is answered when it comes.
-      const go = (label: string): Btn => btn("attack", label, () => ({ intent: intentOf(c, true), answer: { answer: [1] }, stated: true }), { tone: "primary", enabled: n > 0 || !draft.held.length });
+      const go = (label: string): Btn => btn("attack", label, () => ({ stateAttack: true, answer: { answer: [1] }, stated: true }), { tone: "primary", enabled: n > 0 || !draft.held.length });
       if (!drafting(c)) return [...declareButtons(x), ...plays, go("No attack")];
       return [...declareButtons(x), go(n ? `Attack (${n})` : "Attack")];
     }
