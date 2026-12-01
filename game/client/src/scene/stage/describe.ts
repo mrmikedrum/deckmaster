@@ -209,8 +209,10 @@ export function describe(input: DescribeInput, labels = new LabelLayout(input.pl
   // draws them over the table, whatever their depth: three/cards.ts).
   if (sheet) for (const p of sheetPieces(model, plan, sheet, table?.page ?? 0, markOf)) pieces.set(p.id, p);
 
+  // Attackers declared on the board (play's `declare` cues): a partial focus of the table itself, while nothing else has it.
+  const declare = !sheet && !battle && !stackUp ? (cues.declare ?? null) : null;
   // While a sheet is up the stack is set aside, and its arcs with it.
-  const aims = sheet ? [] : aimsOf(model, pieces, home, stackUp);
+  const aims = sheet ? [] : [...aimsOf(model, pieces, home, stackUp), ...(declare ? beamsOf(input, pieces, home) : [])];
   // Every pile's title, sized on screen and placed so none meets another label or another card's name or stats; a title
   // with no room gives way to the count chip (labels.ts).
   const asks: LabelAsk[] = [];
@@ -230,15 +232,41 @@ export function describe(input: DescribeInput, labels = new LabelLayout(input.pl
 
   // A highlight lays one scrim over the table and steps what it holds out of the light, each in its own place (one dim,
   // never a second one per piece): the stack as the focus, its cards and what they aim at; else what the app asked for.
-  const { highlight, look } = highlightOf(input, pieces, home, aims, stackUp, me);
+  const lit = highlightOf(input, pieces, home, aims, stackUp, me);
+  const highlight = lit.highlight;
+  let look = lit.look;
   const above = new Set(highlight.keys());
   if (battle) {
     for (const [card, id] of home) if (cues.combatOptions?.has(card) || ownTarget(card)) above.add(id);
   }
+  if (declare) {
+    // What may attack, is picked up or is assigned keeps its colour where it stands (its rim says which); what may be
+    // attacked is ringed in gilt, and what else has a play here in the pale light, so the two never read as one.
+    const stand = (id: CardId): string | undefined => {
+      const at = home.get(id);
+      return at && pieces.get(at)?.kind === "unit" ? at : undefined;
+    };
+    for (const id of [...declare.free, ...declare.held, ...(cues.combat?.attacks.map((a) => a.attacker) ?? [])]) {
+      const at = stand(id);
+      if (at) above.add(at);
+    }
+    for (const [ids, tone] of [[declare.acts, "act"], [declare.targets.cards, "spell"]] as const)
+      for (const id of ids) {
+        const at = stand(id);
+        if (at && !highlight.has(at)) highlight.set(at, tone);
+      }
+    for (const a of cues.combat?.attacks ?? []) {
+      const at = "card" in a.defender ? stand(a.defender.card) : undefined;
+      if (at && !highlight.has(at)) highlight.set(at, "spell");
+    }
+    for (const at of highlight.keys()) above.add(at);
+    look ??= { ...HIGHLIGHT.declare };
+  }
   return {
     pieces,
     home,
-    lanes: sheet || battle ? [] : lanesOf(model, plan, cues, pieces),
+    // (my own picks are arcs, as a spell's aim is, until they are declared; the engine's combat keeps its lanes)
+    lanes: sheet || battle ? [] : lanesOf(model, plan, declare ? { ...cues, combat: null } : cues, pieces),
     aims,
     tableTone: sheet ? DIM.table : 1,
     scrim: Math.max(look ? look.dim : 0, battle ? SHADE.battle : 0),
@@ -332,6 +360,54 @@ function sheetPieces(model: TableModel, plan: TablePlan, focus: SheetFocus, page
   return out;
 }
 
+/**
+ * My attack as it is declared on the board, in the arc a spell aims with: one from each attacker's piece to what it
+ * attacks (a pile sending several at one target shows one arc), and a short raised arc over each creature picked up and
+ * not yet aimed. (The arc of a creature being dragged is the stage's: it follows the finger between descriptions.)
+ */
+function beamsOf(input: DescribeInput, pieces: ReadonlyMap<string, Piece>, home: ReadonlyMap<CardId, string>): Aim[] {
+  const { model, cues } = input;
+  const out = new Map<string, Aim>();
+  const colours = (id: CardId): readonly string[] => {
+    const c = model.cards.get(id);
+    return c ? (c.face.colors.length ? c.face.colors : c.face.produces) : [];
+  };
+  const from = (id: CardId): string | undefined => {
+    const at = home.get(id);
+    return at && pieces.get(at)?.kind === "unit" ? at : undefined;
+  };
+  const landing = (to: { readonly seat: SeatId } | { readonly card: CardId }): { to: string; onto: Aim["onto"] } | null => {
+    const at = "seat" in to ? `plate:${to.seat}` : home.get(to.card);
+    return at && pieces.has(at) && pieces.get(at)!.kind !== "hidden" ? { to: at, onto: "seat" in to ? "plate" : "card" } : null;
+  };
+  for (const a of cues.combat?.attacks ?? []) {
+    const f = from(a.attacker), l = landing(a.defender);
+    if (!f || !l) continue;
+    const id = `beam:${f}>${l.to}`;
+    if (!out.has(id)) out.set(id, { id, from: f, ...l, colours: colours(a.attacker), faint: false, live: true });
+  }
+  for (const card of cues.declare?.held ?? []) {
+    const f = from(card);
+    if (!f) continue;
+    // Under a mouse the arc leans to the target it hovers; a finger has no hover, so it stands raised over its creature.
+    const over = input.hover ? targetUnder(input, pieces, input.hover) : null;
+    const l = over ? landing(over) : null;
+    const id = `beam:${f}>${l ? l.to : "up"}`;
+    if (!out.has(id)) out.set(id, { id, from: f, to: l?.to ?? f, onto: l?.onto ?? "card", colours: colours(card), faint: true, live: true, ...(l ? {} : { raised: true }) });
+  }
+  return [...out.values()];
+}
+
+/** What the hovered hit group is that the creatures picked up can attack: a seat's plate, or a target's piece. */
+function targetUnder(input: DescribeInput, pieces: ReadonlyMap<string, Piece>, group: string): { readonly seat: SeatId } | { readonly card: CardId } | null {
+  const d = input.cues.declare;
+  const p = pieces.get(group);
+  if (!d || !p) return null;
+  if (p.kind === "plate") return p.seat !== null && d.targets.seats.has(p.seat) ? { seat: p.seat } : null;
+  const card = p.members.find((id) => d.targets.cards.has(id));
+  return card === undefined ? null : { card };
+}
+
 /** Each stack item's aim at each thing it targets that is drawn: a card's piece, a seat's plaque, a spell on the stack.
  * Faint under the top, and every one while the stack is set aside. */
 function aimsOf(model: TableModel, pieces: ReadonlyMap<string, Piece>, home: ReadonlyMap<CardId, string>, up: boolean): Aim[] {
@@ -380,7 +456,9 @@ function unitPiece(
   const { model, plan } = input;
   const members = [...u.members, ...u.dressing];
   // The moment's light: what it leaves out goes a little darker (never darker than a dim already is).
-  const decisionLight = u.members.some((id) => input.cues.combatOptions?.has(id) && markOf(id) === "option");
+  const declare = input.cues.declare;
+  const decisionLight = u.members.some((id) => (input.cues.combatOptions?.has(id) || declare?.free.has(id)) && markOf(id) === "option");
+  const picked = declare ? u.members.filter((id) => declare.held.includes(id)).length : 0;
   const dim = decisionLight ? 0 : u.light === "down" && !u.fighting ? Math.max(fade, DIM.down) : fade;
   const news = !!input.news?.some((id) => u.members.includes(id) || u.dressing.includes(id));
   const top = model.cards.get(u.top);
@@ -416,6 +494,7 @@ function unitPiece(
     tapped,
     label: null,
     seatColour: colourOf(model, seat),
+    picked,
     seed: u.members[0] ?? 0,
     sick: !!top && top.sick && model.active === seat,
     // A pile with an option or a danger inside it signals it, or what the engine finds hidden there that answers the
@@ -434,7 +513,7 @@ function unitPiece(
     look: { ...lookOf(dim, mark, input.hover === u.id, u.turn !== undefined && !u.fighting ? u.turn : u.tapped), glow: mark || draw.light === "forward" ? 1 : 0 },
     form: `unit|${u.kind}|${u.placement.posture}|${u.top}|${draw.token}|${u.title !== null}`,
     // Everything its tab says is here (the title shown, its second line, whether it is mixed): the view repaints on this.
-    mods: [face ? faceKey(face) : "", draw.title ?? "", tapNote ?? "", tapped, copies.map((c) => (c.face ? faceKey(c.face) : "") + c.tapped).join(","), draw.sub ?? "", draw.mixed, chips.map((c) => canonical(c)).join(","), mark ?? "", well ? canonical(well) : "", dressed.map((d) => faceKey(d.face)).join(","), draw.sick, draw.cue ?? "", draw.light ?? ""].join("#"),
+    mods: [face ? faceKey(face) : "", draw.title ?? "", tapNote ?? "", tapped, copies.map((c) => (c.face ? faceKey(c.face) : "") + c.tapped).join(","), draw.sub ?? "", draw.mixed, chips.map((c) => canonical(c)).join(","), mark ?? "", well ? canonical(well) : "", dressed.map((d) => faceKey(d.face)).join(","), draw.sick, draw.cue ?? "", draw.light ?? "", picked].join("#"),
     mark,
     small,
     draw,

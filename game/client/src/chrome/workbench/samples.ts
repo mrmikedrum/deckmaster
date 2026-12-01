@@ -67,6 +67,7 @@ const prompt = (more: Partial<PromptView>): PromptView => ({
   where: "Turn 9 · Your main phase",
   headline: "",
   hint: null,
+  note: null,
   context: null,
   floating: null,
   tone: "normal",
@@ -240,6 +241,7 @@ export const WORDS: SheetView = {
 export const controls = (p: PromptView | null, more: Partial<Controls> = {}): Controls => ({
   stop: STOP,
   mayAnswer: true,
+  asking: false,
   prompt: p,
   sheet: null,
   cardActions: new Map(),
@@ -262,6 +264,7 @@ export function view(more: Partial<ChromeView> = {}, w = 1180, h = 820): ChromeV
     plates: [],
     seatFocus: null,
     battle: null,
+    planning: false,
     chips: [],
     inspector: null,
     mulligan: null,

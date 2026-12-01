@@ -23,9 +23,10 @@ interface DieSpec {
   readonly percentile?: true;
 }
 
-/** From 21, read left to right: higher digits, the percentile tens die, then the units die. */
-export function diceFor(n: number): DieSpec[] {
-  if (n < 2) return [];
+/** From 21, read left to right: higher digits, the percentile tens die, then the units die. `one`: a count of one is
+ *  shown too (a die counting what is picked from a pile; a pile of one has no die). */
+export function diceFor(n: number, one = false): DieSpec[] {
+  if (n < (one ? 1 : 2)) return [];
   if (n <= 6) return [{ kind: "d6", face: n }];
   if (n <= 20) return [{ kind: "d20", face: n }];
   const digits = String(n);
@@ -177,6 +178,8 @@ interface DieState {
   readonly cell: number;
   /** Its light: 1, less where its pile is dimmed. */
   tone: number;
+  /** It counts what is picked from its pile: gilt. */
+  picked: boolean;
 }
 
 /** A batch unused for this many frames is disposed. */
@@ -189,6 +192,7 @@ export class DiceDeck {
   private readonly batches = new Map<string, { mesh: InstancedMesh; offset: InstancedBufferAttribute; capacity: number; idle: number }>();
   private readonly solids = { d6: d6(), d10: d10(), d20: d20() };
   private readonly c = new Color();
+  private readonly gilt = new Color(P.picked.tint).multiplyScalar(P.picked.gain);
 
   constructor(sheet: Texture) {
     // Lit as everything on the table is: the lamp, its shadow map and the room's fill.
@@ -261,10 +265,10 @@ export class DiceDeck {
       }
       list.forEach((o, i) => {
         b.mesh.setMatrixAt(i, o.matrixWorld);
-        const { cell, tone } = o.userData[DIE] as DieState;
+        const { cell, tone, picked } = o.userData[DIE] as DieState;
         const { cols, rows } = DICE_SHEET;
         b.offset.setXY(i, (cell % cols) / cols, -Math.floor(cell / cols) / rows);
-        b.mesh.setColorAt(i, this.c.setScalar(tone));
+        b.mesh.setColorAt(i, picked ? this.c.copy(this.gilt).multiplyScalar(tone) : this.c.setScalar(tone));
         for (const e of o.matrixWorld.elements) sum += e * (w = (w * 31) % 1009);
       });
       b.mesh.count = list.length;
@@ -303,11 +307,11 @@ class Die {
   private readonly jitter: number;
   private readonly state: DieState;
   private readonly height: number;
-  constructor(spec: DieSpec, { height, geometry }: Solid, toss: number) {
+  constructor(spec: DieSpec, { height, geometry }: Solid, toss: number, picked = false) {
     const proxy = new Mesh(geometry, dieProxy);
     proxy.userData[COVERS] = true;
     proxy.userData[PILE_PART] = "die";
-    proxy.userData[DIE] = this.state = { kind: spec.kind, cell: numberCell(spec), tone: 1 };
+    proxy.userData[DIE] = this.state = { kind: spec.kind, cell: numberCell(spec), tone: 1, picked };
     this.spin.position.y = height;
     this.spin.add(proxy);
     this.height = height;
@@ -341,23 +345,25 @@ export class Dice {
   private yaw = 0;
   private changedAt: number | null = null;
   private pending = false;
+  private picked = false;
   constructor(
     private readonly host: Host,
     private readonly seed: number,
   ) {}
-  /** Show `n` copies (under 2: no dice). */
-  set(n: number): void {
-    if (n === this.n) return;
-    if (this.n >= 2 && n >= 2) this.pending = true;
+  /** Show `n` copies (under 2: no dice). `picked`: it counts what I picked up from the pile instead (from one, gilt). */
+  set(n: number, picked = false): void {
+    if (n === this.n && picked === this.picked) return;
+    if (this.n >= 1 && n >= 1) this.pending = true;
     this.n = n;
+    this.picked = picked;
     for (const d of this.dice) this.group.remove(d.group);
     this.span = 0;
     this.depth = 0;
-    this.dice = diceFor(n).map((spec, i) => {
+    this.dice = diceFor(n, picked).map((spec, i) => {
       // A little turn each (-1..1 of its kind's), seeded by the pile.
       const toss = (((this.seed * 7919 + i * 104729) % 1000) / 1000 - 0.5) * 2;
       const size = this.host.dieSolid(spec.kind);
-      const die = new Die(spec, size, toss);
+      const die = new Die(spec, size, toss, picked);
       die.aim(this.yaw);
       if (i) this.span += size.width * (P.gap - 1);
       die.group.position.x = this.span + size.width / 2;

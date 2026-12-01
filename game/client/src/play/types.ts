@@ -110,6 +110,8 @@ export type Effect =
   | { readonly kind: "warn"; readonly text: string }
   /** Open the inspector on this card; its actions are `Controls.cardActions`. */
   | { readonly kind: "inspect"; readonly card: CardId }
+  /** Open the battle focus as a plan: the picks so far against each defender, to look at only. */
+  | { readonly kind: "plan" }
   /** Play did not use this act: the app applies its default (inspect, sift, lean, dismiss the stack layer). */
   | { readonly kind: "unclaimed" }
   /** Open this group's members (its sift) for the player to choose one: a gesture meant one of several. */
@@ -140,18 +142,36 @@ export interface CombatDraft {
   readonly blocks: readonly { readonly blocker: CardId; readonly attacker: CardId }[];
 }
 
+/**
+ * Attackers being declared on the board. Every set is read from the decision's refs: a target is what a ref names,
+ * whatever kind of thing it is.
+ */
+export interface DeclareCues {
+  /** Creatures that may attack and are not yet assigned (picked up or not). */
+  readonly free: ReadonlySet<CardId>;
+  /** Picked up, waiting for a target: in the order picked. */
+  readonly held: readonly CardId[];
+  /** What may be attacked. */
+  readonly targets: { readonly cards: ReadonlySet<CardId>; readonly seats: ReadonlySet<SeatId> };
+  /** Permanents with a play at this stop that are not attackers: lit apart from them. */
+  readonly acts: ReadonlySet<CardId>;
+  /** The attack is stated and waits for its decision: shown, not to be changed. */
+  readonly waiting: boolean;
+}
+
 export interface BoardCues {
   readonly stop: StopId | null;
   readonly marks: Marks;
   readonly combat: CombatDraft | null;
-  /** Creatures still on the table that can be picked for this combat decision. */
+  /** Creatures still on the table that can be picked for a block decision. */
   readonly combatOptions?: ReadonlySet<CardId>;
+  readonly declare?: DeclareCues;
   readonly handAway: boolean;
 }
 
 /** Issued by `present`, echoed by a `press` act. Never constructed elsewhere. */
 export type ButtonId = string;
-export type ButtonRole = "pass" | "choice" | "hold" | "defer" | "stack" | "done" | "clear";
+export type ButtonRole = "pass" | "choice" | "hold" | "defer" | "stack" | "done" | "clear" | "plan";
 export interface Button {
   readonly id: ButtonId;
   readonly label: string;
@@ -172,6 +192,8 @@ export interface PromptView {
   readonly where: string;
   readonly headline: string;
   readonly hint: string | null;
+  /** Stops merged here ("Opponents may respond before you declare attackers"), or an answer stated and waiting. */
+  readonly note: string | null;
   /** What the choice is about: the spell on top, the source's text. */
   readonly context: string | null;
   /** "Floating mana: 2 {G}". */
@@ -234,6 +256,8 @@ export interface Controls {
   /** A gesture waits for the player to choose one of this group's members (its sift, the app's to open and close);
    *  `rev` names this chooser: a card chosen in it says so, and is refused once the chooser is gone. */
   readonly choosing: { readonly group: HitGroupId; readonly rev: number } | null;
+  /** The prompt asks a question of its own about a play just asked for (before or after): the inspector steps aside. */
+  readonly asking: boolean;
 }
 
 export interface Presentation {

@@ -22,7 +22,7 @@ type Raw = Record<string, unknown>;
 type Wire = { id: number; name: string; attachedTo?: number } & Raw;
 type Gesture = { a: "tap"; at: Target } | { a: "drag"; from: Target; onto: Target };
 type End = "at" | "from" | "onto";
-type Draft = { sel: number[]; holding: unknown; attackTo: unknown; value: number };
+type Draft = { sel: number[]; holding: unknown; held: number[]; value: number };
 type Group = { id: string; kind: string; seat: string | null; members: CardId[] };
 
 interface Outcome {
@@ -34,7 +34,7 @@ interface Outcome {
 
 const draftOf = (t: Table) => (t.state as unknown as { draft: Draft }).draft;
 const groupsOf = (t: Table) => (t.state as unknown as { groups: Group[] }).groups;
-const picks = (d: Draft) => JSON.stringify([d.sel, d.holding, d.attackTo, d.value]);
+const picks = (d: Draft) => JSON.stringify([d.sel, d.holding, d.held, d.value]);
 
 function run(base: Table, g: Gesture): { t: Table; o: Outcome } {
   const t = base.fork();
@@ -91,7 +91,7 @@ function canonOpt(w: W, o: number): string {
 const canonCard = (w: W, v: unknown) => (typeof v === "number" && w.cards.has(v) ? look(w, v) : v);
 /** What an outcome commits, with every card and option as it looks: twins' commits read the same. */
 const canon = (w: W, o: Outcome) =>
-  JSON.stringify([o.answer?.map((x) => canonOpt(w, x)) ?? null, o.draft ? [o.draft.sel.map((x) => canonOpt(w, x)), canonCard(w, o.draft.holding), canonCard(w, o.draft.attackTo), o.draft.value] : null]);
+  JSON.stringify([o.answer?.map((x) => canonOpt(w, x)) ?? null, o.draft ? [o.draft.sel.map((x) => canonOpt(w, x)), canonCard(w, o.draft.holding), o.draft.held.map((c) => canonCard(w, c)), o.draft.value] : null]);
 /** The same card in the same state with the same options (its own id aside). */
 function twin(w: W, a: number, b: number): boolean {
   const opts = (id: number) => w.refs.flatMap((r, i) => (r && Object.values(r).includes(id) ? [canonOpt(w, i + 1)] : [])).sort().join();
@@ -210,10 +210,11 @@ function unreached(base: Table, w: W, o: number): string | null {
         else if (typeof r["player"] === "string") fx.push(...t.tapSeat(r["player"]));
         break;
       case "attack": {
+        // the creature is picked up, then what it attacks is tapped
         const to = r["to"];
+        fx.push(...through(t, card!));
         if (typeof to === "number") fx.push(...through(t, to));
         else if (typeof to === "string") fx.push(...t.tapSeat(to));
-        if (!picked()) fx.push(...through(t, card!)); // (a pick re-aimed there already has it)
         break;
       }
       case "block":

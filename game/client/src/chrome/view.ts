@@ -120,9 +120,10 @@ export interface CombatFighter {
   readonly mark: string | null;
   readonly fallen: boolean;
   readonly damage: number;
-  /** Battle focus: tapped (it cannot block), a planeswalker, and the zone it left the battlefield for mid-combat. */
+  /** Battle focus: tapped (it cannot block), something that is or can be attacked itself (as the engine's refs and
+   *  combat say: a planeswalker, a battle), and the zone it left the battlefield for mid-combat. */
   readonly tapped: boolean;
-  readonly walker: boolean;
+  readonly target: boolean;
   readonly gone: string | null;
 }
 
@@ -173,13 +174,12 @@ export interface BattleView {
   /** The fable focus: this combat's key (its tab is forgotten with it), where the attacker sits among the seats, the
    *  decision of mine it is up for, and my creatures that decision still offers. */
   readonly key: string;
-  readonly choosing: "attack" | "block" | null;
+  readonly choosing: "block" | null;
+  /** Opened to look at (my picks against each defender, an attack coming at me): every opponent is a page, and no
+   *  face is a control. */
+  readonly plan: boolean;
   readonly targeting: boolean;
-  readonly attackableSeats: ReadonlySet<string>;
   readonly stackSeats: ReadonlySet<string>;
-  /** While I declare attackers: the player new attackers go at, or the planeswalker (its controller in `aim`). */
-  readonly aim: string | null;
-  readonly aimCard: CardId | null;
   /** How far the combat has got: attackers declared (or being declared), blocks in, damage dealt. */
   readonly stage: "attackers" | "blockers" | "damage";
   readonly sides: readonly BattleSide[];
@@ -387,6 +387,8 @@ export interface ChromeView {
   readonly plates: readonly PlateView[];
   /** The battle focus when it has the table. */
   readonly battle: BattleView | null;
+  /** It is up as a plan: the prompt keeps only what sends, and offers the way back to the board. */
+  readonly planning: boolean;
   /** A nameplate opened. */
   readonly seatFocus: SeatFocusView | null;
 }

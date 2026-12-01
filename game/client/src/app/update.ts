@@ -130,9 +130,12 @@ function focused(prev: AppState, s: AppState, origin: string | null): AppState {
   };
   const has = (id: string): boolean => (groups?.some((g) => g.id === id) ?? false) || zoneHas(id);
   const pages = (id: string): number => (s.model && s.plan ? (sheetOf(s.model, s.plan, { kind: "pile", group: id })?.pages.count ?? 1) : 1);
-  const declaring = live && s.session.decision?.kind === "attack" &&
-    (!c.prompt?.busy || !!board.combat?.attacks.length);
-  const synced = sync(s.focus, { sheet: live && c.sheet !== null, mulligan, stack: stackKeyOf(s.model), combat: combatSightOf(s.model, board.combat, declaring, s.focus.combat), groups: has, pages }, origin);
+  const blocking = live && s.session.decision?.kind === "block";
+  const sight = combatSightOf(s.model, board.combat, blocking, s.focus.combat);
+  // A plan of my own attack is of the picks on the board: with none left (cleared, sent, the turn gone) it closes.
+  const planned = s.focus.layers.find((e) => e.layer === "clash" && e.plan);
+  const stale = planned && (!sight.key || (!board.combat?.attacks.length && !sight.fighting));
+  const synced = sync(stale ? close(s.focus, "clash") : s.focus, { sheet: live && c.sheet !== null, mulligan, stack: stackKeyOf(s.model), combat: sight, groups: has, pages }, origin);
   // A seat's spread goes when there is nothing left to show (the seat out of the game, its board emptied): never an
   // empty sheet with the hand away. Its page is kept to the pages it has, as a pile's is.
   const leaning = synced.layers.find((e) => e.layer === "lean");
@@ -221,6 +224,8 @@ function toPlay(tx: Tx, e: play.Event, at: Ms): void {
   const r = play.step(tx.s.play, e);
   const stop = play.present(r.state).controls.stop;
   tx.s = { ...tx.s, play: r.state, session: tx.s.session.stop === stop ? tx.s.session : { ...tx.s.session, stop } };
+  // The prompt asks about a play picked in the inspector (before or after attackers): the inspector steps aside for it.
+  if (play.present(r.state).controls.asking && isOpen(tx.s.focus, "inspector")) tx.s = { ...tx.s, focus: close(tx.s.focus, "inspector") };
   for (const fx of r.effects) playEffect(tx, fx, at, e);
 }
 
@@ -273,6 +278,10 @@ function playEffect(tx: Tx, fx: play.Effect, at: Ms, cause: play.Event): void {
       return;
     case "choose":
       chooseFrom(tx, fx.group, fx.rev);
+      return;
+    case "plan":
+      // The battle focus as a plan (focus.ts `plan`): opened over the board, which keeps every pick.
+      if (tx.s.focus.combat) tx.s = { ...tx.s, focus: open(tx.s.focus, entry("clash", { plan: true, restore: tx.origin ?? null })) };
       return;
     case "unclaimed":
       // The app's default for a tap play did not use (a drag has none yet; a dismiss went by the focus rule first).
@@ -637,7 +646,7 @@ function input(s: AppState, m: InputMsg): Step {
     }
     case "aside-battle":
       if (topKey(s.focus) !== s.drawn.top) return done(tx);
-      return { state: { ...s, focus: setAside(s.focus, "clash") }, effects: [] };
+      return { state: { ...s, focus: s.focus.layers.some((e) => e.layer === "clash" && e.plan) ? close(s.focus, "clash") : setAside(s.focus, "clash") }, effects: [] };
     case "restore":
       return { state: { ...s, focus: restore(s.focus, m.layer) }, effects: [] };
     case "open":

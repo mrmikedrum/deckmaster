@@ -20,6 +20,7 @@ const ROLE: Readonly<Record<NonNullable<Button["role"]>, string>> = {
   stack: "l-stack-rules",
   done: "l-done",
   clear: "l-clear",
+  plan: "l-plan",
 };
 
 /** A button's classes: its tier, its role, and `auto` while it counts down. */
@@ -44,6 +45,8 @@ interface PromptProps {
   readonly recap?: RecapView | null;
   /** Back at an earlier position: its cue, then "Your decision · <phase>" in the headline's place. */
   readonly restore?: RestoreView | null;
+  /** The battle focus is up as a plan: the board's own controls give way to the way back to it. */
+  readonly planning?: boolean;
 }
 
 /** "New game": opens the Game menu. */
@@ -105,7 +108,10 @@ export function Prompt(props: PromptProps): JSX.Element {
   const restore = watch ? null : (props.restore ?? null);
   const restoring = !!restore?.restoring;
   // On the way to the stack, the play kind's "Choose a play" is not offered (live.js `status`).
-  const buttons = !mayAnswer ? [] : watch?.toStack ? p.buttons.filter((b) => b.role !== "choice") : p.buttons;
+  const planning = props.planning === true;
+  // Looking at a plan, only what sends stays: the picks are made on the board, a press away.
+  const offered = planning ? p.buttons.filter((b) => b.tone === "primary" || b.role === "pass") : p.buttons;
+  const buttons = !mayAnswer ? [] : watch?.toStack ? offered.filter((b) => b.role !== "choice") : offered;
   const play = buttons.some((b) => b.role === "pass" || b.role === "stack");
   const asking = mayAnswer && !p.busy && !watch && !restoring && buttons.some((b) => b.enabled);
   // Red while something is aimed at me, or while Sunfall exiles; never while a spell is still on its way to the stack.
@@ -124,7 +130,7 @@ export function Prompt(props: PromptProps): JSX.Element {
   // not change as it lands.
   const headline = watch ? (watch.toStack ? p.headline : watch.headline) : restore ? restore.headline : p.headline;
   const summary = stackOpen ? p.stack : [];
-  const ctx = [watch ? null : p.hint, watch || stackOpen ? null : p.context].filter((s): s is string => !!s).join(" · ");
+  const ctx = [watch || planning ? null : p.hint, watch || stackOpen ? null : p.context].filter((s): s is string => !!s).join(" · ");
   const fill = p.countdown ? progress(p.countdown, now) : null;
   return (
     <div
@@ -160,8 +166,14 @@ export function Prompt(props: PromptProps): JSX.Element {
       {recap ? (
         <LossRecap view={recap} onOpen={() => send({ t: "open", layer: "losses", card: null })} onDismiss={() => send({ t: "dismissRecap" })} />
       ) : null}
-      {buttons.length || newGame ? (
+      {p.note && !watch ? <div class="l-note">{p.note}</div> : null}
+      {buttons.length || newGame || planning ? (
         <div class={play ? "l-buttons l-play-buttons" : "l-buttons"}>
+          {planning ? (
+            <button type="button" data-fk="plan-back" onClick={() => send({ t: "aside-battle" })}>
+              Back to the board
+            </button>
+          ) : null}
           {buttons.map((b) => (
             <PromptButton key={b.id} b={b} busy={p.busy} fill={fill} send={send} />
           ))}

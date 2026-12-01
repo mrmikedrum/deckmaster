@@ -78,6 +78,8 @@ export const dice = {
   /** A die whose count changed hops and tumbles to its new face: how long (s) and how high. */
   tumble: 0.35,
   hop: 0.12,
+  /** A die counting what I have picked up from its pile, not the pile: gold leaf over the bone, a little brighter. */
+  picked: { tint: signal.selected, gain: 1.35 },
 } as const;
 
 /** What a card's edge burns with, by signal: the band's width in uv (a fraction of the card). */
@@ -175,7 +177,11 @@ export const highlight = {
   stack: { dim: 0.16, lift: 0.14, flat: 0.85, halo: 1 },
   /** Choosing targets: the cards I may choose. A lighter touch still: the table stays readable round them. */
   target: { dim: 0.12, lift: 0.12, flat: 0.8, halo: 1 },
-  tones: { mine: signal.option, threat: signal.dangerRim, spell: signal.giltRim },
+  /** Declaring attackers on the board: a partial focus. The table falls to its ink wash and stays readable (their
+   *  blockers are still there to weigh); what may attack keeps its colour and ember rim where it stands, what may be
+   *  attacked is ringed in gilt, and what else I could use now in the pale light. Nothing is carried forward. */
+  declare: { dim: 0.3, lift: 0.03, flat: 0.5, halo: 1 },
+  tones: { mine: signal.option, threat: signal.dangerRim, spell: signal.giltRim, act: fx.pale },
 } as const;
 
 /**

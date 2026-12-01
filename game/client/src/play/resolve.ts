@@ -36,7 +36,7 @@ export const withEnd = (g: Gesture, end: Pending["end"], t: Target): Gesture =>
 /** It does something the player would see as meant: sends, changes the picks, opens a sheet, the inspector or a choice. */
 export function meaningful(r: Reaction | null, draft: Draft): boolean {
   if (!r) return false;
-  return r.answer !== undefined || (r.draft !== undefined && JSON.stringify(r.draft) !== JSON.stringify(draft)) || !!r.sheet || r.inspect !== undefined || r.choose !== undefined;
+  return r.answer !== undefined || (r.draft !== undefined && JSON.stringify(r.draft) !== JSON.stringify(draft)) || !!r.sheet || r.inspect !== undefined || r.choose !== undefined || !!r.plan;
 }
 
 const refsOf = (d: Decision): readonly Record<string, unknown>[] => ("refs" in d && Array.isArray(d.refs) ? (d.refs as readonly Record<string, unknown>[]) : []);
@@ -66,7 +66,7 @@ function canonical(r: Reaction | null, d: Decision, f: Facts, ids: readonly Card
   return JSON.stringify({
     ...r,
     answer: r.answer && "answer" in r.answer ? r.answer.answer.map(opt) : r.answer,
-    draft: r.draft && { ...r.draft, sel: r.draft.sel.map(opt), holding: card(r.draft.holding), attackTo: card(r.draft.attackTo) },
+    draft: r.draft && { ...r.draft, sel: r.draft.sel.map(opt), holding: card(r.draft.holding), held: r.draft.held.map(card), ask: r.draft.ask === null ? null : opt(r.draft.ask), then: r.draft.then === null ? null : opt(r.draft.then) },
     sheet,
     inspect: card(r.inspect),
   });

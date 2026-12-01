@@ -6,8 +6,10 @@ import type { Answer, CardId, Decision } from "../../protocol";
 import type { SeatId } from "../../model";
 import type { Facts } from "../facts";
 import type { Reached } from "../reach";
+import type { Stated } from "../intent";
+import { EMPTY_DRAFT } from "../state";
 import type { Draft, Pending, S, Sheet } from "../state";
-import type { Button, Carried, CombatDraft, Mark, ScreenPose, SheetView } from "../types";
+import type { Button, Carried, CombatDraft, DeclareCues, Mark, ScreenPose, SheetView } from "../types";
 
 export interface Ctx<D extends Decision = Decision> {
   readonly d: D;
@@ -33,6 +35,12 @@ export interface Reaction {
   readonly choose?: string;
   /** The gesture the choice completes (step.ts's resolution of a group; never a kind's). */
   readonly pending?: Omit<Pending, "rev"> | null;
+  /** State an answer ahead of its decision (intent.ts), or keep one across this stop; null forgets it. */
+  readonly intent?: Stated | null;
+  /** The answer comes from what was stated earlier, not from a press now: the record says so. */
+  readonly stated?: boolean;
+  /** Open the battle focus on the picks so far, to look at and not to act in. */
+  readonly plan?: boolean;
 }
 
 export interface Btn extends Button {
@@ -42,6 +50,8 @@ export interface Btn extends Button {
 export interface Words {
   readonly headline: string;
   readonly hint?: string;
+  /** A small line under the buttons' question: stops merged here, and what that lets the others do. */
+  readonly note?: string;
 }
 
 export interface MarkSink {
@@ -69,6 +79,8 @@ export interface Kind<D extends Decision> {
   pick(c: Ctx<D>, option: number): Reaction | null;
   step(c: Ctx<D>, by: number): Reaction | null;
   combat(c: Ctx<D>): CombatDraft | null;
+  /** Attackers being declared on the board: what may attack, what is picked up, what may be attacked. */
+  declare(c: Ctx<D>): DeclareCues | null;
   /** Prefetch card data for the names its options carry (a sheet will show them). */
   readonly prefetch: boolean;
   readonly style: "bar" | "overlay";
@@ -84,7 +96,7 @@ export function btn(id: string, label: string, run: () => Reaction, more: Partia
 export function base<D extends Decision>(): Kind<D> {
   return {
     defers: () => true,
-    start: () => ({ sel: [], holding: null, attackTo: null, value: 0, mode: null }),
+    start: () => EMPTY_DRAFT,
     words: () => ({ headline: "" }),
     buttons: () => [],
     marks: () => {},
@@ -96,6 +108,7 @@ export function base<D extends Decision>(): Kind<D> {
     pick: () => null,
     step: () => null,
     combat: () => null,
+    declare: () => null,
     prefetch: false,
     style: "bar",
     handAway: false,

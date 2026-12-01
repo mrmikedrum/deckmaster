@@ -21,6 +21,8 @@ import type { Cancel } from "../platform";
 import type { CardId, StopId } from "../protocol";
 import { createScene } from "../scene/three/scene";
 import type { SceneHandle } from "../scene/three/scene";
+import type { Guide } from "../scene/stage/types";
+import type { DeclareCues } from "../play";
 import type { Renderer } from "./loop";
 import type { InputMsg } from "./msg";
 import type { RenderReport } from "./slots";
@@ -83,7 +85,9 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   let drewScene = false;
   let opening: { gen: number; cancel: Cancel; released: boolean; requested: boolean } | null = null;
   /** What the last commit showed: canvas gestures are stamped with it and aimed at its stop. */
-  let drawn: { commit: number; attack: boolean; combatChoice: boolean; stop: StopId | null; chooser: number | null } = { commit: 0, attack: false, combatChoice: false, stop: null, chooser: null };
+  let drawn: { commit: number; declare: DeclareCues | null; attackers: ReadonlySet<CardId>; combatChoice: boolean; stop: StopId | null; chooser: number | null } = { commit: 0, declare: null, attackers: new Set(), combatChoice: false, stop: null, chooser: null };
+  /** A creature being dragged to what it attacks: the scene draws its arc to the finger (its own motion, like a drag). */
+  let guide: Guide | null = null;
   /** The last press, read by the recognizer's `pick` as the pointer goes down (each gesture keeps its own). */
   let press: Press | null = { commit: 0, stop: null, group: null, chooser: null };
   let boardHits: readonly HitGroup[] = [];
@@ -108,8 +112,12 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   ready.catch(() => undefined); // the cause is reported as a fault; a page with no one waiting on `ready` is no error
 
   const battleAt = (): Element | null => ports.ui.querySelector(".battle-focus:not([inert] *)");
-  const spreadAt = (): Element | null => battleAt()?.querySelector("[data-battle-spread]") ?? null;
+  // A pile spread out in the focus, or the focus up as a plan: the table under it takes no gestures, and a plan's faces
+  // are no controls either (it is looked at; the board is a press away).
+  const planAt = (): boolean => battleAt()?.hasAttribute("data-battle-plan") ?? false;
+  const spreadAt = (): Element | null => battleAt()?.querySelector("[data-battle-spread]") ?? (planAt() ? battleAt() : null);
   const faceAt = (x: number, y: number): HTMLElement | undefined => {
+    if (planAt()) return undefined;
     const scope = spreadAt() ?? battleAt();
     // The later face is painted over the earlier face, including while they move.
     return Array.from(scope?.querySelectorAll<HTMLElement>("[data-combat-card]:not(.fable-drag)") ?? [])
@@ -167,15 +175,44 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
     dragged?.remove();
     dragFace?.classList.remove("fable-drag-origin");
     dragged = dragFace = null;
+    if (guide) ports.wake();
+    guide = null;
+  };
+  /** What a tap or a drop at (x, y) would attack: a plate, what is under it on the table, or the seat whose page it is
+   *  on (declaring attackers, an opponent's page is as good as their plate). */
+  const landing = (x: number, y: number): { hit: HitGroup | null; seat: SeatId | null } => {
+    const plate = plateAt(x, y);
+    const hit = plate === null ? pick(x, y) : null;
+    const board = drawn.declare && !hit?.members.length && ports.canvas.ownerDocument.elementFromPoint(x, y) === ports.canvas;
+    return { hit, seat: plate ?? (hit?.kind === "plate" ? hit.seat : null) ?? (board ? seatAt(x, y) : null) };
+  };
+  const guideTo = (x: number, y: number): void => {
+    if (!guide) return;
+    const { hit, seat } = landing(x, y), d = drawn.declare;
+    const card = hit?.members.find((id) => d?.targets.cards.has(id));
+    const r = ports.canvas.getBoundingClientRect();
+    guide = { ...guide, at: { x: x - r.left, y: y - r.top }, over: card !== undefined ? { card } : seat !== null && d?.targets.seats.has(seat) ? { seat } : null };
+    ports.wake();
   };
   const gesture = (g: Gesture<Press>): void => {
     switch (g.g) {
-      case "tap":
-        if (g.on) act({ a: "tap", on: targetOf(g.on.group, g.on.chooser) }, g.at, g.on);
+      case "tap": {
+        if (!g.on) return;
+        // Declaring attackers, a tap on an opponent's bare page is a tap on that player.
+        const seat = drawn.declare && !g.on.group ? landing(g.x, g.y).seat : null;
+        act({ a: "tap", on: seat !== null ? { seat } : targetOf(g.on.group, g.on.chooser) }, g.at, g.on);
         return;
+      }
       case "dragStart": {
         if (!g.on || g.on.stop === null || !drawn.combatChoice) return;
         if (!g.on.face) {
+          // A creature of mine dragged while I declare attackers: no card is carried, its arc is guided to the target.
+          const cards = g.on.group?.members.filter((card) => drawn.attackers.has(card)) ?? [];
+          if (cards.length) {
+            guide = { cards, at: { x: 0, y: 0 }, over: null };
+            guideTo(g.x, g.y);
+            return;
+          }
           const id = g.on.group?.members.find((card) => boardCombatOptions?.has(card));
           if (id !== undefined) {
             const xs = g.on.group!.quad.map((p) => p.x);
@@ -200,6 +237,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
       }
       case "drag":
         if (dragged) dragged.style.translate = `${g.dx}px ${g.dy}px`;
+        guideTo(g.x, g.y);
         return;
       case "cancel":
         endDrag();
@@ -209,11 +247,8 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
         // The drop's target is what is under it now (a seat's nameplate, which is chrome, or the table); its source,
         // stop and commit are the press's.
         if (g.on?.group) {
-          const plate = plateAt(g.x, g.y);
-          const hit = plate === null ? pick(g.x, g.y) : null;
-          if (plate === null && !hit && spreadAt()) return;
-          const board = drawn.attack && !hit?.members.length && ports.canvas.ownerDocument.elementFromPoint(g.x, g.y) === ports.canvas;
-          const seat = plate ?? (board ? seatAt(g.x, g.y) : null);
+          const { hit, seat } = landing(g.x, g.y);
+          if (seat === null && !hit && spreadAt()) return;
           act({ a: "drag", from: targetOf(g.on.group), onto: seat === null ? targetOf(hit) : { seat } }, g.at, g.on);
         }
         return;
@@ -315,7 +350,8 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
       handGen = frame?.model.gen;
       // Measure before chrome replaces the old hand. Queued casts keep that one measurement until taken.
       const waitingForPrint = waitForOpeningPrint(state);
-      const sceneReport = scene && sceneReady && frame && !waitingForPrint ? scene.show(withHandOrigins(frame, (card, seq) => {
+      if (guide && (press?.stop !== frame?.cues.stop || !frame?.cues.declare)) guide = null;
+      const sceneReport = scene && sceneReady && frame && !waitingForPrint ? scene.show(withHandOrigins(guide ? { ...frame, guide } : frame, (card, seq) => {
         const cached = handPoses.get(card);
         if (cached?.seq === seq) return cached.pose;
         const pose = chrome!.handPose(card);
@@ -369,8 +405,11 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
         if (seq <= consumed || (zone !== "hand" && zone !== "stack")) handPoses.delete(id);
       }
       if (dragged && (press?.stop !== frame?.cues.stop || (dragFace && !dragFace.isConnected))) endDrag();
-      drawn = { commit: state.commit, attack: state.session.decision?.kind === "attack",
-        combatChoice: state.session.decision?.kind === "attack" || state.session.decision?.kind === "block", stop: frame?.cues.stop ?? null, chooser: state.focus.layers.find((e) => e.layer === "sift")?.choosing ?? null };
+      // Attackers are declared on the board while play says so (its `declare` cues) and I may still change them.
+      const declare = frame?.cues.declare && !frame.cues.declare.waiting && !state.focus.layers.some((e) => e.layer === "clash") ? frame.cues.declare : null;
+      drawn = { commit: state.commit, declare,
+        attackers: new Set(declare ? [...declare.free, ...(frame?.cues.combat?.attacks.map((a) => a.attacker) ?? [])] : []),
+        combatChoice: !!declare || state.session.decision?.kind === "block", stop: frame?.cues.stop ?? null, chooser: state.focus.layers.find((e) => e.layer === "sift")?.choosing ?? null };
       const terminal = failure;
       failure = null;
       const active = (sceneReport?.active ?? false) || c.active || (binding?.active ?? false);

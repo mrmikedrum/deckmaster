@@ -95,6 +95,7 @@ function unit(id: string, art: string): ActorView {
       tapped: 0,
       label: null,
       seatColour: "#000",
+      picked: 0,
       seed: 1,
       sick: false,
       cue: null,

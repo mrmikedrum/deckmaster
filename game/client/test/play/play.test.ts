@@ -21,7 +21,7 @@ describe("the pass button", () => {
           v["phase"] = "COMBAT_DECLARE_ATTACKERS";
           v["combat"] = { attackers: [{ id: 834, defender: "You" }], blockers: [] };
         }),
-      "To blocks",
+      "Declare blockers",
     ],
     ["an opponent's ability on the stack, nothing to answer it (corpus 030): OK", () => raw("030-play-watching.json"), "OK"],
     ["an opponent's spell and responses on offer (corpus 048): Resolve", () => raw("048-play-three-players.json"), "Resolve"],

@@ -167,8 +167,12 @@ export function chromeView(s: AppState, scene: SceneReport | null = null, measur
   const sheet = sheetFocusOf(tableTop(f));
   const watch = narrative.watching(n, model, settlingOf(s));
   const table = tableTop(f);
+  // Opened as a plan: of my picks while they are still mine to change (the board's `declare`), or of a declared fight.
+  const planned = f.layers.some((e) => e.layer === "clash" && e.plan)
+    ? { drafting: !!board.declare, targets: board.declare?.targets.cards ?? new Set<CardId>() }
+    : null;
   const battle = model && f.combat
-    ? battleViewOf(model, s.plan, f.combat.identity, board.marks.cards, controls.mayAnswer ? s.session.decision : null, board.marks.seats, controls.prompt?.busy === true)
+    ? battleViewOf(model, s.plan, f.combat.identity, board.marks.cards, controls.mayAnswer ? s.session.decision : null, controls.prompt?.busy === true, planned)
     : null;
   const battleUp = table?.layer === "clash" || (table?.layer === "stack" && isOpen(f, "clash"));
   const participants = table?.layer !== "stack" ? null : new Set(model?.stack.flatMap((item) => [
@@ -212,6 +216,7 @@ export function chromeView(s: AppState, scene: SceneReport | null = null, measur
         (participants ? !participants.has(p.seat) : focusSeat != null && focusSeat !== p.seat),
     })),
     battle: battleUp ? battle : null,
+    planning: battleUp && !!battle?.plan,
     seatFocus: model && seatOpen ? seatFocusOf(model, seatOpen) : null,
   };
 }

@@ -1,6 +1,6 @@
 import type { BattleSide, BattleSpell, CombatFighter, CombatFront, CombatPairing, BattleView } from "../chrome/view";
 import type { CombatPairs, TablePlan } from "../layout";
-import type { SeatId, TableModel } from "../model";
+import type { TableModel } from "../model";
 import type { CardId, Decision } from "../protocol";
 import { statInk } from "../theme";
 import { blockedOf, combatDamage } from "./combat";
@@ -40,13 +40,21 @@ export function battleViewOf(
   identity: object,
   marks: ReadonlyMap<CardId, string>,
   decision: Decision | null = null,
-  seatMarks: ReadonlyMap<SeatId, string> = new Map(),
   busy = false,
+  /** Opened as a plan (focus.ts): looked at, never acted in. `drafting`: of my own picks, not yet declared. */
+  planned: { readonly drafting: boolean; readonly targets: ReadonlySet<CardId> } | null = null,
 ): BattleView | null {
   const damage = model.combat?.damage ?? [];
   const battleKey = `${model.gen}|${model.turn}|${model.combat?.ordinal ?? 0}`;
-  const drafting = decision?.kind === "attack";
-  const kind = busy ? null : decision?.kind === "block" ? "block" : drafting ? "attack" : null;
+  // My picks before they are declared: shown as an attack, remembered as nothing (they may all change).
+  const drafting = planned?.drafting === true;
+  const kind = busy || planned ? null : decision?.kind === "block" ? "block" : null;
+  // What can be attacked, or is: the permanents the attack's refs name and the ones Forge says are defended. Never a
+  // card type: a planeswalker, a battle and whatever comes next are all only this.
+  const targets = new Set<CardId>([
+    ...(planned?.targets ?? []),
+    ...(model.combat?.attackers ?? []).flatMap((a) => (a.defender && "card" in a.defender ? [a.defender.card] : [])),
+  ]);
   const combat = plan?.combat ?? null;
   let memory = histories.get(identity);
   if (!memory) {
@@ -101,7 +109,7 @@ export function battleViewOf(
     const { basePower, baseToughness } = c.face;
     const made: CombatFighter = {
       tapped: c.tapped,
-      walker: /Planeswalker/.test(c.face.type),
+      target: targets.has(id),
       gone: c.zone === "battlefield" ? null : c.zone,
       id,
       copy: c.token || c.copy,
@@ -163,7 +171,7 @@ export function battleViewOf(
       if (other !== null && (associated.has(other) || model.cards.get(other)?.zone === "graveyard"))
         associated.add(other);
     }
-    if (kind === null) {
+    if (kind === null && !drafting) {
       // Declared blockers stand where they stood, whatever became of them or of their attacker.
       const was = memory.blockers.get(a.attacker) ?? [];
       const elsewhere = new Set((combat?.blocks ?? []).filter((b) => b.attacker !== a.attacker).map((b) => b.blocker));
@@ -197,9 +205,8 @@ export function battleViewOf(
     });
   }
   const choosing = kind;
-  const declaring = choosing === "attack";
-  if (!fronts.size && !declaring) return null;
-  const source = declaring ? me : model.active;
+  if (!fronts.size) return null;
+  const source = model.active;
   const fighting = new Set<CardId>(attacks.keys());
   const inFight = new Set<CardId>([
     ...fighting,
@@ -219,7 +226,7 @@ export function battleViewOf(
             c.zone === "battlefield" &&
             c.controller === p.id &&
             !inFight.has(c.id) &&
-            (/Creature|Planeswalker/.test(c.face.type) || marks.has(c.id) || aimed.has(c.id)),
+            (/Creature/.test(c.face.type) || targets.has(c.id) || marks.has(c.id) || aimed.has(c.id)),
         )
         .flatMap((c) => fighter(c.id) ?? []),
     }));
@@ -244,13 +251,6 @@ export function battleViewOf(
       .filter((seat) => seat != null)
       .map(String),
   );
-  const attackableSeats = new Set(
-    decision?.kind === "attack" ? decision.refs.flatMap((r) => (typeof r.to === "string" ? [r.to] : [])) : [],
-  );
-  let aimCard: CardId | null = null;
-  if (declaring && decision?.kind === "attack")
-    for (const r of decision.refs)
-      if (typeof r.to === "number" && marks.get(r.to as CardId) === "selected") aimCard = r.to as CardId;
   const dealing = damage.length > 0 || /^COMBAT_(FIRST_STRIKE_DAMAGE|DAMAGE|END)$/.test(model.phase);
   return {
     stage: dealing
@@ -261,18 +261,11 @@ export function battleViewOf(
     sides,
     stack,
     me: String(me),
-    aimCard,
     key: memory.key,
     choosing,
-    targeting: decision?.kind === "targets",
-    attackableSeats,
+    plan: planned !== null,
+    targeting: !planned && decision?.kind === "targets",
     stackSeats,
-    aim: declaring
-      ? String(
-          [...seatMarks].find(([, m]) => m === "selected")?.[0] ??
-            (aimCard !== null ? (model.cards.get(aimCard)?.controller ?? "") : ""),
-        ) || null
-      : null,
     sourceSeat: source ?? null,
     outgoing: source === me,
     resolved: dealing,

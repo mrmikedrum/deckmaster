@@ -1,0 +1,241 @@
+// Stops merged by stating an answer ahead (play/intent.ts), first for beginning of combat and declaring attackers. The
+// table is corpus 037 (my Soldier Token 871 and a face-down creature 829 may attack three players and their three
+// planeswalkers); its decision is replaced by the stop the engine merges: a play decision at beginning of combat that
+// previews the attack (`ahead`), with Jace Beleren (819) to activate and Karn's Bastion (30) to tap for mana.
+import { describe, expect, it } from "vitest";
+import type { CardId } from "../../src/protocol";
+import { Table, ofKind, withDecision } from "./rig";
+
+type Raw = Record<string, unknown>;
+const TOS = ["Atraxa", 872, "Dack", 873, "Princess", 874] as const;
+const PAIRS = [871, 829].flatMap((card) => TOS.map((to) => ({ card, to })));
+const begin = (view?: (v: Raw) => void, refs: readonly { card: number; to: string | number }[] = PAIRS): Raw =>
+  withDecision(
+    "037-attack-poison.json",
+    {
+      kind: "play",
+      turn: "T2 combat",
+      options: ["pass", "Jace Beleren: +2: each player draws a card", "Karn's Bastion: add {C}"],
+      refs: [{}, { card: 819, spell: false }, { card: 30, spell: false, mana: true }],
+      ahead: { kind: "attack", refs },
+    },
+    (v) => {
+      v["phase"] = "COMBAT_BEGIN";
+      view?.(v);
+    },
+  );
+/** The attack decision that follows, as the engine asks it: the same pairs unless said otherwise. */
+const attack = (refs: readonly { card: number; to: string | number }[] = PAIRS, view?: (v: Raw) => void): Raw =>
+  withDecision("037-attack-poison.json", { kind: "attack", turn: "T2 attackers", prompt: "attackers", options: refs.map((r) => `${r.card} -> ${r.to}`), refs, min: 0, max: refs.length }, view);
+const body = (t: Table) => t.sends().map((s) => ({ ...("answer" in s.body ? { answer: s.body.answer } : {}), stated: s.body.stated === true }));
+
+describe("beginning of combat merged with declaring attackers", () => {
+  it("the stop takes the attack on the board, lights what else has a play apart, and says nothing of merging until I pick", () => {
+    const t = new Table();
+    t.open(begin());
+    const p = t.p.controls.prompt!;
+    expect([p.headline, p.note]).toEqual(["Declare attackers", null]);
+    expect(t.buttons()).toEqual(["All attack", "All plays (1)", "No attack", "Auto"]);
+    expect(t.p.board.marks.cards.get(871 as CardId)).toBe("option");
+    // Jace has a play here and is no attacker: no ember, lit apart; a mana source is neither
+    expect(t.p.board.marks.cards.has(819 as CardId)).toBe(false);
+    expect([...t.p.board.declare!.acts]).toEqual([819]);
+    t.drag({ card: 871 as CardId }, { seat: "Dack" as never });
+    expect(t.p.controls.prompt?.note).toBe("Opponents may respond before you declare attackers");
+    expect(t.buttons()).toEqual(["All attack", "Clear", "Plan", "Attack (1)"]);
+  });
+
+  it("only assigning: the stop is passed for me, and the attack decision is answered from what I stated, on the record", () => {
+    const t = new Table();
+    t.open(begin());
+    t.drag({ card: 871 as CardId }, { seat: "Dack" as never });
+    t.tapCard(829);
+    t.tapCard(874);
+    t.press("Attack (2)");
+    expect(body(t)).toEqual([{ answer: [1], stated: true }]);
+    // waiting for the decision: the picks stay on the board, and the prompt says what is stated
+    t.settled("applied");
+    const none = begin();
+    none["decision"] = null;
+    t.open(none);
+    expect(t.p.board.combat?.attacks).toHaveLength(2);
+    expect(t.p.board.declare?.waiting).toBe(true);
+    expect(t.p.controls.prompt?.note).toBe("Attack (2) stated · opponents may respond before you declare attackers");
+    t.open(attack());
+    expect(body(t).at(-1)).toEqual({ answer: [3, 12], stated: true });
+    expect(t.toasts()).toEqual([]);
+  });
+
+  it("\"No attack\" is stated the same way: the attack decision is answered with none", () => {
+    const t = new Table();
+    t.open(begin());
+    t.press("No attack");
+    t.settled("applied");
+    t.open(attack());
+    expect(body(t)).toEqual([{ answer: [1], stated: true }, { answer: [], stated: true }]);
+  });
+
+  it("something changed before the decision came: nothing is sent; the picks still legal are shown to confirm", () => {
+    const cases: [string, () => Raw][] = [
+      // an opponent flashed in a blocker
+      ["a new permanent", () => attack(PAIRS, (v) => void (v["players"] as { name: string; battlefield: Raw[] }[]).find((p) => p.name === "Dack")!.battlefield.push({ id: 990, name: "Hill Giant", owner: "Dack", controller: "Dack", type: "Creature - Giant", power: 3, toughness: 3 }))],
+      // my token may no longer attack Dack
+      ["a pairing gone", () => attack(PAIRS.filter((r) => !(r.card === 871 && r.to === "Dack")))],
+      // an attacker was tapped
+      ["an attacker changed", () => attack(PAIRS, (v) => void ((v["players"] as { name: string; battlefield: { id: number; tapped?: boolean }[] }[]).find((p) => p.name === "You")!.battlefield.find((c) => c.id === 829)!.tapped = true))],
+    ];
+    for (const [, next] of cases) {
+      const t = new Table();
+      t.open(begin());
+      t.drag({ card: 871 as CardId }, { seat: "Dack" as never });
+      t.drag({ card: 829 as CardId }, { card: 874 as CardId });
+      t.press("Attack (2)");
+      t.settled("applied");
+      t.forget();
+      const fx = t.open(next());
+      expect(ofKind(fx, "send")).toEqual([]);
+      expect(ofKind(fx, "toast")).toEqual([{ kind: "toast", text: "The table changed: check your attack" }]);
+      expect(t.p.controls.prompt?.headline).toBe("The table changed: check your attack");
+      expect(t.p.board.combat?.attacks.map((a) => a.attacker)).toContain(829);
+      const n = t.p.board.combat!.attacks.length;
+      t.press(`Attack (${n})`);
+      expect(body(t).at(-1)?.stated).toBe(false);
+    }
+  });
+
+  it("an opponent's response between disturbs it: asked again at the stop, the picks kept, nothing sent unasked", () => {
+    const t = new Table();
+    t.open(begin());
+    t.drag({ card: 871 as CardId }, { seat: "Dack" as never });
+    t.press("Attack (1)");
+    t.settled("applied");
+    // Dack answers with a spell: I get priority on it, with my attack still shown
+    const spell = withDecision("037-attack-poison.json", { kind: "play", turn: "T2 Dack combat", options: ["pass"], refs: [{}] }, (v) => {
+      v["phase"] = "COMBAT_BEGIN";
+      v["stack"] = [{ id: 7001, source: { id: 7001, name: "Shock", owner: "Dack", controller: "Dack", type: "Instant", zone: "stack" }, controller: "Dack", spell: true, text: "Shock", targets: [829] }];
+    });
+    t.open(spell);
+    expect(t.p.board.combat?.attacks).toHaveLength(1);
+    t.press("OK");
+    t.settled("applied");
+    t.forget();
+    // the stop comes round again
+    t.open(begin());
+    expect(t.sends()).toEqual([]);
+    expect(t.p.controls.prompt?.headline).toBe("The table changed: check your attack");
+    expect(t.buttons()).toContain("Attack (1)");
+  });
+
+  it("a play asked for with attackers assigned asks before or after; mana and an empty board do not", () => {
+    const t = new Table();
+    t.open(begin());
+    // nothing assigned: Jace's play goes at once
+    const u = t.fork();
+    u.pick(2, 819);
+    expect(u.answers()).toEqual([[2]]);
+    t.drag({ card: 871 as CardId }, { seat: "Dack" as never });
+    // a mana ability is not a play
+    const m = t.fork();
+    m.pick(3, 30);
+    expect(m.answers()).toEqual([[3]]);
+    t.pick(2, 819);
+    expect(t.answers()).toEqual([]);
+    expect(t.p.controls.asking).toBe(true);
+    expect(t.p.controls.prompt?.headline).toBe("Jace Beleren: +2: each player draws a card: before or after attackers are declared?");
+    expect(t.buttons()).toEqual(["Before", "After", "Cancel"]);
+    t.press("Cancel");
+    expect(t.buttons()).toContain("Attack (1)");
+  });
+
+  it("Before: it is played now, and the picks are back when the stop comes round; I say when to attack", () => {
+    const t = new Table();
+    t.open(begin());
+    t.drag({ card: 871 as CardId }, { seat: "Dack" as never });
+    t.pick(2, 819);
+    t.press("Before");
+    expect(body(t)).toEqual([{ answer: [2], stated: false }]);
+    t.settled("applied");
+    t.forget();
+    t.open(begin()); // Jace's ability has resolved: beginning of combat again
+    expect(t.sends()).toEqual([]);
+    expect(t.buttons()).toContain("Attack (1)");
+    expect(t.p.controls.prompt?.headline).toBe("Declare attackers");
+    // and if the engine goes straight to the attack instead, the picks are there and nothing is sent for me
+    const v = new Table();
+    v.open(begin());
+    v.drag({ card: 871 as CardId }, { seat: "Dack" as never });
+    v.pick(2, 819);
+    v.press("Before");
+    v.settled("applied");
+    v.forget();
+    v.open(attack());
+    expect(v.sends()).toEqual([]);
+    expect(v.buttons()).toContain("Attack (1)");
+  });
+
+  it("After: I go on assigning; the attack is stated, declared, and then the play is made at my next priority", () => {
+    const t = new Table();
+    t.open(begin());
+    t.drag({ card: 871 as CardId }, { seat: "Dack" as never });
+    t.pick(2, 819);
+    t.press("After");
+    expect(t.answers()).toEqual([]);
+    expect(t.p.controls.prompt?.hint).toBe("Then: Jace Beleren: +2: each player draws a card");
+    t.drag({ card: 829 as CardId }, { seat: "Atraxa" as never });
+    t.press("Attack (2)");
+    t.settled("applied");
+    t.open(attack());
+    t.settled("applied");
+    // priority in my declare-attackers step, Jace still on offer
+    t.open(withDecision("037-attack-poison.json", { kind: "play", turn: "T2 attackers", options: ["pass", "Jace Beleren: +2: each player draws a card"], refs: [{}, { card: 819, spell: false }] }));
+    expect(body(t)).toEqual([{ answer: [1], stated: true }, { answer: [3, 7], stated: true }, { answer: [2], stated: true }]);
+  });
+
+  it("After, but the play is gone when its turn comes: nothing is sent, and I am told", () => {
+    const t = new Table();
+    t.open(begin());
+    t.drag({ card: 871 as CardId }, { seat: "Dack" as never });
+    t.pick(2, 819);
+    t.press("After");
+    t.press("Attack (1)");
+    t.settled("applied");
+    t.open(attack());
+    t.settled("applied");
+    t.forget();
+    const fx = t.open(withDecision("037-attack-poison.json", { kind: "play", turn: "T2 attackers", options: ["pass", "Karn's Bastion: add {C}"], refs: [{}, { card: 30, spell: false, mana: true }] }));
+    expect(ofKind(fx, "send")).toEqual([]);
+    expect(ofKind(fx, "toast")).toEqual([{ kind: "toast", text: "Jace Beleren: +2: each player draws a card can't be played now" }]);
+  });
+
+  it("a stated attack is forgotten with its turn", () => {
+    const t = new Table();
+    t.open(begin());
+    t.drag({ card: 871 as CardId }, { seat: "Dack" as never });
+    t.press("Attack (1)");
+    t.settled("applied");
+    const later = attack(PAIRS, (v) => void (v["turn"] = 9));
+    t.forget();
+    t.open(later);
+    expect(t.sends()).toEqual([]);
+    expect(t.p.board.combat).toBeNull();
+    expect(t.p.controls.prompt?.headline).toBe("Declare attackers");
+  });
+});
+
+describe("attacked: I stay on the board", () => {
+  it("the pass is \"Declare blockers\", and Plan opens the fight to look at without passing", () => {
+    const t = new Table();
+    t.open(
+      withDecision("026-play-monarch.json", { kind: "play", options: ["pass"], refs: [{}] }, (v) => {
+        v["active"] = "Atraxa";
+        v["phase"] = "COMBAT_DECLARE_ATTACKERS";
+        v["combat"] = { attackers: [{ id: 834, defender: "You" }], blockers: [] };
+      }),
+    );
+    expect(t.buttons()).toEqual(["Plan", "Auto", "Declare blockers"]);
+    expect(ofKind(t.press("Plan"), "plan")).toHaveLength(1);
+    expect(t.answers()).toEqual([]);
+    t.press("Declare blockers");
+    expect(t.answers()).toEqual([[1]]);
+  });
+});

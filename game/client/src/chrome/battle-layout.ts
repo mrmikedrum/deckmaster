@@ -471,12 +471,12 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
   const raised = flow === "up" && view.stage === "attackers";
   const them = view.sides.find((s) => s.seat === page.seat);
   const attacked = fights.flatMap((f) => f.fronts.flatMap((fr) => (fr.targetCard ? [fr.targetCard] : [])));
-  const otherPage = fights.length === 0 && view.choosing !== "attack";
+  const otherPage = fights.length === 0 && !view.plan;
   const standing =
     raised || otherPage
       ? row([
           ...attacked,
-          ...(them?.others ?? []).filter((f) => f.walker || (!f.tapped && f.creature) || (otherPage && f.mark)),
+          ...(them?.others ?? []).filter((f) => f.target || (!f.tapped && f.creature) || (otherPage && f.mark)),
         ])
       : [];
   const stood = new Set(standing.flatMap((x) => x.copies.map((f) => f.id)));
@@ -537,7 +537,7 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
       out.cards.push({
         id: x.fighter.id,
         fighter: x.fighter,
-        role: x.fighter.walker ? "walker" : "stand",
+        role: x.fighter.target ? "walker" : "stand",
         box: { x: lo + i * (cardW + m.g), y: y0, w: cardW, h },
         copies: x.copies,
       }),
@@ -590,14 +590,14 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
   return { flow, cardW, cards: out.cards, strikes: out.strikes, piles, stack, sign };
 }
 
-/** Each opponent has a page while declaring or choosing a target. Otherwise page through involved opponents. */
+/** Each opponent has a page while I look at my plan or choose a target. Otherwise page through involved opponents. */
 export function fablePages(view: BattleView, fights: readonly FableFight[], seats: readonly string[]): FablePage[] {
-  if (view.choosing === "attack" || view.targeting || view.stackSeats.size)
+  if (view.plan || view.targeting || view.stackSeats.size)
     return seats
       .filter(
         (seat) =>
           seat !== view.me &&
-          (view.choosing === "attack" ||
+          ((view.plan && view.outgoing) ||
             view.targeting ||
             view.stackSeats.has(seat) ||
             (view.outgoing ? fights.some((f) => f.seat === seat) : view.sourceSeat === seat)),

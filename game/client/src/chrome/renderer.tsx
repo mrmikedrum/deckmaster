@@ -258,7 +258,6 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
     stamped(p.commit, p.stop, originOf(p.el))(what, now());
   };
   let toast = "";
-  let battleAim: string | null = null;
   let battleTab: string | null = null;
   let battleKey: string | null = null;
   let battlePlates: PlateSpots = {};
@@ -413,13 +412,10 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
           battleKey = battle.key;
           battleTab = null;
         }
-        if (battle?.choosing === "attack" && battle.aim !== battleAim) battleTab = null;
-        if (battle?.choosing !== "attack" && battleAim !== null) battleTab ??= battleAim;
-        battleAim = battle?.aim ?? null;
         const room = { vw: w, vh: h, u };
         if (battle) battlePlates = plateSpots(layer);
         const battleState = battle
-          ? fableStateOf(battle, view.plates.filter((p) => !p.out).map((p) => p.seat), battle.choosing === "attack" ? (battleTab ?? battle.aim) : battleTab)
+          ? fableStateOf(battle, view.plates.filter((p) => !p.out).map((p) => p.seat), battleTab)
           : null;
         const battleLayout = battle && battleState ? layoutFable(battle, battleState.page, {
           ...room,
@@ -484,6 +480,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
                   watch={view.watch}
                   recap={view.recap}
                   restore={view.restore}
+                  planning={view.planning}
                 />
               ) : null}
               <GameButton send={send} />

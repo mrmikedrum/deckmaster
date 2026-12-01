@@ -304,10 +304,11 @@ describe("a chooser for a gesture", () => {
     r.frame((r.now += 10));
     expect(layers(r)).toEqual([]);
     expect(choosing(r)).toBeNull();
-    // a tap on bear 21 (as from a sift opened again): it attacks the first opponent, not Dack
+    // a tap on bear 21 (as from a sift opened again) only picks it up: the drag onto Dack is gone
     r.send({ a: "tap", on: { card: 21 as CardId } });
     r.frame((r.now += 10));
-    expect(play.present(r.state.play).board.combat?.attacks).toEqual([{ attacker: 21, defender: { seat: seatId("Atraxa") } }]);
+    expect(play.present(r.state.play).board.combat).toBeNull();
+    expect(play.present(r.state.play).board.declare?.held).toEqual([21]);
   });
 });
 
@@ -337,19 +338,103 @@ describe("the clash, a table layer", () => {
     expect(battle(r)?.fronts[0]?.pairings[0]?.attacker).toMatchObject({ id: 40, fallen: true });
   });
 
-  it("closes attack planning when no attack goes straight to end-of-combat priority", () => {
-    const e = fight({ v: 1, at: null, phase: "COMBAT_DECLARE_ATTACKERS" });
+  /** My Guard (30) may attack Atraxa or Dack: the attack decision, on my turn. */
+  function declaring(v: number): Json {
+    const e = fight({ v, at: null, phase: "COMBAT_DECLARE_ATTACKERS" });
     (e.view as Json).active = "You";
-    e.decision = { id: 10, kind: "attack", turn: "combat", prompt: "Attackers", repeat: false, options: ["Guard attacks"], refs: [{ card: 30, to: "Atraxa" }], min: 0, max: 1 };
-    const r = started(e);
-    expect(battle(r)?.choosing).toBe("attack");
+    e.decision = { id: 10, kind: "attack", turn: "combat", prompt: "Attackers", repeat: false, options: ["Guard at Atraxa", "Guard at Dack"], refs: [{ card: 30, to: "Atraxa" }, { card: 30, to: "Dack" }], min: 0, max: 2 };
+    return e;
+  }
+  const clash = (r: Rig) => r.state.focus.layers.find((e) => e.layer === "clash");
+
+  it("declaring attackers stays on the board: no focus, the picks drawn there", () => {
+    const r = started(declaring(1));
+    expect(layers(r)).toEqual([]);
+    expect(r.commits.at(-1)!.view.battle).toBeNull();
+    r.send({ a: "drag", from: { card: 30 as CardId }, onto: { seat: seatId("Dack") } });
+    r.frame((r.now += 10));
+    expect(layers(r)).toEqual([]);
+    expect(play.present(r.state.play).board.combat?.attacks).toEqual([{ attacker: 30, defender: { seat: seatId("Dack") } }]);
+  });
+
+  it("Plan opens the focus on my picks to look at, pages every opponent, and goes back to the board with them intact", () => {
+    const r = started(declaring(1));
+    r.send({ a: "drag", from: { card: 30 as CardId }, onto: { seat: seatId("Dack") } });
+    r.frame((r.now += 10));
+    r.send({ a: "press", button: "plan" });
+    r.frame((r.now += 10));
+    expect(clash(r)?.plan).toBe(true);
+    const b = battle(r);
+    expect([b.plan, b.choosing, b.outgoing, b.stage]).toEqual([true, null, true, "attackers"]);
+    expect(b.fronts.map((f) => [f.targetSeat, f.pairings.map((p) => p.attacker.id)])).toEqual([["Dack", [30]]]);
+    expect(r.commits.at(-1)!.view.planning).toBe(true);
+    // its close is a close, not a setting aside: no chip is left, and the picks are as they were
+    r.inputs.push({ t: "aside-battle", stamp: { at: r.now, commit: r.state.commit } });
+    r.frame((r.now += 10));
+    expect(layers(r)).toEqual([]);
+    expect(r.state.focus.aside).toEqual([]);
+    expect(play.present(r.state.play).board.combat?.attacks).toHaveLength(1);
+    // and what the plan showed is remembered as nothing: declared otherwise, the fight is the one declared
     r.send({ a: "press", button: "attack" });
     r.frame((r.now += 10));
-    const end = fight({ v: 2, at: null, phase: "COMBAT_END" });
-    (end.view as Json).active = "You";
-    r.transport.push(end);
+  });
+
+  it("a plan closes when its picks are cleared", () => {
+    const r = started(declaring(1));
+    r.send({ a: "drag", from: { card: 30 as CardId }, onto: { seat: seatId("Dack") } });
+    r.frame((r.now += 10));
+    r.send({ a: "press", button: "plan" });
+    r.frame((r.now += 10));
+    r.send({ a: "press", button: "clear" });
+    r.frame((r.now += 10));
+    expect(layers(r)).toEqual([]);
+  });
+
+  it("my attack declared: still the board while they decide; the focus comes up when blocks are in", () => {
+    const r = started(declaring(1));
+    r.send({ a: "drag", from: { card: 30 as CardId }, onto: { seat: seatId("Atraxa") } });
+    r.frame((r.now += 10));
+    r.send({ a: "press", button: "attack" });
+    r.frame((r.now += 10));
+    const mine = (v: number, phase: string, blocks: [number, number][]): Json => {
+      const e = fight({ v, at: "Atraxa", attackers: [30], blocks, phase });
+      (e.view as Json).active = "You";
+      return e;
+    };
+    r.transport.push(mine(2, "COMBAT_DECLARE_ATTACKERS", []));
     r.frame((r.now += 400));
     expect(layers(r)).toEqual([]);
+    r.transport.push(mine(3, "COMBAT_DECLARE_BLOCKERS", [[40, 30]]));
+    r.frame((r.now += 400));
+    expect(layers(r)).toEqual([["clash", null]]);
+    expect(battle(r).plan).toBe(false);
+    expect(battle(r).fronts[0]?.pairings[0]?.blockers.map((x) => x.id)).toEqual([40]);
+  });
+
+  it("attacked: the board until I go to my blocks; Plan looks at the fight first; the block decision brings the focus", () => {
+    const attacked = (v: number, decision: Json | null, phase = "COMBAT_DECLARE_ATTACKERS"): Json => {
+      const e = fight({ v, at: "You", phase });
+      if (decision) e.decision = decision;
+      return e;
+    };
+    const pass = { id: 20, kind: "play", turn: "T1 Atraxa attackers", prompt: "", repeat: false, options: ["pass"], refs: [{}], min: 1, max: 1 };
+    const r = started(attacked(1, pass));
+    expect(layers(r)).toEqual([]);
+    expect(r.commits.at(-1)!.view.controls.prompt?.buttons.map((b) => b.label)).toEqual(["Plan", "Auto", "Declare blockers"]);
+    r.send({ a: "press", button: "plan" });
+    r.frame((r.now += 10));
+    expect(clash(r)?.plan).toBe(true);
+    expect([battle(r).plan, battle(r).outgoing, battle(r).choosing]).toEqual([true, false, null]);
+    r.inputs.push({ t: "aside-battle", stamp: { at: r.now, commit: r.state.commit } });
+    r.frame((r.now += 10));
+    expect(layers(r)).toEqual([]);
+    r.send({ a: "press", button: "pass" });
+    r.frame((r.now += 10));
+    const block = { id: 21, kind: "block", turn: "T1 Atraxa blockers", prompt: "blockers", repeat: false, options: ["Guard blocks Raider"], refs: [{ card: 30, blocks: 40 }], min: 0, max: 1 };
+    r.transport.push(attacked(2, block, "COMBAT_DECLARE_BLOCKERS"));
+    r.frame((r.now += 400));
+    expect(layers(r)).toEqual([["clash", null]]);
+    expect([battle(r).plan, battle(r).choosing]).toEqual([false, "block"]);
   });
 
   it("keeps an uninvolved defender's blocker available on that seat's target page", () => {

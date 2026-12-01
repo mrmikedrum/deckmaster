@@ -30,7 +30,7 @@ import type { Measure } from "./labels";
 import type { Pace } from "./motion";
 import { retitle } from "./piles";
 import type { DrawnPiece } from "./pick";
-import { aimPath } from "./aims";
+import { aimPath, reachPath } from "./aims";
 import { atPlate, quadScreenPose, siftRoll } from "./poses";
 import { tableFocusKey } from "./types";
 import type {
@@ -39,6 +39,7 @@ import type {
   BoltView,
   Description,
   FlightPlan,
+  Guide,
   HighlightLook,
   HighlightTone,
   LaneView,
@@ -156,6 +157,10 @@ export class Stage {
   /** The stack's scrim easing toward the description's: where it set off from, when, and to what. */
   private scrimFade = { from: 0, to: 0, at: 0 as Ms };
   /** Each piece stepping out of the light or back (its meaning kept while it steps back), and the look last asked for. */
+  /** A creature being dragged to what it attacks (the frame's `guide`), and each dragged piece's arc colours. */
+  private guide: Guide | null = null;
+  private frameModel: TableModel | null = null;
+  private readonly guideColours = new Map<string, readonly string[]>();
   private readonly hlFade = new Map<string, { from: number; to: number; at: Ms; tone: HighlightTone }>();
   private hlLook: HighlightLook = { dim: 0, lift: 0, flat: 0, halo: 0 };
 
@@ -194,6 +199,8 @@ export class Stage {
       this.backlog.push(set, t);
       this.lastSeq = set.seq;
     }
+    this.guide = frame.guide ?? null;
+    this.frameModel = frame.model;
     const latest = this.describe(frame);
     // Cards the chrome holds whose sets wait: taken by a cut (or a collapse) rather than played, they are handed off.
     const holding = this.holding(frame);
@@ -714,12 +721,36 @@ export class Stage {
     const strikes = this.strikes.filter((x) => this.actors.has(x.plate));
     // Each aim between where its two pieces are now, once its spell has landed on the stack (held dark while it flies in).
     const aims: AimView[] = [];
+    const guided = new Set<string>();
+    this.guideColours.clear();
+    for (const card of this.guide?.cards ?? []) {
+      const at = this.desc?.home.get(card);
+      if (!at || this.desc?.pieces.get(at)?.kind !== "unit") continue;
+      guided.add(at);
+      const c = this.frameModel?.cards.get(card);
+      if (c && !this.guideColours.has(at)) this.guideColours.set(at, c.face.colors.length ? c.face.colors : c.face.produces);
+    }
     for (const a of this.desc?.aims ?? []) {
       const f = this.actors.get(a.from),
         to = this.actors.get(a.to);
-      if (!f || !to || !this.plan || f.actor.moving() || (f.piece.needsMembers && !f.shown.length)) continue;
+      if (!f || !to || !this.plan || (f.actor.moving() && !a.live) || (f.piece.needsMembers && !f.shown.length)) continue;
+      // (a creature dragged off its target shows only the arc that follows the finger)
+      if (a.live && guided.has(a.from)) continue;
       const up = f.piece.draw.t === "stack" && f.piece.draw.up;
-      aims.push({ id: a.id, points: aimPath(this.plan.projector, f.actor.now, to.actor.now, a.onto, up), colours: a.colours, faint: a.faint, flare: a.onto === "card" });
+      const points = a.raised ? reachPath(this.plan.projector, f.actor.now, null) : aimPath(this.plan.projector, f.actor.now, to.actor.now, a.onto, up);
+      aims.push({ id: a.id, points, colours: a.colours, faint: a.faint, flare: a.onto === "card" && !a.raised });
+    }
+    // A creature being dragged to what it attacks: its arc reaches for the finger, or lands on what a drop would attack.
+    const g = this.guide;
+    if (g && this.plan && this.desc) {
+      const over = g.over === null ? undefined : "seat" in g.over ? `plate:${g.over.seat}` : this.desc.home.get(g.over.card);
+      const to = over === undefined ? undefined : this.actors.get(over);
+      for (const piece of guided) {
+        const f = this.actors.get(piece);
+        if (!f) continue;
+        const points = to ? aimPath(this.plan.projector, f.actor.now, to.actor.now, g.over && "seat" in g.over ? "plate" : "card", false) : reachPath(this.plan.projector, f.actor.now, this.plan.projector.onTable(g.at.x, g.at.y, 0));
+        aims.push({ id: `beam:${piece}>drag`, points, colours: this.guideColours.get(piece) ?? [], faint: !to, flare: !!to });
+      }
     }
     return {
       actors,

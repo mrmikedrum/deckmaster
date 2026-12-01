@@ -66,7 +66,7 @@ export function tableFocusKey(f: FocusTop): string {
 }
 
 /** What a highlighted card means, which its halo's colour says: mine (ember), a threat (blood), a spell (gold). */
-export type HighlightTone = "mine" | "threat" | "spell";
+export type HighlightTone = "mine" | "threat" | "spell" | "act";
 
 /** How a highlight looks (theme `materials.highlight`): the scrim's alpha over the rest, the lift (world units), how
  * flat (1 unlit), the halo's strength. */
@@ -82,6 +82,14 @@ export interface HighlightLook {
 export interface HighlightRequest {
   readonly cards: ReadonlyMap<CardId, HighlightTone>;
   readonly look?: Partial<HighlightLook>;
+}
+
+/** A drag while declaring attackers: the cards dragged, where the finger is (canvas px), and what is under it that
+ *  they can attack, if anything. */
+export interface Guide {
+  readonly cards: readonly CardId[];
+  readonly at: { readonly x: number; readonly y: number };
+  readonly over: { readonly seat: SeatId } | { readonly card: CardId } | null;
 }
 
 /**
@@ -107,6 +115,9 @@ export interface SceneFrame {
   readonly reducedMotion?: boolean;
   /** Cards to step out of the table's light (choosing targets), or none. */
   readonly highlight?: HighlightRequest | null;
+  /** A creature being dragged to what it attacks (the renderer's own motion): its arc reaches for the finger, or lands
+   *  on what a drop there would attack. */
+  readonly guide?: Guide | null;
   /** What another player has just put onto the battlefield: news, cued where it lands (the narrative's `arrived`). */
   readonly news?: readonly CardId[];
   /** The camera composed on a subject (a trial for now), or the table's. */
@@ -254,6 +265,8 @@ export type Draw =
       readonly label: { readonly name: string; readonly px: number; readonly slide: number } | null;
       /** Its seat's colour (a well's sign notch, a standee's stripe). */
       readonly seatColour: string;
+      /** How many of its members I have picked up (declaring attackers): its die counts them while any are. */
+      readonly picked: number;
       /** A seed for its effects (its first card's id): the same card, the same ash and embers. */
       readonly seed: number;
       /** Not yet awake on its controller's turn (summoning sick): mist at its foot instead of a clean pool. */
@@ -353,6 +366,12 @@ export interface Aim {
   readonly colours: readonly string[];
   /** Below the top item: fainter. */
   readonly faint: boolean;
+  /**
+   * An attack being declared, drawn with the same arc: it follows its pieces as they move. `raised`: a creature picked
+   * up and not yet aimed raises a short arc of its own.
+   */
+  readonly live?: boolean;
+  readonly raised?: boolean;
 }
 
 export interface Description {

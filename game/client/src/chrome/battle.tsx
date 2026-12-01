@@ -27,21 +27,16 @@ export interface FableState {
 export function fableStateOf(view: BattleView, seats: readonly string[], tab: string | null): FableState {
   const fights = fableFights(view);
   const pages = fablePages(view, fights, seats);
-  const declaring = view.choosing === "attack";
+  // A plan of my attack pages through every opponent, attacked or not: their side is what I am weighing.
+  const paging = view.plan && view.outgoing;
   const has = (p: FablePage): boolean => p.seat === tab;
-  // Declaring attackers, the page is the opponent I am aiming at.
   const page = pages.find(has) ?? pages.find((p) => p.fights.length) ?? pages[0] ?? { fights: [], seat: null };
   const tabs = new Map<string, FableTab>();
   for (const seat of seats)
     tabs.set(
       seat,
-      declaring && seat !== view.me
-        ? {
-            role: seat === page.seat ? "defender" : "out",
-            shown: seat === page.seat,
-            switchable: !view.attackableSeats.has(seat) && seat !== page.seat,
-            seal: null,
-          }
+      paging && seat !== view.me
+        ? { role: seat === page.seat ? "defender" : "out", shown: seat === page.seat, switchable: seat !== page.seat, seal: null }
         : { role: seat === view.sourceSeat ? "attacker" : "out", shown: false, switchable: false, seal: null },
     );
   for (const f of fights) {
@@ -50,8 +45,7 @@ export function fableStateOf(view: BattleView, seats: readonly string[], tab: st
     tabs.set(f.seat, {
       role: "defender",
       shown: on,
-      // (my attack decision keeps the plates for choosing whom to attack)
-      switchable: !on && (!declaring || !view.attackableSeats.has(f.seat)),
+      switchable: !on,
       // The defending plate holds the total.
       seal: { n: dealt ? f.dealt : f.unblocked, dealt },
     });
@@ -104,7 +98,7 @@ function Card({ c, die, origin, expand }: {
         "fable-card",
         c.role,
         f.fallen ? "fallen" : "",
-        f.walker ? "is-walker" : "",
+        f.target ? "is-target" : "",
         f.tapped && c.role === "aside" ? "tapped" : "",
         f.mark ? `mark-${f.mark}` : "",
         origin ? "fable-step" : "",
@@ -181,18 +175,16 @@ export function CombatFable({
   send: Send;
 }): JSX.Element | null {
   const { u, vw, vh } = room;
-  const [opened, open] = useState<{ key: string; aimCard: BattleView["aimCard"] } | null>(null);
+  const [opened, open] = useState<{ key: string } | null>(null);
   const [pageNumber, go] = useState(0);
-  // After aiming at a planeswalker, the next pick is an attacker back in the fight.
-  const spread = opened?.aimCard === view.aimCard ? opened.key : null;
-  if (opened && spread === null) open(null);
+  const spread = opened?.key ?? null;
   const flow = layout.flow;
   const pileKey = spread?.startsWith(`${page.seat}:`) ? spread.slice(String(page.seat).length + 1) : null;
   const group = layout.cards.find((c) => `copies:${c.id}` === pileKey && c.copies.length > 1);
   const pile = layout.piles.find((p) => p.key === pileKey);
   const expanded = pile?.cards ?? group?.copies;
   const show = (key: string | null): void => {
-    open(key === null ? null : { key: `${page.seat}:${key}`, aimCard: view.aimCard });
+    open(key === null ? null : { key: `${page.seat}:${key}` });
     go(0);
   };
   const button = ({ key, label, cards, box }: BattlePile) => (
@@ -218,8 +210,9 @@ export function CombatFable({
   const aimed = layout.strikes.filter((s) => s.aimed);
   return (
     <section
-      class={`battle-focus flow-${flow} stage-${view.stage}${view.choosing ? ` choosing-${view.choosing}` : ""}${view.resolved ? " resolved" : ""}`}
-      aria-label="Combat"
+      class={`battle-focus flow-${flow} stage-${view.stage}${view.choosing ? ` choosing-${view.choosing}` : ""}${view.resolved ? " resolved" : ""}${view.plan ? " plan" : ""}`}
+      aria-label={view.plan ? "Combat plan" : "Combat"}
+      {...(view.plan ? { "data-battle-plan": "" } : {})}
       data-fable-page={page.seat ?? page.fights.map((f) => f.seat).join(",")}
       style={`--card:${layout.cardW.toFixed(1)}px`}
     >
@@ -301,7 +294,7 @@ export function CombatFable({
           close={() => show(null)}
         />
       ) : null}
-      <button class="fable-close" type="button" aria-label="Dismiss combat" onClick={() => send({ t: "aside-battle" })}>
+      <button class="fable-close" type="button" aria-label={view.plan ? "Back to the board" : "Dismiss combat"} onClick={() => send({ t: "aside-battle" })}>
         ✕
       </button>
     </section>

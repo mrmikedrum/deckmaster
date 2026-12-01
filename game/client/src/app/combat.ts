@@ -1,6 +1,6 @@
 // Combat facts from Forge and the tallies worn by nameplates when combat is on the table.
 import type { ClashWing, CombatPairs, Defender, TablePlan } from "../layout";
-import { engineCombat, mergeCombat } from "../layout";
+import { engineCombat } from "../layout";
 import type { CardId } from "../protocol";
 import type { SeatId, TableModel } from "../model";
 import type { SeatPlace } from "../theme";
@@ -56,17 +56,19 @@ export function blockedOf(model: TableModel | null): CardId[] {
 /**
  * The combat as the focus hears of it (focus.ts `CombatSight`): its identity, a game's turn and Forge's combat ordinal
  * while the engine shows a combat in a combat step (so it ends with the combat, a jump to the main phase included),
- * and whether it raises the focus: I am declaring attackers, attacking, or defending.
+ * and whether it raises the focus. The focus shows a battle's outcome, so it comes up for a fight of mine once blocks
+ * are in (or I am asked for mine: `blocking`) and stays through tricks and damage. Attackers are declared on the board,
+ * and an attack coming at me leaves me there too, where I act, until I go to my blocks.
  */
 export function combatSightOf(
   model: TableModel | null,
   draft: CombatPairs | null,
-  declaring: boolean,
+  blocking: boolean,
   previous: CombatSight | undefined,
 ): CombatSight {
   if (!model || model.over || !/^COMBAT_/.test(model.phase)) return { key: "", wanted: false, fighting: false };
   const engine = engineCombat(model);
-  const combat = mergeCombat(engine, draft);
+  void draft;
   const turn = `${model.gen}|${model.turn}|`;
   const sameCombat =
     previous?.key.startsWith(turn) &&
@@ -83,12 +85,8 @@ export function combatSightOf(
     model.combat?.damage.some((d) => d.defender && involved(d.defender));
   const continuing = previous?.key === key && previous.fighting && model.phase !== "COMBAT_DECLARE_ATTACKERS";
   const remembered = !!fighting || continuing;
-  return {
-    key,
-    wanted:
-      me !== null && (declaring || !!combat?.attacks.some((a) => involved(a.defender, a.defending)) || remembered),
-    fighting: remembered,
-  };
+  const blocksIn = model.phase !== "COMBAT_BEGIN" && model.phase !== "COMBAT_DECLARE_ATTACKERS";
+  return { key, wanted: me !== null && remembered && (blocksIn || blocking), fighting: remembered };
 }
 
 /**

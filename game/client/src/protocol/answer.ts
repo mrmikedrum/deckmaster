@@ -13,11 +13,17 @@ export type Answer = { readonly answer: readonly number[] } | { readonly defer: 
  * next game's first decision can share the last one's id and key); the key is checked too, as for the old client,
  * which sends neither id nor gen. `gen` is left out only for a decision from an envelope without one.
  */
-export type AnswerRequest = { readonly id: DecisionId; readonly gen?: number; readonly key: DecisionKey } & Answer;
+export type AnswerRequest = {
+  readonly id: DecisionId;
+  readonly gen?: number;
+  readonly key: DecisionKey;
+  /** The client gave this answer from what the player stated at an earlier stop (play `intent.ts`): the record says so. */
+  readonly stated?: true;
+} & Answer;
 
-export function answerRequest(decision: Decision, answer: Answer): AnswerRequest {
+export function answerRequest(decision: Decision, answer: Answer, stated = false): AnswerRequest {
   const { id, gen, key } = decision;
-  return gen === null ? { id, key, ...answer } : { id, gen, key, ...answer };
+  return { id, ...(gen === null ? {} : { gen }), key, ...answer, ...(stated ? { stated: true as const } : {}) };
 }
 
 /** Null when the picks fit the decision, otherwise why not: the engine's own check (Decision.check), word for word. */

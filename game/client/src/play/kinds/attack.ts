@@ -1,88 +1,33 @@
-// attack: tap creatures to toggle them at the current defender; tap another player's plate (or a planeswalker) to make
-// it the defender for the picks that follow (the picks so far stay where they are aimed: the battle focus pages by
-// defender, so a plate is also how another player's side is looked at); tap a creature attacking someone else to turn
-// it to the current defender; drag a creature onto a player or a planeswalker to attack it.
-// "All attack" picks every creature at the current defender; Clear; "Attack (n)" or "No attack" sends.
-import type { AttackDecision, CardId } from "../../protocol";
-import { seatId } from "../../model";
-import type { Target as ModelTarget } from "../../model";
-import { cardOf, hasSeat, inPlay } from "../facts";
-import { shortCard } from "../text";
-import { aim, defaultDefender, everyone, toggleAttacker } from "../interactions/pair";
+// attack: declared on the board (declare.ts): tap a creature, then what it attacks, or drag it there; "All attack" picks
+// up every creature for one tap on a target; Clear; Plan looks at the picks in the battle focus; "Attack (n)" or
+// "No attack" sends.
+import type { AttackDecision } from "../../protocol";
+import { EMPTY_DRAFT } from "../state";
+import { declareButtons, declareCombat, declareCues, declareDrag, declareHint, declareMarks, declareTap } from "./declare";
+import type { Declare } from "./declare";
 import { base, btn } from "./kind";
-import type { Btn, Kind } from "./kind";
+import type { Ctx, Kind } from "./kind";
 
-const defenderOf = (to: string | number): ModelTarget => (typeof to === "number" ? { card: to as CardId } : { seat: seatId(to) });
+const of = (c: Ctx<AttackDecision>): Declare => ({ refs: c.d.refs, f: c.f, draft: c.draft });
 
 export const attack: Kind<AttackDecision> = {
   ...base<AttackDecision>(),
-  start: (d, f) => ({
-    sel: [],
-    holding: null,
-    attackTo: defaultDefender(d.refs, (s) => f.seats.some((x) => x.id === s && !x.out)),
-    value: 0,
-    mode: null,
-  }),
-  // The lit creatures say what may attack; one hint before the first pick, where the drag is not obvious.
+  start: () => EMPTY_DRAFT,
+  // "Auto" hands the whole attack to Forge: offered until I have started on one of my own.
+  defers: (c) => !c.draft.sel.length && !c.draft.held.length,
   words(c) {
-    const to = c.draft.attackTo;
-    const name = typeof to === "number" ? shortCard(cardOf(c.f, to as CardId)?.display ?? "") : (to ?? "");
-    return { headline: "Declare attackers", ...(c.draft.sel.length ? {} : { hint: `Tap: ${name} · drag: another player` }) };
+    const hint = declareHint(of(c));
+    // Picks kept from an attack stated earlier that could not go unasked: say why this is being asked.
+    if (c.s.changed) return { headline: "The table changed: check your attack", ...(hint ? { hint } : {}) };
+    return { headline: "Declare attackers", ...(hint ? { hint } : {}) };
   },
   buttons(c) {
-    const { d, draft } = c, n = draft.sel.length;
-    const out: Btn[] = [btn("attack", n ? `Attack (${n})` : "No attack", () => ({ answer: { answer: [...draft.sel] } }), { tone: "primary" })];
-    if (n) out.unshift(btn("clear", "Clear", () => ({ draft: { ...draft, sel: [] } })));
-    if (new Set(d.refs.map((r) => r.card)).size > n)
-      out.unshift(btn("everyone", "All attack", () => ({ draft: { ...draft, sel: everyone(d.refs, draft.attackTo) } })));
-    return out;
+    const { draft } = c, n = draft.sel.length;
+    return [...declareButtons(of(c)), btn("attack", n ? `Attack (${n})` : "No attack", () => ({ answer: { answer: [...draft.sel] } }), { tone: "primary" })];
   },
-  marks(c, m) {
-    const { d, draft } = c;
-    for (const r of d.refs) m.card(r.card, "option");
-    for (const o of draft.sel) {
-      const r = d.refs[o - 1];
-      if (r) m.card(r.card, "selected");
-    }
-    if (typeof draft.attackTo === "string" && hasSeat(c.f, draft.attackTo)) m.seat(seatId(draft.attackTo), "selected");
-    // (a planeswalker aimed at: gold, as its player's plate would be)
-    if (typeof draft.attackTo === "number") m.card(draft.attackTo as CardId, "selected");
-  },
-  tap(c, at) {
-    const { d, f, draft } = c;
-    if (at.seat !== null) {
-      if (at.seat === f.me || !d.refs.some((r) => (r.to as string | number) === (at.seat as string))) return null;
-      return { draft: { ...draft, attackTo: at.seat } };
-    }
-    const id = at.ids.find((x) => inPlay(f, x) && d.refs.some((r) => r.card === x));
-    if (id === undefined) {
-      const walker = at.ids.find((x) => inPlay(f, x) && d.refs.some((r) => r.to === x));
-      return walker === undefined ? null : { draft: { ...draft, attackTo: walker } };
-    }
-    const sel = toggleAttacker(draft.sel, d.refs, id, draft.attackTo);
-    return sel ? { draft: { ...draft, sel } } : { toast: "It can't attack there" };
-  },
-  drag(c, from, onto) {
-    const { d, f, draft } = c;
-    const id = from.ids.find((x) => inPlay(f, x) && d.refs.some((r) => r.card === x));
-    if (id === undefined || (onto.seat === null && !onto.ids.length)) return {};
-    const to =
-      onto.seat ??
-      onto.ids.map((x) => (d.refs.some((r) => r.to === x) ? x : (cardOf(f, x)?.controller ?? null))).find((x) => x !== null) ??
-      null;
-    const sel = to === null ? null : aim(draft.sel, d.refs, id, to);
-    if (sel === null) return { toast: "It can't attack there" };
-    return { draft: { ...draft, sel, attackTo: typeof to === "string" ? to : draft.attackTo } };
-  },
-  combat(c) {
-    const { d, draft } = c;
-    if (!draft.sel.length) return null;
-    return {
-      attacks: draft.sel.flatMap((o) => {
-        const r = d.refs[o - 1];
-        return r ? [{ attacker: r.card, defender: defenderOf(r.to) }] : [];
-      }),
-      blocks: [],
-    };
-  },
+  marks: (c, m) => declareMarks(of(c), m),
+  tap: (c, at) => declareTap(of(c), at),
+  drag: (c, from, onto) => declareDrag(of(c), from, onto) ?? {},
+  combat: (c) => declareCombat(of(c)),
+  declare: (c) => declareCues(of(c)),
 };

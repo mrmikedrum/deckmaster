@@ -2,6 +2,7 @@
 // (live.js `chooser` with no options).
 import type { NumberDecision } from "../../protocol";
 import { clampStep } from "../interactions/amount";
+import { EMPTY_DRAFT } from "../state";
 import { promptText } from "../text";
 import { chooserPrompt } from "./chooser";
 import { base, btn } from "./kind";
@@ -23,7 +24,7 @@ function stepper(c: Ctx<NumberDecision>): SheetView & { readonly buttons: readon
 
 export const number: Kind<NumberDecision> = {
   ...base<NumberDecision>(),
-  start: (d) => ({ sel: [], holding: null, attackTo: null, value: d.min, mode: "sheet" }),
+  start: (d) => ({ ...EMPTY_DRAFT, value: d.min, mode: "sheet" }),
   words: (c) => ({ headline: promptText(c.d, c.f) }),
   buttons: () => chooserPrompt(),
   ownSheet: (c) => (c.s.chooserClosed ? null : stepper(c)),

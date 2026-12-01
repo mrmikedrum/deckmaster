@@ -30,7 +30,7 @@ const fighter = (o: Partial<CombatFighter> = {}): CombatFighter => ({
   fallen: false,
   damage: 0,
   tapped: false,
-  walker: false,
+  target: false,
   gone: null,
   ...o,
 });
@@ -70,10 +70,8 @@ const view = (source: string, fronts: CombatFront[], o: Partial<BattleView> = {}
   sourceSeat: source,
   outgoing: source === "You",
   choosing: null,
-  aim: null,
-  aimCard: null,
+  plan: false,
   targeting: false,
-  attackableSeats: new Set(),
   stackSeats: new Set(),
   resolved: false,
   fronts,
@@ -116,7 +114,7 @@ function crosses(l: FableLayout): boolean {
 
 describe("the battle focus's layout", () => {
   it("keeps a walker clear of a blocker between two unblocked attackers", () => {
-    const walker = fighter({ walker: true }),
+    const walker = fighter({ target: true }),
       blocker = fighter();
     const l = lay(view("You", [front("Marath", [pair(), pairOf(fighter(), [blocker]), pair()], walker)]));
     const a = boxOf(l, walker),
@@ -138,15 +136,15 @@ describe("the battle focus's layout", () => {
     for (const s of l.strikes) expect(s.pts.at(-1)!.y).toBeLessThan(edge - 4);
   });
 
-  it("leaves eligible creatures on the table and anchors opponent overflow inside the focus", () => {
-    const mine = Array.from({ length: 18 }, () => fighter());
+  it("a plan of my attack: my attackers stand in it, and their overflow is anchored inside the focus", () => {
+    const mine = Array.from({ length: 3 }, () => fighter());
     const theirs = Array.from({ length: 18 }, () => fighter());
     const l = lay(
-      view("You", [], { stage: "attackers", choosing: "attack", sides: [side("You", mine), side("Marath", theirs)] }),
+      view("You", [front("Marath", mine.map((a) => pairOf(a)))], { stage: "attackers", plan: true, sides: [side("You"), side("Marath", theirs)] }),
+      "Marath",
     );
     const stand = l.cards.find((c) => c.role === "stand")!.box;
-    expect(l.cards.some((c) => mine.some((f) => f.id === c.id))).toBe(false);
-    expect(l.piles.some((p) => p.key === "mine")).toBe(false);
+    expect(mine.every((f) => l.cards.some((c) => c.id === f.id && c.role === "attacker"))).toBe(true);
     expect(l.piles.find((p) => p.key === "theirs")?.box.y).toBeGreaterThanOrEqual(stand.y);
   });
 
@@ -179,16 +177,16 @@ describe("the battle focus's layout", () => {
     expect(crosses(l)).toBe(false);
   });
 
-  it("planning my attack: their creatures that may block stand above, tapped ones apart, planeswalkers in the line", () => {
+  it("a plan of my attack: on any opponent's page their creatures that may block stand above, tapped ones apart, what can be attacked in the line", () => {
     const ready = [fighter(), fighter(), fighter()],
       spent = [fighter({ tapped: true })],
-      walker = fighter({ walker: true, stats: "4", power: null });
+      walker = fighter({ target: true, stats: "4", power: null });
     const mine = [fighter(), fighter()];
-    const v = view("You", [], {
-      choosing: "attack",
-      aim: "Atraxa",
+    // (my picks are at Marath; Atraxa's page is hers alone, to weigh)
+    const v = view("You", [front("Marath", mine.map((a) => pairOf(a)))], {
+      plan: true,
       stage: "attackers",
-      sides: [side("You", mine), side("Marath"), side("Atraxa", [...ready, ...spent, walker]), side("Dack")],
+      sides: [side("You"), side("Marath"), side("Atraxa", [...ready, ...spent, walker]), side("Dack")],
     });
     const l = lay(v, "Atraxa");
     expect(
@@ -205,7 +203,7 @@ describe("the battle focus's layout", () => {
     expect(fablePages(v, fableFights(v), ORDER).map((p) => p.seat)).toEqual(["Marath", "Atraxa", "Dack"]);
   });
 
-  it("my attackers keep their slots after declaration; their blockers walk out once", () => {
+  it("my attackers keep their slots from the plan through declaration; their blockers walk out once", () => {
     const mine = [fighter(), fighter(), fighter()],
       theirs = [fighter(), fighter(), fighter()];
     const sides = (others: CombatFighter[]): BattleSide[] => [
@@ -225,7 +223,7 @@ describe("the battle focus's layout", () => {
         ],
         { stage: "attackers", sides: sides(theirs), ...o },
       );
-    const declaring = lay(open({ choosing: "attack", aim: "Marath" }), "Marath");
+    const declaring = lay(open({ plan: true }), "Marath");
     const waiting = lay(open({}));
     const blocked = lay(
       view("You", [front("Marath", [pairOf(mine[0]!, [theirs[1]!]), pairOf(mine[1]!), pairOf(mine[2]!)])], {
@@ -240,7 +238,8 @@ describe("the battle focus's layout", () => {
       ),
     );
     for (const a of mine) {
-      expect(boxOf(declaring, a).y + boxOf(declaring, a).h).toBeLessThan(boxOf(waiting, a).y + boxOf(waiting, a).h);
+      // (a plan shows my picks where they will stand once declared)
+      expect(boxOf(declaring, a)).toEqual(boxOf(waiting, a));
       expect(boxOf(blocked, a)).toEqual(boxOf(waiting, a));
       expect(boxOf(dealt, a)).toEqual(boxOf(waiting, a));
     }
@@ -264,7 +263,7 @@ describe("the battle focus's layout", () => {
   });
 
   it("a planeswalker attacked: aimed at while it stands in their line, opposite its unblocked attackers once blocks are in", () => {
-    const walker = fighter({ walker: true, stats: "4", power: null }),
+    const walker = fighter({ target: true, stats: "4", power: null }),
       a = fighter(),
       b = fighter(),
       blocker = fighter();
