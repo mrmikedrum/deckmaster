@@ -1,7 +1,7 @@
 // Combat facts from Forge and the tallies worn by nameplates when combat is on the table.
 import type { ClashWing, CombatPairs, Defender, TablePlan } from "../layout";
 import { engineCombat } from "../layout";
-import type { CardId } from "../protocol";
+import type { CardId, CombatOutcome } from "../protocol";
 import type { SeatId, TableModel } from "../model";
 import type { SeatPlace } from "../theme";
 import type { PlateTally, PlateView } from "../chrome/view";
@@ -24,23 +24,31 @@ export function toneOf(w: ClashWing, me: SeatId): PlateTally["tone"] {
 /** A defender as a key: "s<seat>" or "c<card>". */
 const defenderKey = (d: Defender): string => ("seat" in d ? `s${d.seat}` : `c${d.card}`);
 
-/** Forge's damage steps and end of combat no longer need a prediction from the attackers' power. */
-const powerPending = (model: TableModel): boolean =>
-  !/^COMBAT_(?:(?:FIRST_STRIKE_)?DAMAGE|END)$/.test(model.phase) && !model.combat?.damage.length;
-
-/**
- * The combat damage dealt in this combat to each defender, by defender key: Forge's facts (the engine's
- * `combat.damage`, after prevention, summed over the damage steps), each hit counted for the defender its source was
- * attacking when it landed, to that defender itself (not to a blocker), whatever the attacks are now.
- */
+/** Damage dealt by Forge to actual targets, including a player hit through a permanent defender. */
 export function combatDamage(model: TableModel): Map<string, number> {
   const out = new Map<string, number>();
   for (const d of model.combat?.damage ?? []) {
-    if (d.defender === null || d.amount <= 0 || defenderKey(d.defender) !== defenderKey(d.target)) continue;
-    const k = defenderKey(d.defender);
+    if (d.amount <= 0) continue;
+    const k = defenderKey(d.target);
     out.set(k, (out.get(k) ?? 0) + d.amount);
   }
   return out;
+}
+
+/** The same Forge result feeds the plate tally, battle seal and battle arrows. */
+export function combatProjection(outcome: CombatOutcome | null) {
+  const players = new Map(outcome?.players.map((p) => [p.player, p.damage]));
+  const hits = new Map<string, number>();
+  for (const hit of outcome?.damage ?? []) {
+    const k = `${hit.source}|${hit.target}`;
+    hits.set(k, (hits.get(k) ?? 0) + hit.amount);
+  }
+  return {
+    players,
+    ifUnblocked: outcome?.ifUnblocked === true,
+    hit: (source: CardId, defender: Defender): number | null =>
+      outcome ? hits.get(`${source}|${"seat" in defender ? defender.seat : defender.card}`) ?? 0 : null,
+  };
 }
 
 /** The attackers Forge says are blocked (its verdict holds when the blockers leave, and drops when an effect unblocks);
@@ -91,30 +99,26 @@ export function combatSightOf(
   return { key, wanted: me !== null && remembered && (blocksIn || blocking), fighting: remembered };
 }
 
-/**
- * The tallies the plates wear: each defending player's summed unblocked power ("−3"), in the wing's tone, while a
- * combat is shown (the clash or the table form); and the attacking player's mark.
- */
+/** Plate figures report damage to each player, using the front to select its colour. */
 export function withTallies(
   plates: readonly PlateView[],
   model: TableModel,
   plan: TablePlan | null,
+  projection: ReturnType<typeof combatProjection>,
 ): readonly PlateView[] {
-  const g = plan?.gathering;
-  // (Once damage is dealt the plaque says what was; the tally, which counts what is coming, gives way.)
-  if (!g || !g.wings.length || !powerPending(model)) return plates;
+  const wings = plan?.gathering?.wings ?? [];
+  if (!wings.length) return plates;
   const me = model.viewer.perspective;
-  const by = new Map<string, { sum: number; tone: PlateTally["tone"]; place: SeatPlace }>();
-  const attacking = new Set(g.wings.map((w) => String(w.attacker)));
-  for (const w of g.wings) {
-    if (!("seat" in w.defender)) continue;
-    const k = String(w.defender.seat),
-      was = by.get(k);
-    by.set(k, { sum: (was?.sum ?? 0) + w.unblocked, tone: toneOf(w, me), place: placeOf(model, w.attacker) });
-  }
+  const attacking = new Set(wings.map((w) => String(w.attacker)));
   return plates.map((p) => {
-    const t = by.get(p.seat);
-    const tally: PlateTally | null = t && t.sum > 0 ? { figure: `−${t.sum}`, tone: t.tone, place: t.place } : null;
+    const wing = wings.find((w) => w.defenderSeat === p.seat);
+    const damage = projection.players.get(p.seat);
+    const tally: PlateTally | null = wing && damage !== undefined ? {
+      figure: String(damage),
+      label: projection.ifUnblocked ? "damage if unblocked" : "projected damage",
+      tone: toneOf(wing, me),
+      place: placeOf(model, wing.attacker),
+    } : null;
     return tally || attacking.has(p.seat) ? { ...p, tally, attacking: attacking.has(p.seat) } : p;
   });
 }

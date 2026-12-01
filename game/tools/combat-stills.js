@@ -405,7 +405,42 @@ const MARATH4 = [[1015, "Dack"], [1064, "Dack"], [1105, "Dack"], [1157, "Dack"]]
 const MY_TWELVE = [1010, 1027, 1057, 1089, 1090, 1092, 1093, 1094, 1095, 1141, 1194, 1195];
 const MARATH_TOKENS = base().view.players.find((p) => p.name === "Marath").battlefield
   .filter((c) => c.name === "Beast" || c.name === "Elemental (Marath)").slice(0, 16).map((c) => c.id);
+// Scripted replies exercise the same two editor states on both sides of a look comparison.
+const previewReply = (available, more = {}) => ({ committable: true, available, costs: [], limited: false, ...more });
+const whatIfAttack = attackDecision();
+whatIfAttack.whatIf = true;
+const attackPicks = Object.fromEntries([[1089], [1089, 1057], [1089, 1057, 1027]].map((cards) => {
+  const picks = cards.map((card) => whatIfAttack.refs.findIndex((r) => r.card === card && r.to === "Marath") + 1);
+  return [picks.join(","), previewReply([], { outcome: {
+    ifUnblocked: true,
+    players: [{ player: "Marath", damage: 2 * cards.length, life: -2 * cards.length, poison: 0 }],
+    damage: cards.map((source) => ({ source, target: "Marath", amount: 2 })),
+    creatures: cards.map((card) => ({ card, died: false, zone: "Battlefield" })),
+    assumptions: ["No new spells or voluntary activations.", "Assumes no blockers."],
+  } })];
+}));
+const menace = blockDecision([[1041, "You"]]);
+menace.whatIf = true;
+const menacePick = menace.refs.findIndex((r) => r.card === 1057) + 1;
+
 const MOMENTS = {
+  "forecast-if-unblocked": {
+    what: "Attack draft, with the damage if unblocked",
+    env: fight({ active: "You", attackers: [], phase: "COMBAT_DECLARE_ATTACKERS", tap: false, decision: whatIfAttack }),
+    previews: { "": previewReply(whatIfAttack.refs.map((_, i) => i + 1)), ...attackPicks },
+    taps: [1089, 1057, 1027],
+  },
+  "forecast-incomplete-menace": {
+    what: "One creature assigned to a menace attacker",
+    env: fight({ active: "Atraxa", attackers: [[1041, "You"]], decision: menace,
+      edit: (_, __, card) => { card(1041).keywords = ["Menace"]; } }),
+    previews: {
+      "": previewReply(menace.refs.map((_, i) => i + 1)),
+      [menacePick]: previewReply(menace.refs.flatMap((_, i) => i + 1 === menacePick ? [] : [i + 1]),
+        { committable: false, reason: "Steel Overseer needs one more blocker." }),
+    },
+    taps: [1057],
+  },
   ...BATTLE_MOMENTS,
   "my-three-defenders": {
     what: "You attack three opponents · four attackers per seat",
@@ -620,7 +655,7 @@ const CARD_SETS = {
 Object.assign(MOMENTS, CARD_SETS);
 
 const fixtureUrl = (name) => `/combat-fixture/${name}.json`;
-const scenarioOf = (m) => ({ catalog: design.catalog, envelopes: m.steps ? [m.steps[0].env] : (m.envs ?? [m.env]) });
+const scenarioOf = (m) => ({ catalog: design.catalog, previews: m.previews, envelopes: m.steps ? [m.steps[0].env] : (m.envs ?? [m.env]) });
 
 async function settle(page) {
   await page.evaluate(() => document.fonts.ready);

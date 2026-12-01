@@ -20,3 +20,6 @@ export { AUTO_PASS_MS } from "./auto";
 export { HAND_PLAY_DY } from "./kinds/play";
 export { cardsWanted } from "./needs";
 export type * from "./types";
+
+export const previewRevision = (s: State): number => open(s).previewRev;
+export const combatOutcome = (s: State) => open(s).preview?.outcome ?? null;

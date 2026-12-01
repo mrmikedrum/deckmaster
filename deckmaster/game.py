@@ -230,6 +230,22 @@ class Table:
                 time.sleep(retry)
                 retry = min(retry * 2, 5)
 
+    def what_if(self, body):
+        """Preview only the decision published to this browser generation."""
+        with self.lock:
+            pending, session = self.snapshot.get("decision"), self.session
+            if (not pending or session is None or self.snapshot.get("gen") != body.get("gen")
+                    or pending.get("id") != body.get("id")):
+                return {"ok": False, "error": "that decision has passed"}
+        picks, revision = body.get("answer"), body.get("revision")
+        if not isinstance(picks, list) or any(type(p) is not int for p in picks) or type(revision) is not int:
+            return {"ok": False, "error": "invalid draft"}
+        try:
+            return engine.request({"cmd": "what_if", "session": session, "id": body["id"],
+                                   "revision": revision, "answer": picks})
+        except Exception as error:
+            return {"ok": False, "error": str(error)}
+
     def answer(self, body):
         """Forward an answer to the pending decision. The reply is the engine's refusal if it comes at once, else
         {ok: true} after 0.6 s (the old client reads only this), with the answer's `attempt` once it is forwarded; the snapshot's `answer` status follows it to the end:
@@ -1195,6 +1211,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(403, {"error": "local cache owner required"})
                 with FILL_LOCK:
                     return self.send(200, {"status": fill_owned_cache()})
+            if url.path == "/api/what-if":
+                return self.send(200, TABLE.what_if(b))
             if url.path == "/api/answer":
                 return self.send(200, TABLE.answer(b))
             if url.path == "/api/override":

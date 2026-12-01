@@ -174,6 +174,11 @@ function route(s: AppState, m: Msg): Step {
   switch (m.t) {
     case "snapshot":
       return snapshot(s, m);
+    case "whatIf": {
+      const tx: Tx = { s, fx: [] };
+      toPlay(tx, { t: "whatIf", at: m.at, revision: m.revision, result: m.result }, m.at);
+      return done(tx);
+    }
     case "answered":
       return answered(s, m);
     case "link": {
@@ -252,6 +257,9 @@ function toPlay(tx: Tx, e: play.Event, at: Ms): void {
 
 function playEffect(tx: Tx, fx: play.Effect, at: Ms, cause: play.Event): void {
   switch (fx.kind) {
+    case "whatIf":
+      tx.fx.push({ kind: "whatIf", epoch: tx.s.epoch, body: fx.body });
+      return;
     case "send": {
       const ledger = openAnswer(tx.s.answer, tx.s.session.stop, fx.token, fx.stop, fx.body, at);
       if (!ledger && cause.t === "snapshot" && tx.s.answer.pending) {

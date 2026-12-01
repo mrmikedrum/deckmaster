@@ -38,7 +38,7 @@ final class Channel {
     static final Object DEFER = new Object();
 
     /** A parked decision and its number: strictly increasing per session, so a client's answer names what it saw. */
-    record Parked(Decision decision, long id, Map<Integer, Map<String, Object>> castCosts) {
+    record Parked(Decision decision, long id, Map<Integer, Map<String, Object>> castCosts, DraftPreview preview) {
     }
 
     private final SynchronousQueue<Object> answers = new SynchronousQueue<>();
@@ -50,13 +50,13 @@ final class Channel {
 
     /** Game thread: publish the decision and park until it is answered; null when handed to the AI. */
     List<Integer> ask(Decision decision) {
-        return ask(decision, Map.of());
+        return ask(decision, Map.of(), null);
     }
 
     @SuppressWarnings("unchecked")
-    List<Integer> ask(Decision decision, Map<Integer, Map<String, Object>> castCosts) {
+    List<Integer> ask(Decision decision, Map<Integer, Map<String, Object>> castCosts, DraftPreview preview) {
         synchronized (this) {
-            pending = new Parked(decision, ++asked, castCosts);
+            pending = new Parked(decision, ++asked, castCosts, preview);
             notifyAll();
         }
         Object answer;
@@ -123,20 +123,18 @@ final class Channel {
 
     /** Server: hand the parked decision to Forge's AI, noting who chose to (the agent, or a model that agreed). */
     void defer(String by, Double confidence) throws InterruptedException {
-        synchronized (this) {
-            this.by = by;
-            this.confidence = confidence;
+        Parked parked = parked();
+        if (parked != null) {
+            answerIf(parked.id(), DEFER, by, confidence);
         }
-        resume(DEFER);
     }
 
     /** Server: release the parked game thread with an answer from the named answerer. */
     void answer(List<Integer> answer, String by, Double confidence) throws InterruptedException {
-        synchronized (this) {
-            this.by = by;
-            this.confidence = confidence;
+        Parked parked = parked();
+        if (parked != null) {
+            answerIf(parked.id(), answer, by, confidence);
         }
-        resume(answer);
     }
 
     /**
@@ -152,6 +150,9 @@ final class Channel {
             }
             if (answer != DEFER) {
                 String problem = pending.decision().check((List<Integer>) answer);
+                if (problem == null && pending.preview() != null && pending.decision().ahead() == null) {
+                    problem = pending.preview().problem((List<Integer>) answer);
+                }
                 if (problem != null) {
                     throw new IllegalArgumentException(problem);
                 }
@@ -161,6 +162,16 @@ final class Channel {
             pending = null;
         }
         answers.put(answer);
+    }
+
+    synchronized Map<String, Object> whatIf(long id, List<Integer> picks) {
+        if (pending == null || pending.id() != id) {
+            throw new IllegalStateException("that decision has passed");
+        }
+        if (pending.preview() == null) {
+            throw new IllegalArgumentException("No preview is available for this decision");
+        }
+        return pending.preview().inspect(picks);
     }
 
     /** Server: release the parked game thread with an answer, or with an Interrupt. */

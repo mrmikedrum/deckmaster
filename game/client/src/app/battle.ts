@@ -4,21 +4,21 @@ import type { CombatPairs, TablePlan } from "../layout";
 import { designUnit } from "../layout";
 import type { BattleSet } from "../layout/focus";
 import type { TableModel } from "../model";
-import { present } from "../play";
+import { combatOutcome, present } from "../play";
 import type { CardId, Decision } from "../protocol";
 import { statInk } from "../theme";
-import { blockedOf, combatDamage } from "./combat";
+import { blockedOf, combatDamage, combatProjection } from "./combat";
 import type { AppState } from "./state";
 
 /** The same fight is read by the chrome's line and by any pile opened from it. */
-export function battleOf(s: AppState): BattleView | null {
+export function battleOf(s: AppState, projection = combatProjection(combatOutcome(s.play))): BattleView | null {
   if (!s.model || !s.focus.combat) return null;
   const { board, controls } = present(s.play);
   const planned = s.focus.layers.some((e) => e.layer === "clash" && e.plan)
     ? { drafting: !!board.declare, targets: board.declare?.targets.cards ?? new Set<CardId>() }
     : null;
   return battleViewOf(s.model, s.plan, s.focus.combat.identity, board.marks.cards,
-    controls.mayAnswer ? s.session.decision : null, controls.prompt?.busy === true, planned);
+    controls.mayAnswer ? s.session.decision : null, controls.prompt?.busy === true, planned, projection);
 }
 
 /** Resolve the open pile by its page and key against the current fight. Plate positions only translate the line. */
@@ -76,6 +76,7 @@ export function battleViewOf(
   busy = false,
   /** Opened as a plan (focus.ts): looked at, never acted in. `drafting`: of my own picks, not yet declared. */
   planned: { readonly drafting: boolean; readonly targets: ReadonlySet<CardId> } | null = null,
+  projection = combatProjection(null),
 ): BattleView | null {
   const damage = model.combat?.damage ?? [];
   const battleKey = `${model.gen}|${model.turn}|${model.combat?.ordinal ?? 0}`;
@@ -176,15 +177,13 @@ export function battleViewOf(
       targetCard = "card" in a.defender ? fighter(a.defender.card) : null;
     const defending =
       "seat" in a.defender ? a.defender.seat : (a.defending ?? model.cards.get(a.defender.card)?.controller);
-    const front = fronts.get(key) ?? {
+    const front: CombatFront & { pairings: CombatPairing[] } = fronts.get(key) ?? {
       key,
       targetSeat: defending ?? null,
       name: defending ? (model.seat(defending)?.name ?? String(defending)) : "Defender",
       seatOrder: model.seats.findIndex((s) => s.id === defending),
       targetCard,
       incoming: defending === model.viewer.perspective,
-      unblocked: 0,
-      dealt: dealt.get(key) ?? 0,
       pairings: [],
     };
     const engineBlocked = model.combat?.attackers.find((x) => x.attacker === a.attacker)?.blocked ?? null;
@@ -231,11 +230,8 @@ export function battleViewOf(
         (d.source === a.attacker && d.defender && keyOf(d.defender) === key && keyOf(d.target) === key ? d.amount : 0),
       0,
     );
-    front.pairings.push({ attacker, blockers, blocked, dealt: through });
-    fronts.set(key, {
-      ...front,
-      unblocked: front.unblocked + (blocked || attacker.gone ? 0 : Math.max(0, attacker.power ?? 0)),
-    });
+    front.pairings.push({ attacker, blockers, blocked, dealt: through, predicted: projection.hit(a.attacker, a.defender) });
+    fronts.set(key, front);
   }
   const choosing = kind;
   if (!fronts.size) return null;
@@ -302,6 +298,8 @@ export function battleViewOf(
     sourceSeat: source ?? null,
     outgoing: source === me,
     resolved: dealing,
+    damageBySeat: dealing ? new Map(model.seats.map((p) => [String(p.id), dealt.get(`s${p.id}`) ?? 0])) : projection.players,
+    ifUnblocked: !dealing && projection.ifUnblocked,
     fronts: [...fronts.values()],
   };
 }

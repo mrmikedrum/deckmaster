@@ -1,6 +1,7 @@
 // The production adapter: GET api/view?v=N long polls (the bridge answers when its version passes N, after 20 s with
 // the same snapshot, or at once when N is ahead of a restarted bridge), answers and requests over POST. Time comes only
 // from platform. The client never resends an answer on its own.
+import { decodeWhatIf } from "../protocol";
 import type { AnswerRequest } from "../protocol";
 import { after, now, Queue } from "../platform";
 import type { Cancel } from "../platform";
@@ -30,6 +31,7 @@ export function longPollTransport(opts: LongPollOptions = {}): Transport {
   let run = 0; // bumps on start and stop: replies to an older run are dropped
   let poll: { id: number; ctrl: AbortController; watchdog: Cancel } | null = null;
   let pollId = 0;
+  let cancelPreview: Cancel | null = null;
   let retry: Cancel | null = null;
   let failures = 0;
   let link: boolean | null = null;
@@ -109,6 +111,8 @@ export function longPollTransport(opts: LongPollOptions = {}): Transport {
     run += 1;
     running = false;
     cancelPoll();
+    cancelPreview?.();
+    cancelPreview = null;
     retry?.();
     retry = null;
     out.clear();
@@ -147,6 +151,20 @@ export function longPollTransport(opts: LongPollOptions = {}): Transport {
           }
         },
       );
+    },
+    whatIf(epoch, body) {
+      note(epoch);
+      const r = run;
+      cancelPreview?.();
+      const ctrl = new AbortController();
+      const later = after(60, () => {
+        const timeout = after(3000, () => ctrl.abort());
+        void request(fetch, "api/what-if", { ...postJson(body), signal: ctrl.signal }).then(
+          (reply) => emit(r, { t: "whatIf", at: now(), epoch, revision: body.revision, result: decodeWhatIf(reply.json, body) }),
+          () => emit(r, { t: "whatIf", at: now(), epoch, revision: body.revision, result: null }),
+        ).finally(timeout);
+      });
+      cancelPreview = () => { later(); ctrl.abort(); };
     },
     newGame(epoch: number, req: NewGameRequest) {
       note(epoch);

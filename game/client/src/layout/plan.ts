@@ -234,7 +234,6 @@ export function planTable(input: TableInput): TablePlan {
       plans: ps,
       projector,
       u,
-      power: (id) => cards.get(id)?.power ?? null,
       twin: (id) => cards.get(id)?.sig ?? String(id),
       ...(input.blocked ? { blocked: input.blocked } : {}),
       tapped: (id) => tapped.has(id),

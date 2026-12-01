@@ -697,11 +697,13 @@ final class Session {
             over = reason;
         }
         checkpoint = null; // a copy of the whole game: let it go with the game
-        if (game != null) {
-            game.setGameOver(GameEndReason.Draw);
-        }
-        if (channel.pending() != null) {
-            channel.resume(new Channel.Interrupt(false));
+        synchronized (channel) {
+            if (game != null) {
+                game.setGameOver(GameEndReason.Draw);
+            }
+            if (channel.pending() != null) {
+                channel.resume(new Channel.Interrupt(false));
+            }
         }
     }
 
@@ -712,6 +714,9 @@ final class Session {
     String override(List<String> args) throws InterruptedException {
         if (channel.pending() == null) {
             throw new IllegalStateException("overrides happen while the game waits for a decision");
+        }
+        if (channel.pending().kind().equals("attack") || channel.pending().kind().equals("block")) {
+            throw new IllegalStateException("finish the combat declaration before changing the game state");
         }
         if (args.isEmpty()) {
             throw new IllegalArgumentException("override what?");

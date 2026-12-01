@@ -16,8 +16,6 @@ export interface GatherInput {
   readonly plans: readonly SeatPlan[];
   readonly projector: Projector;
   readonly u: number;
-  /** A card's current power (null: none known). */
-  readonly power: (id: CardId) => number | null;
   /** A card's look key: unblocked attackers alike in every fact share a column (`twins`). */
   readonly twin?: (id: CardId) => string;
   /** Attackers that have had a blocker this combat (one whose blockers left stays blocked). */
@@ -42,8 +40,6 @@ export interface ClashColumn {
   readonly w: number;
   /** Where the attacker and its blockers meet (the clasp), when blocked. */
   readonly clasp: Point | null;
-  /** The attackers' current power, summed (an unblocked column's figure). */
-  readonly power: number;
   readonly blocked: boolean;
 }
 
@@ -53,8 +49,6 @@ export interface ClashWing {
   readonly defender: Defender;
   /** The player who defends (a planeswalker's controller). */
   readonly defenderSeat: SeatId | null;
-  /** The summed power of its unblocked attackers. */
-  readonly unblocked: number;
   readonly columns: readonly ClashColumn[];
 }
 
@@ -121,17 +115,8 @@ export function gathering(input: GatherInput): Gathering {
       }
   const none: Gathering = { plans: [...plans], wings: [], duels: null };
   if (!units.size) return none;
-  const powerOf = (un: Unit) =>
-    un.members.reduce((t, id) => t + (want.has(id) ? Math.max(0, input.power(id) ?? 0) : 0), 0);
   const blocked = new Set([...(input.blocked ?? []), ...combat.blocks.map((b) => b.attacker)]);
   const wingKey = (from: SeatId, defender: Defender) => `${from}>${defKey(defender)}`;
-  const totals = new Map<string, number>();
-  for (const a of combat.attacks) {
-    const seat = seatOf(a.attacker);
-    if (seat === undefined || blocked.has(a.attacker)) continue;
-    const key = wingKey(seat, a.defender);
-    totals.set(key, (totals.get(key) ?? 0) + Math.max(0, input.power(a.attacker) ?? 0));
-  }
 
   // Formations: one per attacking unit, its blockers' units with it.
   const forms: Formation[] = [];
@@ -206,7 +191,6 @@ export function gathering(input: GatherInput): Gathering {
       attacker: w.fs[0]!.from,
       defender: w.fs[0]!.defender,
       defenderSeat: w.fs[0]!.defSeat,
-      unblocked: totals.get(w.key) ?? 0,
       columns: w.fs.map((f) => ({
         unit: f.ks[0]!.id,
         attackers: f.ks.flatMap((k) => k.members),
@@ -214,7 +198,6 @@ export function gathering(input: GatherInput): Gathering {
         x: 0,
         w: 0,
         clasp: null,
-        power: f.ks.reduce((s, k) => s + powerOf(k), 0),
         blocked: f.blocked,
       })),
     }));

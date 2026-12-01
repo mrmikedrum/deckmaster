@@ -102,6 +102,7 @@ export interface PlateView {
 /** A plate's tally: red at me, gold when my attack is at it, the attacker's ink between opponents. */
 export interface PlateTally {
   readonly figure: string;
+  readonly label: string;
   readonly tone: "danger" | "gold" | "ink";
   /** Whose ink, between opponents: the attacker's place. */
   readonly place: SeatPlace;
@@ -116,7 +117,7 @@ export interface CombatFighter {
   readonly image: string | null;
   readonly stats: string | null;
   readonly statInk?: string;
-  /** Current power, for arrow figures; null for a planeswalker. */
+  /** Current power shown on the card; null for a planeswalker. */
   readonly power: number | null;
   readonly keywords: readonly string[];
   readonly mark: string | null;
@@ -153,6 +154,7 @@ export interface CombatPairing {
   readonly attacker: CombatFighter;
   readonly blockers: readonly CombatFighter[];
   readonly blocked: boolean;
+  readonly predicted: number | null;
   readonly dealt: number;
 }
 
@@ -163,8 +165,6 @@ export interface CombatFront {
   readonly key: string;
   readonly targetCard: CombatFighter | null;
   readonly incoming: boolean;
-  readonly unblocked: number;
-  readonly dealt: number;
   readonly pairings: readonly CombatPairing[];
 }
 
@@ -172,6 +172,8 @@ export interface BattleView {
   readonly sourceSeat: string | null;
   readonly outgoing: boolean;
   readonly resolved: boolean;
+  readonly damageBySeat: ReadonlyMap<string, number>;
+  readonly ifUnblocked: boolean;
   readonly fronts: readonly CombatFront[];
   /** The fable focus: this combat's key (its tab is forgotten with it), where the attacker sits among the seats, the
    *  decision of mine it is up for, and my creatures that decision still offers. */

@@ -26,13 +26,13 @@ export type DecisionKey = string & v.Brand<"DecisionKey">;
 const int = v.pipe(v.number(), v.integer());
 const count = v.pipe(v.number(), v.integer(), v.minValue(0));
 const flag = v.optional(v.boolean(), false);
-const cardId = v.pipe(v.number(), v.integer(), v.brand("CardId"));
+export const cardId = v.pipe(v.number(), v.integer(), v.brand("CardId"));
 const stackId = v.pipe(v.number(), v.integer(), v.brand("StackId"));
 const playerName = v.pipe(v.string(), v.brand("PlayerName"));
 const decisionKeyText = v.pipe(v.string(), v.brand("DecisionKey"));
-const decisionId = v.pipe(v.number(), v.integer(), v.minValue(1), v.brand("DecisionId"));
+export const decisionId = v.pipe(v.number(), v.integer(), v.minValue(1), v.brand("DecisionId"));
 /** A card or a player: targets, defenders. Numbers are card ids, strings player names. */
-const cardOrPlayer = v.union([cardId, playerName]);
+export const cardOrPlayer = v.union([cardId, playerName]);
 // The identity comparison follows these schema types, so an id-looking count or
 // a player's name never becomes a card reference.
 const cardIdKey = v.pipe(v.string(), v.regex(/^-?\d+$/), v.brand("CardIdKey"));
@@ -216,6 +216,7 @@ export const BlockRefSchema = v.object({ card: cardId, blocks: cardId });
 
 const common = {
   id: decisionId,
+  whatIf: v.optional(v.boolean()),
   /** turnLabel() when asked: "T3 main1" or "T3 Dack main1". */
   turn: v.string(),
   prompt: v.optional(v.string(), ""),

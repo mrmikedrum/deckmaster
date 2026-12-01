@@ -53,6 +53,16 @@ final class SeededRandom extends Random {
         return source;
     }
 
+    static <T> T isolated(Supplier<T> run) {
+        Source previous = LOCAL.get();
+        seed(0);
+        try {
+            return run.get();
+        } finally {
+            LOCAL.set(previous);
+        }
+    }
+
     /** Run Forge's AI weighing a choice: its random draws leave the game's own sequence alone. */
     static <T> T thinking(Supplier<T> ai) {
         Source source = LOCAL.get();

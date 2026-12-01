@@ -1,0 +1,225 @@
+"""Combat draft validation and forecasts through a real Forge table."""
+import socket
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from pathlib import Path
+
+from deckmaster import engine
+from tests.protocol_capture import table_engine
+
+SEATS = ("You", "Opponent")
+
+
+class CombatTable:
+    def __init__(self, port, names):
+        seats = [dict(name=name, commanders=["Marath, Will of the Wild"], main=[[99, "Forest"]],
+                      watch=True, seed=119 + i) for i, name in enumerate(names)]
+        self.sessions = engine.request(dict(cmd="table", people=0, port=port, seats=seats))["seats"]
+        self.pool = ThreadPoolExecutor(max_workers=len(names) * 2)
+        self.answers = []
+        self.last = {}
+        self.revision = 0
+
+    def run(self, who, cmd, **args):
+        return engine.request(dict(cmd=cmd, session=self.sessions[who], **args))
+
+    def stop(self):
+        engine.request({"cmd": "table_end"})
+        self.pool.shutdown()
+        for answer in self.answers:
+            answer.result()
+
+    def decision(self):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            for who in self.sessions:
+                try:
+                    reply = self.run(who, "view")
+                except engine.EngineError as error:
+                    if "PhaseHandler.getTurn()" not in str(error):
+                        raise
+                    continue
+                decision = reply.get("decision")
+                if decision and decision["id"] != self.last.get(who):
+                    return who, decision, reply["view"]
+            time.sleep(0.01)
+        raise AssertionError("no new decision at the table")
+
+    def answer(self, who, decision, answer):
+        self.last[who] = decision["id"]
+        self.answers.append(self.pool.submit(self.run, who, "answer", id=decision["id"], answer=answer))
+
+    def advance(self, condition, otherwise=None):
+        for _ in range(80):
+            who, d, view = self.decision()
+            if condition(who, d, view):
+                return who, d, view
+            picks = otherwise(who, d, view) if otherwise else None
+            self.answer(who, d, picks if picks is not None else self.default(d))
+        raise AssertionError("the table did not reach the intended combat decision")
+
+    @staticmethod
+    def default(d):
+        return [1] if d["kind"] == "play" else list(range(1, d["min"] + 1))
+
+    def draft(self, who, decision, picks):
+        self.revision += 1
+        result = self.run(who, "what_if", id=decision["id"], revision=self.revision, answer=picks)
+        assert result["revision"] == self.revision and result["id"] == decision["id"]
+        return result
+
+    def setup(self, armies):
+        who, _, _ = self.advance(lambda who, d, view: d["kind"] == "play" and view["phase"] == "MAIN1")
+        for seat, cards in armies.items():
+            for name in cards:
+                self.run(who, "override", args=["create", name, "battlefield", seat])
+        return who
+
+    @staticmethod
+    def cards(view):
+        return {(p["name"], c["name"]): c["id"] for p in view["players"] for c in p["battlefield"]}
+
+    def attack(self, attackers=()):
+        who, d, view = self.advance(lambda who, d, _: who == "You" and d["kind"] == "attack")
+        cards = self.cards(view)
+        picks = [d["refs"].index(dict(card=cards[("You", c)], to="Opponent")) + 1 for c in attackers]
+        return who, d, view, picks
+
+    def blocks(self, attackers):
+        who, d, _, picks = self.attack(attackers)
+        self.answer(who, d, picks)
+        return self.advance(lambda who, d, _: who == "Opponent" and d["kind"] == "block")
+
+    @staticmethod
+    def block_pairs(decision, view, *pairs):
+        cards = CombatTable.cards(view)
+        return [decision["refs"].index(dict(card=cards[("Opponent", b)], blocks=cards[("You", a)])) + 1 for b, a in pairs]
+
+
+@contextmanager
+def scenario(names=SEATS):
+    with socket.socket() as port:
+        port.bind(("127.0.0.1", 0))
+        available = port.getsockname()[1]
+    table = CombatTable(available, names)
+    try:
+        yield table
+    finally:
+        table.stop()
+
+
+def player(outcome, name):
+    return next(p for p in outcome["players"] if p["player"] == name)
+
+
+@unittest.skipUnless(engine.FORGE_BUILD.exists(), "requires installed Forge")
+class CombatWhatIfTest(unittest.TestCase):
+    def test_palace_guard_blocks_two_and_masako_allows_tapped_blocker(self):
+        with table_engine(), scenario() as table:
+            table.setup({"You": ["Savannah Lions", "Elite Vanguard"],
+                               "Opponent": ["Palace Guard", "Masako the Humorless"]})
+            # Tap after the defender's untap step so the declaration sees a tapped Palace Guard.
+            table.advance(lambda who, d, view: who == "You" and view["turn"] >= 3
+                                    and d["kind"] == "play" and view["phase"] == "MAIN1")
+            table.run("You", "override", args=["tap", "Palace Guard"])
+            who, d, view = table.blocks(["Savannah Lions", "Elite Vanguard"])
+            first, second = table.block_pairs(d, view, ("Palace Guard", "Savannah Lions"), ("Palace Guard", "Elite Vanguard"))
+            self.assertIn(second, table.draft(who, d, [first])["available"])
+            preview = table.draft(who, d, [first, second])
+            self.assertTrue(preview["committable"], preview)
+            out = preview["outcome"]
+            self.assertEqual(player(out, "Opponent")["damage"], 0)
+            deaths = {c["card"] for c in out["creatures"] if c["died"]}
+            self.assertEqual(len(deaths), 2)
+            self.assertIn(table.cards(view)[("Opponent", "Palace Guard")], deaths)
+            table.answer(who, d, [first, second])
+            _, _, later = table.advance(lambda who, d, view: view["phase"] == "MAIN2" and view["active"] == "You")
+            combatants = {c["id"] for p in later["players"] for c in p.get("graveyard", [])}
+            self.assertTrue(deaths <= combatants)
+
+    def test_menace_is_incomplete_and_refusal_preserves_decision_and_record(self):
+        with table_engine(), scenario() as table:
+            table.setup({"You": ["Boggart Brute"], "Opponent": ["Silvercoat Lion", "Elite Vanguard"]})
+            who, d, view = table.blocks(["Boggart Brute"])
+            first, second = table.block_pairs(d, view, ("Silvercoat Lion", "Boggart Brute"), ("Elite Vanguard", "Boggart Brute"))
+            path = Path(table.run(who, "decision")["records"])
+            baseline = path.read_bytes()
+            empty = table.draft(who, d, [])
+            self.assertEqual(set(empty["available"]), {first, second})
+            half = table.draft(who, d, [first])
+            self.assertFalse(half["committable"])
+            self.assertIn("one more blocker", half["reason"])
+            self.assertEqual(half["available"], [second])
+            with self.assertRaisesRegex(engine.EngineError, "one more blocker"):
+                table.run(who, "answer", id=d["id"], answer=[first])
+            self.assertEqual(table.run(who, "view")["decision"]["id"], d["id"])
+            self.assertEqual(path.read_bytes(), baseline)
+            self.assertTrue(table.draft(who, d, [first, second])["committable"])
+
+    def test_lure_requirement_comes_from_forge(self):
+        with table_engine(), scenario() as table:
+            table.setup({"You": ["Taunting Elf"], "Opponent": ["Silvercoat Lion", "Elite Vanguard"]})
+            who, d, _ = table.blocks(["Taunting Elf"])
+            empty = table.draft(who, d, [])
+            self.assertFalse(empty["committable"])
+            self.assertIn("must block", empty["reason"])
+            self.assertEqual(empty["available"], [1, 2])
+            self.assertTrue(table.draft(who, d, [1, 2])["committable"])
+
+    def test_double_strike_lifelink_and_poison_are_separate_from_life(self):
+        with table_engine(), scenario() as table:
+            table.setup({"You": ["Fencing Ace", "Knight of Meadowgrain", "Glistener Elf"]})
+            who, d, _, picks = table.attack(["Fencing Ace", "Knight of Meadowgrain", "Glistener Elf"])
+            preview = table.draft(who, d, picks)
+            self.assertTrue(preview["committable"])
+            out = preview["outcome"]
+            self.assertTrue(out["ifUnblocked"])
+            self.assertEqual(player(out, "You")["life"], 2)
+            self.assertEqual(player(out, "Opponent"), dict(player="Opponent", damage=5, life=-4, poison=1))
+
+    def test_first_strike_kills_before_regular_damage(self):
+        with table_engine(), scenario() as table:
+            table.setup({"You": ["Knight of Meadowgrain"], "Opponent": ["Silvercoat Lion"]})
+            who, d, view = table.blocks(["Knight of Meadowgrain"])
+            picks = table.block_pairs(d, view, ("Silvercoat Lion", "Knight of Meadowgrain"))
+            reply = table.draft(who, d, picks)
+            self.assertIn("outcome", reply, (reply, engine.LOG.read_text()[-2600:]))
+            out = reply["outcome"]
+            dead = [p["card"] for p in out["creatures"] if p["died"]]
+            self.assertEqual(dead, [table.cards(view)[("Opponent", "Silvercoat Lion")]])
+            self.assertEqual(player(out, "You")["life"], 2)
+
+    def test_persistent_prevention_is_included(self):
+        with table_engine(), scenario() as table:
+            table.setup({"You": ["Fencing Ace", "Forest"], "Opponent": []})
+            who, d, _ = table.advance(lambda who, d, view: who == "You" and view["turn"] >= 3
+                                      and d["kind"] == "play" and view["phase"] == "MAIN1")
+            table.run(who, "override", args=["create", "Fog", "hand"])
+            who, d, _ = table.decision()
+            fog = next(i for i, label in enumerate(d["options"], 1) if label.startswith("Fog"))
+            table.answer(who, d, [fog])
+            who, d, _, picks = table.attack(["Fencing Ace"])
+            out = table.draft(who, d, picks)["outcome"]
+            self.assertEqual(player(out, "Opponent")["damage"], 0)
+
+    def test_deathtouch_trample_uses_lethal_one(self):
+        with table_engine(), scenario() as table:
+            table.setup({"You": ["Garruk's Companion", "Bow of Nylea"], "Opponent": ["Hill Giant"]})
+            who, d, view = table.blocks(["Garruk's Companion"])
+            picks = table.block_pairs(d, view, ("Hill Giant", "Garruk's Companion"))
+            out = table.draft(who, d, picks)["outcome"]
+            self.assertEqual(player(out, "Opponent")["damage"], 2)
+            self.assertEqual(sum(c["died"] for c in out["creatures"]), 2)
+
+    def test_required_attack_is_refused_without_ai_substitution(self):
+        with table_engine(), scenario() as table:
+            table.setup({"You": ["Juggernaut"]})
+            who, d, _, picks = table.attack(["Juggernaut"])
+            preview = table.draft(who, d, [])
+            self.assertFalse(preview["committable"])
+            self.assertEqual(preview["available"], picks)
+            with self.assertRaisesRegex(engine.EngineError, "attack requirements"):
+                table.run(who, "answer", id=d["id"], answer=[])
+            self.assertEqual(table.run(who, "view")["decision"]["id"], d["id"])

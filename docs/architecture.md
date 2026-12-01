@@ -56,10 +56,10 @@ In manual mode, the agent decides:
   from a short list, and two-way choices such as heads or tails;
 - `order`: simultaneous triggers, and cards going back to the library;
 - `attack`: attackers, each with a defender;
-- `block`: blockers, each with the attacker it blocks (at a table).
+- `block`: blocker–attacker pairs (at a table). A blocker can occur in several pairs when Forge allows it.
 
-Attacks and blocks the rules refuse (goaded creatures kept home, a menace creature blocked by one) go to
-Forge's AI, on the record: Forge would otherwise ask again for ever.
+Forge validates an attack or block as a whole before the channel accepts the answer. The parked decision stays open
+with the reason if validation fails. Choosing Auto delegates explicitly and records Forge's answer.
 
 Every decision passes through one method (`ManualController.decide`), whoever answers it, and is logged with
 its options and answer: the agent's, a forced one, Forge's AI's (`by: ai`, including the ones the agent hands
@@ -358,6 +358,27 @@ the game, and needs no record of the other players' decisions, which is what mak
 table where people play. A copy that fails costs that stop its lookahead, never the game: its forks are refused
 with the error. `bench/fidelity.py --forks copy` and `bench/table_fidelity.py` measure it.
 
+### Combat what-if
+
+A parked decision can attach a draft validator and preview. Attacks, blocks, and the attack editor at beginning
+of combat use it. Forge's pair and whole-declaration checks evaluate a scratch combat. An offered addition
+has a verified path to a complete declaration. The search is bounded, so a difficult board can withhold
+unverified pairs. Removing a pair is always an edit. Attack planning uses Forge's candidate refs and gates
+Declare on whole-set validation.
+
+An accepted draft can run on a disposable `GameCopier` copy of the parked position, with a separate random
+sample and no session recorder. The copy enters Forge's declaration pipeline (at the current defender for
+blocks), then runs both damage steps, resolving triggers and state-based actions. The forecast assumes no
+new spells or voluntary activations. Forge chooses damage assignment, trigger options and required payments.
+An attack forecast assumes no blockers. A block forecast keeps earlier declarations and lets Forge choose
+for later defenders when they are required to block. Costs are reported as Forge quotes and checked on the
+copy when present. The live phase still owns payment and any choices it exposes.
+
+The response contains combat damage by actual target, net life and poison change, and combatants' death
+and final zone. It carries card ids in place of names, redacts hidden destination zones, and withholds
+forecasts that encounter a hidden-zone move or reveal. Copy or simulation failure leaves the forecast blank.
+A browser uses one projection for its nameplates and battle focus. Neither estimates damage from power.
+
 ## Tables: agents playing with people
 
 `deckmaster table DECK[,PLAN[,PILOT]]... --people N` hosts a Commander game over Forge's network play: one agent
@@ -479,6 +500,13 @@ engine to them. The rules:
   (`protocol/key.ts`); it is not unique (the same question asked twice shares a key), which is why the id is the
   guard. Each game's watcher reads its own seat's session and publishes a view only while its gen is the newest, so
   a late view from the last game never replaces the next one's snapshot.
+- **What-if** (`POST /api/what-if`): `{gen, id, revision, answer: [1-based option numbers]}` for a decision
+  with `whatIf: true` (a merged play stop uses its `ahead.refs` indices). The bridge guards the generation and
+  decision id before forwarding `what_if` to the parked engine session. The reply echoes `id` and `revision`
+  and includes `committable`, an optional player-facing `reason`, `available` additions, `costs`, and `limited`
+  when completion search reached its budget. An optional `outcome` has `ifUnblocked`, `players` (damage and
+  signed life/poison deltas), `creatures` (id, died, final zone), individual `damage` and `assumptions`.
+  The browser debounces edits by 60 ms and drops stale replies. The engine caches up to 32 drafts per stop.
 - **Answer status**: every snapshot carries `answer`, null or `{key, id, attempt, state, error?}` for the last answer
   forwarded: `working` while the engine plays on to the next decision, then `applied`, or `refused` with the engine's
   reason. A second answer in the same game while an answer is still working is refused ("an answer is already being

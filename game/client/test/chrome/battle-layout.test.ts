@@ -39,6 +39,7 @@ const pairOf = (attacker: CombatFighter, blockers: CombatFighter[] = [], dealt =
   attacker,
   blockers,
   blocked: blockers.length > 0,
+  predicted: null,
   dealt,
 });
 const pair = (blockers = 0, o: Partial<CombatFighter> = {}, dealt = 0): CombatPairing =>
@@ -55,8 +56,6 @@ function front(seat: string, pairings: CombatPairing[], walker: CombatFighter | 
     name: seat,
     targetCard: walker,
     incoming: seat === "You",
-    unblocked: pairings.reduce((n, p) => n + (p.blocked ? 0 : (p.attacker.power ?? 0)), 0),
-    dealt: 0,
     pairings,
   };
 }
@@ -75,6 +74,8 @@ const view = (source: string, fronts: CombatFront[], o: Partial<BattleView> = {}
   targeting: false,
   stackSeats: new Set(),
   resolved: false,
+  damageBySeat: new Map(),
+  ifUnblocked: false,
   fronts,
   stage: "blockers",
   sides: ORDER.map((s) => side(s)),
@@ -125,9 +126,9 @@ describe("the battle focus's layout", () => {
   });
 
   it("shows zero damage dealt instead of expected power", () => {
-    const v = view("Atraxa", [front("You", [pair()])], { resolved: true, stage: "damage" });
+    const v = view("Atraxa", [front("You", [pair()])], { resolved: true, stage: "damage", damageBySeat: new Map([["You", 0]]) });
     expect(lay(v).strikes[0]?.figure).toMatchObject({ dealt: true, n: 0 });
-    expect(fableStateOf(v, ORDER, null).tabs.get("You")?.seal).toEqual({ dealt: true, n: 0 });
+    expect(fableStateOf(v, ORDER, null).tabs.get("You")?.seal).toEqual({ dealt: true, n: 0, ifUnblocked: false });
   });
 
   it("ends incoming unblocked and possible trample marks before the lower card row", () => {
@@ -276,7 +277,7 @@ describe("the battle focus's layout", () => {
     expect(raised.strikes.every((s) => s.aimed?.id === walker.id)).toBe(true);
     expect(raised.cards.find((c) => c.id === walker.id)?.role).toBe("walker");
     const set = lay(view("You", [front("Atraxa", [pairOf(a, [blocker]), pairOf(b)], walker)]));
-    const open = set.strikes.find((s) => s.figure)!,
+    const open = set.strikes.find((s) => !s.shield)!,
       tip = open.pts[open.pts.length - 1]!,
       at = boxOf(set, walker);
     expect(Math.abs(tip.x - middle(at).x)).toBeLessThan(1);
@@ -347,13 +348,13 @@ describe("the battle focus's layout", () => {
     const v = view("Marath", [
       front("You", [
         ...Array.from({ length: 4 }, () => pair(1, token)),
-        ...Array.from({ length: 12 }, () => pair(0, token)),
+        ...Array.from({ length: 12 }, () => ({ ...pair(0, token), predicted: 5 })),
       ]),
     ]);
     const l = lay(v);
     const attackers = l.cards.filter((c) => c.role === "attacker");
     expect(attackers.map((c) => c.copies.length)).toEqual([1, 1, 1, 1, 12]);
-    expect(l.strikes.find((a) => a.figure)?.figure?.n).toBe(48);
+    expect(l.strikes.find((a) => a.figure)?.figure?.n).toBe(60);
     for (const c of l.cards)
       expect(c.box.x >= 0 && c.box.x + c.box.w <= ROOM.vw && c.box.y + c.box.h <= ROOM.vh - 228).toBe(true);
   });

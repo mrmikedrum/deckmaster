@@ -24,7 +24,7 @@ export const attack: Kind<AttackDecision> = {
   },
   buttons(c) {
     const { draft } = c, n = draft.sel.length;
-    return [...declareButtons(of(c)), btn("attack", n ? `Attack (${n})` : "No attack", () => ({ answer: { answer: [...draft.sel] } }), { tone: "primary" })];
+    return [...declareButtons(of(c)), btn("attack", n ? `Attack (${n})` : "No attack", () => ({ answer: { answer: [...draft.sel] } }), { tone: "primary", enabled: !c.d.whatIf || c.s.preview?.committable === true })];
   },
   marks: (c, m) => declareMarks(of(c), m),
   tap: (c, at) => declareTap(of(c), at),

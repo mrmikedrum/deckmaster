@@ -16,6 +16,15 @@ sharpness on the iPad. The policy stage (grouping, ranking, order) stays swappab
 separate repository, is expected to replace the heuristic policies behind the same contract, and the row-break rules
 (`arrange/breaks.ts`) stay after it.
 
+## Forge-owned game choices
+
+- Bring the per-creature combat forecast into the full-card blocker focus, with explicit outcomes and
+  assumptions. Extend coverage to priority and damage-assignment choices in combat.
+- Drive stated-attack reconfirmation from engine state and use stable follow-up option identity. Expose
+  conditional combat payments where the player can choose how to pay.
+- Consolidate targeting and casting/payment in Forge so partial selections and mana sequences use its rules.
+- Use Forge's Commander conformance checks on resolved decks.
+
 ## Browser target handoff
 
 A verified controller fix clears AI-preset targets before a browser-owned cast/activation asks for targets.

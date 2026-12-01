@@ -41,7 +41,7 @@ KNOWN_OPTIONAL = {
     "player": {"poison", "monarch", "lost", "commanderDamage", "hand", "handCount"},
     "stack": {"source", "controller", "targets", "modes", "x", "abilityTargets"},
     "view": {"active", "priority", "combat", "over"},
-    "decision": {"ahead", "details", "refs"},
+    "decision": {"ahead", "details", "refs", "whatIf"},
     "log": {"card"},
     "attacker": {"defender", "defending", "blocked"},
     # The combat facts are newer than the checked-in envelopes.

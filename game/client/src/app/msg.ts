@@ -78,6 +78,7 @@ export function rankOf(m: Msg): number {
     case "motion":
       return 1;
     case "snapshot":
+    case "whatIf":
     case "answered":
     case "link":
     case "art":

@@ -114,7 +114,7 @@ export const play: Kind<PlayDecision> = {
     if (x) {
       const n = draft.sel.length, plays = opts.length ? [btn("plays", `All plays (${opts.length})`, () => asked(c, offer(opts, "Everything you can play", null, false)), { role: "choice" as const })] : [];
       // "Attack (n)" and "No attack" state the attack and pass this stop for it: its decision is answered when it comes.
-      const go = (label: string): Btn => btn("attack", label, () => ({ stateAttack: true, answer: { answer: [1] }, stated: true }), { tone: "primary", enabled: n > 0 || !draft.held.length });
+      const go = (label: string): Btn => btn("attack", label, () => ({ stateAttack: true, answer: { answer: [1] }, stated: true }), { tone: "primary", enabled: (n > 0 || !draft.held.length) && (!c.d.whatIf || c.s.preview?.committable === true) });
       if (!drafting(c)) return [...declareButtons(x), ...plays, go("No attack")];
       return [...declareButtons(x), go(n ? `Attack (${n})` : "Attack")];
     }

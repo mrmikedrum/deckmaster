@@ -1,3 +1,4 @@
+import { decodeWhatIf } from "../protocol";
 // The scripted adapter, for Vitest, the workbench and recordings: the script pushes bridge envelopes and replies, and
 // every event (answer outcomes included) is delivered inside a drain, never through fetch, so no microtask decides
 // what a frame shows. Snapshots go through the same feed as the long poll's (decode, continuity, epochs, acks): one
@@ -37,6 +38,8 @@ export interface ScriptedTransport extends Transport {
 }
 
 export interface ScriptedOptions {
+  /** Recorded preview replies keyed by the picked option numbers joined by commas. */
+  readonly previews?: Readonly<Record<string, unknown>>;
   /** The clock events are stamped with (a test's virtual clock). */
   readonly clock: () => Ms;
   /** Answer every sent answer with this at once (the workbench); undefined leaves replies to the script. */
@@ -99,6 +102,11 @@ export function scriptedTransport(opts: ScriptedOptions): ScriptedTransport {
       feed.note(epoch);
       answers.push({ token, epoch, body, at: opts.clock() });
       if (opts.autoReply) emit({ t: "answered", ...base(), epoch, token, outcome: opts.autoReply });
+    },
+    whatIf(epoch, body) {
+      const recorded = opts.previews?.[body.answer.join(",")];
+      const json = recorded && typeof recorded === "object" ? { ...recorded, ok: true, id: body.id, revision: body.revision } : null;
+      emit({ t: "whatIf", ...base(), epoch, revision: body.revision, result: decodeWhatIf(json, body) });
     },
     newGame(epoch, req) {
       feed.note(epoch);

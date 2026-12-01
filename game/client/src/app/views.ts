@@ -15,7 +15,7 @@ import { chipViewsOf, handSheetOf, inspectorOf, menuOf, mulliganOf, siftViewOf, 
 import { sceneHas } from "./moments";
 import { offersNewGame, waitingLine } from "./readout";
 import type { AppState } from "./state";
-import { withTallies } from "./combat";
+import { combatProjection, withTallies } from "./combat";
 import { battleOf } from "./battle";
 import { settlingOf } from "./update";
 
@@ -167,7 +167,8 @@ export function chromeView(s: AppState, scene: SceneReport | null = null, measur
   const sheet = sheetFocusOf(tableTop(f));
   const watch = narrative.watching(n, model, settlingOf(s));
   const table = tableTop(f);
-  const battle = battleOf(s);
+  const projection = combatProjection(play.combatOutcome(s.play));
+  const battle = battleOf(s, projection);
   const battleUp = table?.layer === "clash" || (table?.layer === "stack" && isOpen(f, "clash"));
   const participants = table?.layer !== "stack" ? null : new Set(model?.stack.flatMap((item) => [
     item.controller, ...item.targets.map((t) => "seat" in t ? t.seat : model.cards.get(t.card)?.controller),
@@ -206,7 +207,7 @@ export function chromeView(s: AppState, scene: SceneReport | null = null, measur
     recap: model ? narrative.recapView(n) : null,
     watch,
     restore: model ? restoreOf(s, model, watch !== null) : null,
-    plates: (model && !battleUp ? withTallies(plates, model, s.plan) : plates).map((p) => ({
+    plates: (model && !battleUp ? withTallies(plates, model, s.plan, projection) : plates).map((p) => ({
       ...p, quiet: !p.mine && !p.out && !battleUp && !p.ring &&
         (participants ? !participants.has(p.seat) : focusSeat != null && focusSeat !== p.seat),
     })),

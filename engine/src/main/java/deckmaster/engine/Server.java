@@ -221,6 +221,16 @@ public final class Server {
         switch (cmd) {
             case "decision":
                 return progress(session);
+            case "what_if": {
+                List<Integer> picks = new ArrayList<>();
+                request.getAsJsonArray("answer").forEach(e -> picks.add(e.getAsInt()));
+                long id = request.get("id").getAsLong();
+                Map<String, Object> reply = ok();
+                reply.putAll(session.channel.whatIf(id, picks));
+                reply.put("id", id);
+                reply.put("revision", request.get("revision").getAsLong());
+                return reply;
+            }
             case "answer": {
                 String by = request.has("by") ? request.get("by").getAsString() : "agent";
                 Double confidence = request.has("p") ? request.get("p").getAsDouble() : null;
@@ -284,13 +294,18 @@ public final class Server {
             }
             case "restore":
                 session.channel.await(WAIT_MILLIS);
-                session.restore(request.get("name").getAsString());
+                synchronized (session.channel) {
+                    session.restore(request.get("name").getAsString());
+                }
                 return progress(session);
             case "override": {
                 session.channel.await(WAIT_MILLIS);
                 List<String> args = new ArrayList<>();
                 request.getAsJsonArray("args").forEach(e -> args.add(e.getAsString()));
-                String result = session.override(args);
+                String result;
+                synchronized (session.channel) {
+                    result = session.override(args);
+                }
                 Map<String, Object> reply = progress(session);
                 reply.put("result", result);
                 return reply;
@@ -522,6 +537,9 @@ public final class Server {
     private static JsonObject numbered(Channel.Parked parked) {
         JsonObject json = GSON.toJsonTree(parked.decision()).getAsJsonObject();
         json.addProperty("id", parked.id());
+        if (parked.preview() != null) {
+            json.addProperty("whatIf", true);
+        }
         return json;
     }
 }

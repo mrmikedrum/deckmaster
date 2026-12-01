@@ -1787,10 +1787,11 @@
     outline-offset: 3px;
   }
 
-  /* A plate's tally in a combat: the unblocked power coming at the seat, hung from its life toward the table (below an
-     opponent's, above mine) with a notch pointing at the life, a debit against it: red at me, gold when my attack is at
-     it, the attacker's ink between opponents. It hangs clear of the plate, so the plate never changes size. The
-     attacking seat's plate wears a thin rule in its ink. */
+  /* Forge's damage forecast hangs clear of the plate so the plate keeps its size. */
+  .tally small, .fight-seal small {
+    font: 600 calc(11 * var(--u)) var(--ui);
+    white-space: nowrap;
+  }
   .l-plate .life {
     position: relative;
   }

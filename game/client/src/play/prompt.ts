@@ -59,6 +59,7 @@ export function promptOf(s: S): PromptOf | null {
 
   const opts = c.d.kind === "play" ? playOptions(c.d) : [];
   const bs: Btn[] = [...kind.buttons(c)];
+  if (s.previewFailed) bs.unshift(btn("retry-preview", "Retry preview", () => ({})));
   if (c.d.kind === "play" && s.auto && !opts.length) {
     const pass = bs.findIndex((b) => b.role === "pass");
     if (pass >= 0) bs[pass] = { ...bs[pass]!, countdown: true };
@@ -73,7 +74,12 @@ export function promptOf(s: S): PromptOf | null {
     ...ask,
     headline: words.headline,
     hint: words.hint ?? null,
-    note: words.note ?? null,
+    note: [
+      words.note,
+      s.previewFailed ? "Combat validation is unavailable" : s.preview?.reason,
+      s.preview?.limited ? "Some choices could not be verified" : null,
+      ...(s.preview?.costs ?? []),
+    ].filter(Boolean).join(" · ") || null,
     context: context(c.d, f) || null, // the chrome shows the stack summary in its place while the stack layer is up
     buttons: bs,
     countdown: s.auto ? { from: s.auto.from, ms: s.auto.ms } : null,

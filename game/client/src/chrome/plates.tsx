@@ -21,7 +21,7 @@ export interface PlateFight {
   readonly role: "attacker" | "defender" | "out";
   readonly shown: boolean;
   readonly switchable: boolean;
-  readonly seal: { readonly n: number; readonly dealt: boolean } | null;
+  readonly seal: { readonly n: number; readonly dealt: boolean; readonly ifUnblocked: boolean } | null;
 }
 
 /** A seat glyph (theme's SEAT_GLYPHS): ink on a 24 box, the same on the plate and in its focus; struck through when the
@@ -131,7 +131,7 @@ export function Plates({ plates, open, inert, send, fight, onTab }: { plates: re
         // A nameplate also turns to its opponent’s page during combat.
         const tab = fight?.get(p.seat) ?? null;
         const fighting = tab ? [tab.role === "out" && !p.mine ? "fight-out" : "", tab.role === "defender" ? "fight-tab" : "", tab.shown ? "fight-shown" : "", tab.role === "attacker" ? "fight-attacker" : ""] : [];
-        const said = p.out ? `${p.name}, out of the game` : `${p.name}, ${p.life} life, ${p.icons.map((i) => `${i.figure} ${WORD[i.kind]}`).join(", ")}${waiting}${p.tally ? `, ${p.tally.figure.slice(1)} unblocked` : ""}`;
+        const said = p.out ? `${p.name}, out of the game` : `${p.name}, ${p.life} life, ${p.icons.map((i) => `${i.figure} ${WORD[i.kind]}`).join(", ")}${waiting}${p.tally ? `, ${p.tally.figure} ${p.tally.label}` : ""}`;
         const directTarget = tab?.switchable && p.ring !== null && onTab;
         return (
           <Fragment key={p.seat}>
@@ -169,19 +169,20 @@ export function Plates({ plates, open, inert, send, fight, onTab }: { plates: re
               ) : (
                 <span class="life">
                   {p.life}
-                  {/* In a combat, the damage coming: hung from the life toward the table, a debit against it. */}
+                  {/* In a combat, the damage coming: hung from the life toward the table. */}
                   {p.tally ? (
                     <span class={`tally ${p.tally.tone}`} style={`--tally-ink:var(--seat-${p.tally.place})`}>
-                      {p.tally.figure}
+                      {p.tally.figure} <small>{p.tally.label}</small>
                     </span>
                   ) : null}
                 </span>
               )}
             </span>
             {tab?.seal && !directTarget ? (
-              <span class={tab.seal.dealt ? "fight-seal dealt" : "fight-seal"} aria-label={`${tab.seal.n} ${tab.seal.dealt ? "dealt" : "unblocked"}`}>
+              <span class={tab.seal.dealt ? "fight-seal dealt" : "fight-seal"} aria-label={`${tab.seal.n} ${tab.seal.dealt ? "damage dealt" : tab.seal.ifUnblocked ? "damage if unblocked" : "projected damage"}`}>
                 <Icon kind="power" />
                 {tab.seal.n}
+                {tab.seal.ifUnblocked ? <small>if unblocked</small> : null}
               </span>
             ) : null}
             {p.icons.length ? (

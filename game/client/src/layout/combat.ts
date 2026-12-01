@@ -26,12 +26,14 @@ export function engineCombat(model: TableModel): CombatPairs | null {
 
 /**
  * The combat to show: a draft over the engine's (live.js `prepare`'s G.combat). An attack draft is the attacks picked so
- * far; a block draft keeps the engine's attackers and puts its own blockers in place of the engine's.
+ * far; a block draft adds its own pairs to those already declared by other seats.
  */
 export function mergeCombat(engine: CombatPairs | null, draft: CombatPairs | null): CombatPairs | null {
   if (!draft) return engine && (engine.attacks.length || engine.blocks.length) ? engine : null;
   const attacks = draft.attacks.length ? draft.attacks : (engine?.attacks ?? []);
-  const blocks = draft.blocks.length || draft.attacks.length ? draft.blocks : (engine?.blocks ?? []);
+  const pairs = new Map((draft.attacks.length ? [] : engine?.blocks ?? []).map((b) => [`${b.blocker}|${b.attacker}`, b]));
+  for (const b of draft.blocks) pairs.set(`${b.blocker}|${b.attacker}`, b);
+  const blocks = [...pairs.values()];
   return attacks.length || blocks.length ? { attacks, blocks } : null;
 }
 

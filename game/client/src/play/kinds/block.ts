@@ -1,12 +1,15 @@
-// block: tap my blocker, then the attacker it blocks (a blocker with one legal pairing picks it at once), or drag the
-// blocker onto the attacker; an illegal pair toasts and picks nothing. Tapping a picked blocker takes it back; Clear;
-// "Block (n)" or "No blocks" sends.
 import type { BlockDecision } from "../../protocol";
 import { cardOf, inPlay } from "../facts";
 import { shortCard } from "../text";
 import { block as pairBlock, tapBlocker } from "../interactions/pair";
 import { base, btn } from "./kind";
-import type { Btn, Kind } from "./kind";
+import type { Btn, Ctx, Kind } from "./kind";
+
+export function blockOptions(c: Ctx<BlockDecision>): readonly number[] {
+  return c.d.whatIf ? c.s.preview?.available ?? [] : c.d.refs.map((_, i) => i + 1);
+}
+
+const editableOf = (c: Ctx<BlockDecision>): ReadonlySet<number> => new Set([...blockOptions(c), ...c.draft.sel]);
 
 export const block: Kind<BlockDecision> = {
   ...base<BlockDecision>(),
@@ -18,7 +21,7 @@ export const block: Kind<BlockDecision> = {
   },
   buttons(c) {
     const { draft } = c, n = draft.sel.length;
-    const out: Btn[] = [btn("block", n ? `Block (${n})` : "No blocks", () => ({ answer: { answer: [...draft.sel] } }), { tone: "primary" })];
+    const out: Btn[] = [btn("block", n ? `Block (${n})` : "No blocks", () => ({ answer: { answer: [...draft.sel] } }), { tone: "primary", enabled: !c.d.whatIf || c.s.preview?.committable === true })];
     if (n || draft.holding !== null) out.unshift(btn("clear", "Clear", () => ({ draft: { ...draft, sel: [], holding: null } })));
     return out;
   },
@@ -26,7 +29,9 @@ export const block: Kind<BlockDecision> = {
   // block keep it. Red is for what hurts me, and these are my choices.
   marks(c, m) {
     const { d, draft } = c;
-    for (const r of d.refs) {
+    for (const o of editableOf(c)) {
+      const r = d.refs[o - 1];
+      if (!r) continue;
       m.card(r.card, "option");
       if (draft.holding === null) m.card(r.blocks, "option");
       else if (r.card === draft.holding) m.card(r.blocks, "option");
@@ -39,23 +44,25 @@ export const block: Kind<BlockDecision> = {
   },
   tap(c, at) {
     const { d, f, draft } = c;
-    const mine = at.ids.find((x) => inPlay(f, x) && d.refs.some((r) => r.card === x));
-    const theirs = at.ids.find((x) => inPlay(f, x) && d.refs.some((r) => r.blocks === x));
+    const editable = editableOf(c);
+    const mine = at.ids.find((x) => inPlay(f, x) && d.refs.some((r, i) => r.card === x && editable.has(i + 1)));
+    const theirs = at.ids.find((x) => inPlay(f, x) && d.refs.some((r, i) => r.blocks === x && editable.has(i + 1)));
     if (mine !== undefined) {
-      const next = tapBlocker(draft.sel, d.refs, mine);
+      const next = tapBlocker(draft.sel, d.refs, editable, mine);
       return { draft: { ...draft, sel: next.sel, holding: next.holding } };
     }
     if (theirs !== undefined && draft.holding !== null) {
-      const sel = pairBlock(draft.sel, d.refs, draft.holding, theirs);
+      const sel = pairBlock(draft.sel, d.refs, editable, draft.holding, theirs);
       return sel === null ? { toast: "That creature can't block that attacker" } : { draft: { ...draft, sel, holding: null } };
     }
     return null;
   },
   drag(c, from, onto) {
     const { d, f, draft } = c;
-    const mine = from.ids.find((x) => inPlay(f, x) && d.refs.some((r) => r.card === x));
-    const theirs = onto.ids.find((x) => inPlay(f, x) && d.refs.some((r) => r.blocks === x));
-    const sel = mine === undefined || theirs === undefined ? null : pairBlock(draft.sel, d.refs, mine, theirs);
+    const editable = editableOf(c);
+    const mine = from.ids.find((x) => inPlay(f, x) && d.refs.some((r, i) => r.card === x && editable.has(i + 1)));
+    const theirs = onto.ids.find((x) => inPlay(f, x) && d.refs.some((r, i) => r.blocks === x && editable.has(i + 1)));
+    const sel = mine === undefined || theirs === undefined ? null : pairBlock(draft.sel, d.refs, editable, mine, theirs);
     if (sel === null) return mine !== undefined ? { toast: "It can't block that" } : {};
     return { draft: { ...draft, sel, holding: null } };
   },

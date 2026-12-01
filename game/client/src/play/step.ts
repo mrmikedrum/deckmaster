@@ -360,7 +360,10 @@ function onSettled(s: S, e: Extract<Event, { t: "settled" }>): Out {
   const intent = ownsIntent ? (failed ? null : { ...s.intent!, token: null }) : s.intent;
   const after = ownsAfter ? (failed ? null : { ...s.after!, token: null }) : s.after;
   const choice = s.choice?.token === e.token && (e.how === "refused" || e.how === "lost") ? null : s.choice;
-  const next = { ...s, inflight: matches ? null : s.inflight, choice, intent, after };
+  const refused = matches && e.how === "refused" && e.reason && s.preview
+    && (s.decision?.kind === "attack" || s.decision?.kind === "block");
+  const preview = refused && s.preview ? { ...s.preview, committable: false, reason: e.reason!, outcome: undefined } : s.preview;
+  const next = { ...s, inflight: matches ? null : s.inflight, choice, intent, after, preview };
   if (!failed && (ownsIntent && s.decision?.kind === "attack" || ownsAfter && s.decision?.kind === "play")) {
     return intended(next) ?? same(next);
   }
@@ -382,6 +385,10 @@ function onDeadline(s: S, e: Extract<Event, { t: "deadline" }>): Out {
 
 function reduce(s: S, e: Event): Out {
   switch (e.t) {
+    case "whatIf":
+      return s.stop && s.decision?.whatIf && e.revision === s.previewRev
+        ? same({ ...s, preview: e.result, previewFailed: e.result === null })
+        : same(s);
     case "snapshot":
       return onSnapshot(s, e);
     case "hits":
@@ -411,7 +418,18 @@ export function step(state: Parameters<typeof open>[0], e: Event): Step {
   const s = open(state);
   try {
     const out = reduce(s, e);
-    return { state: seal(out.state), effects: out.effects };
+    const next = out.state;
+    const changed = s.stop !== next.stop || s.draft.sel.length !== next.draft.sel.length
+      || s.draft.sel.some((n, i) => n !== next.draft.sel[i]);
+    const retry = e.t === "act" && e.stop === s.stop && e.act.a === "press"
+      && e.act.button === "retry-preview" && s.previewFailed;
+    if (!changed && !retry) return { state: seal(next), effects: out.effects };
+    const revision = s.previewRev + 1;
+    const d = next.decision;
+    if (d?.whatIf) {
+      out.effects.push({ kind: "whatIf", body: { id: d.id, gen: d.gen, revision, answer: next.draft.sel } });
+    }
+    return { state: seal({ ...next, previewRev: revision, preview: null, previewFailed: false }), effects: out.effects };
   } catch (err) {
     if (e.t === "snapshot") throw err;
     return { state, effects: [{ kind: "warn", text: `play: ${e.t} failed: ${String(err)}` }] };

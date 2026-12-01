@@ -1,6 +1,6 @@
 // Play's state, behind the opaque `State`: the current decision and its stop, the player's draft, the open sheet, the
 // answer in flight and the auto-pass countdown. Plain data only (no maps, sets or functions), so it serialises.
-import type { AttackRef, CardId, Decision, StackId } from "../protocol";
+import type { AttackRef, CardId, Decision, StackId, WhatIf } from "../protocol";
 import type { SeatId } from "../model";
 import type { Facts } from "./facts";
 import type { CombatWindow, Stated, Then } from "./intent";
@@ -68,6 +68,9 @@ export interface S {
   readonly stop: StopId | null;
   readonly groups: readonly Group[];
   readonly draft: Draft;
+  readonly previewRev: number;
+  readonly preview: WhatIf | null;
+  readonly previewFailed: boolean;
   /** A sheet the player opened (or play opened for them). */
   readonly sheet: Sheet | null;
   /** A sheet-mode choice's chooser, set aside by the player. */
@@ -111,6 +114,9 @@ export const INITIAL: S = {
   stop: null,
   groups: [],
   draft: EMPTY_DRAFT,
+  previewRev: 0,
+  preview: null,
+  previewFailed: false,
   sheet: null,
   chooserClosed: false,
   pending: null,
@@ -129,4 +135,4 @@ export const open = (s: State): S => s as unknown as S;
 export const seal = (s: S): State => s as unknown as State;
 
 /** What a game reset keeps: the counters that make stop ids and tokens unique. */
-export const reset = (s: S): S => ({ ...INITIAL, serial: s.serial, tokens: s.tokens, choosers: s.choosers });
+export const reset = (s: S): S => ({ ...INITIAL, serial: s.serial, tokens: s.tokens, choosers: s.choosers, previewRev: s.previewRev });

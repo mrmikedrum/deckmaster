@@ -1,27 +1,22 @@
-// Pairing a blocker with the attacker it meets (live.js `tapDecision` and `H.drag`). Options are 1-based positions in
-// the decision's refs, one per legal pair. (Attackers and their targets: declare.ts.)
 import type { BlockRef, CardId } from "../../protocol";
 
 type Sel = readonly number[];
-const without = (sel: Sel, refs: readonly { readonly card: CardId }[], card: CardId): number[] =>
-  sel.filter((o) => refs[o - 1]?.card !== card);
-
-// ---- block --------------------------------------------------------------------------------------------------------
 
 export interface BlockDraft {
   readonly sel: number[];
   readonly holding: CardId | null;
 }
 
-/** Tap my blocker: take it back; a single legal pairing picks itself; otherwise hold it for its attacker. */
-export function tapBlocker(sel: Sel, refs: readonly BlockRef[], card: CardId): BlockDraft {
-  if (sel.some((o) => refs[o - 1]?.card === card)) return { sel: without(sel, refs, card), holding: null };
-  const can = refs.flatMap((r, i) => (r.card === card ? [i + 1] : []));
-  return can.length === 1 ? { sel: [...sel, can[0]!], holding: null } : { sel: [...sel], holding: card };
+const toggle = (sel: Sel, pick: number): number[] =>
+  sel.includes(pick) ? sel.filter((o) => o !== pick) : [...sel, pick];
+
+/** With one editable pair, toggle it. With several, choose the attacker to add or remove. */
+export function tapBlocker(sel: Sel, refs: readonly BlockRef[], editable: ReadonlySet<number>, card: CardId): BlockDraft {
+  const pairs = refs.flatMap((r, i) => (r.card === card && editable.has(i + 1) ? [i + 1] : []));
+  return pairs.length === 1 ? { sel: toggle(sel, pairs[0]!), holding: null } : { sel: [...sel], holding: card };
 }
 
-/** The pair (blocker, attacker), or null when it is not legal. */
-export function block(sel: Sel, refs: readonly BlockRef[], blocker: CardId, attacker: CardId): number[] | null {
-  const j = refs.findIndex((r) => r.card === blocker && r.blocks === attacker);
-  return j < 0 ? null : [...without(sel, refs, blocker), j + 1];
+export function block(sel: Sel, refs: readonly BlockRef[], editable: ReadonlySet<number>, blocker: CardId, attacker: CardId): number[] | null {
+  const j = refs.findIndex((r, i) => r.card === blocker && r.blocks === attacker && editable.has(i + 1));
+  return j < 0 ? null : toggle(sel, j + 1);
 }

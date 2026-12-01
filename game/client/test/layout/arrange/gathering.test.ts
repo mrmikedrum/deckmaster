@@ -31,35 +31,20 @@ const ATRAXA6 = [1019, 1041, 1117, 1169, 1221, 1072] as const;
 const BLOCKS4 = [[1057, 1041], [1141, 1117], [1089, 1019], [1027, 1221]] as const;
 
 describe("the table form", () => {
-  it("my attack before blocks: nothing moves; the wing counts what is coming at its defender", () => {
+  it("my attack before blocks: nothing moves; the wing records the assigned attackers", () => {
     const m = turn15([]);
     const rest = drawn(m);
     const draft: CombatPairs = { attacks: [1089, 1057].map((a) => ({ attacker: id(a), defender: { seat: m.seats[1]!.id } })), blocks: [] };
     const plan = planTable(tableInputOf(m, { viewport: VP, combat: draft, memory: rest.memory, engine: {} }));
     expect(unitOf(plan, 1089).fighting).toBeFalsy();
     expect(unitOf(plan, 1089).placement).toEqual(unitOf(rest, 1089).placement);
-    expect(plan.gathering!.wings[0]!.unblocked).toBe(4);
+    expect(plan.gathering!.wings[0]!.columns.flatMap((c) => c.attackers)).toEqual(expect.arrayContaining([1089, 1057]));
   });
 
   it("between opponents before blocks: the table form, nothing moves, the mats stay", () => {
     const plan = drawn(turn15([[1015, "Dack"], [1064, "Dack"]], [], "Marath"));
     expect(plan.part).toBe(0);
     expect(unitOf(plan, 1015).fighting).toBeFalsy();
-  });
-});
-
-describe("the plan's rev and combat's figures", () => {
-  it("raising an unblocked attacker's power changes the rev (review: turn 15, 1015 from 3 to 8)", () => {
-    const at = (power: number): TableModel => {
-      const e = structuredClone(design.stages.find((s) => s.turn === 15)!.envelope) as { view: { players: { battlefield: { id: number; power?: number }[] }[] } & Record<string, unknown> };
-      for (const p of e.view.players) for (const c of p.battlefield) if (c.id === 1015) c.power = power;
-      e.view = { ...e.view, active: "Marath", priority: "Marath", phase: "COMBAT_DECLARE_BLOCKERS", combat: { attackers: [{ id: 1015, defender: "Dack" }, { id: 1064, defender: "Dack" }], blockers: [] } };
-      return designModels({ stages: [{ turn: 15, envelope: e }], catalog: design.catalog }).get(15)!;
-    };
-    const a = drawn(at(3)), b = drawn(at(8)), again = drawn(at(3));
-    expect(b.gathering!.wings[0]!.unblocked).not.toBe(a.gathering!.wings[0]!.unblocked);
-    expect(b.rev).not.toBe(a.rev);
-    expect(again.rev).toBe(a.rev);
   });
 });
 

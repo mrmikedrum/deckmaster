@@ -51,3 +51,5 @@ export type { AnswerOutcome, AnswerToken, CommitId, Continuity, Stamp, StopId } 
 export { cardIdentity } from "./card-identity";
 export { contentHash } from "./content-hash";
 export type { CardCopyKeys } from "./card-identity";
+export { decodeWhatIf } from "./what-if";
+export type { WhatIf, WhatIfRequest, CombatOutcome } from "./what-if";

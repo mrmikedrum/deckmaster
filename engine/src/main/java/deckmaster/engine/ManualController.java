@@ -103,6 +103,10 @@ public class ManualController extends PlayerControllerAi {
      * hands over. The answer is logged and recorded whoever gave it.
      */
     private List<Integer> decide(Decision decision, Supplier<List<Integer>> ai, List<Integer> preset) {
+        return decide(decision, ai, preset, null);
+    }
+
+    private List<Integer> decide(Decision decision, Supplier<List<Integer>> ai, List<Integer> preset, DraftPreview preview) {
         if (!decision.isNumber() && decision.max() == 0) {
             return List.of();
         }
@@ -128,9 +132,8 @@ public class ManualController extends PlayerControllerAi {
             by = "ai";
         }
         if (answer == null && mine(decision.kind())) {
-            answer = decision.kind().equals("play")
-                    ? session.channel.ask(decision, CastCosts.atPriority(getPlayer()))
-                    : session.channel.ask(decision);
+            answer = session.channel.ask(decision,
+                    decision.kind().equals("play") ? CastCosts.atPriority(getPlayer()) : Map.of(), preview);
             by = session.channel.by();
             p = session.channel.confidence();
             if (answer == null) {
@@ -482,21 +485,13 @@ public class ManualController extends PlayerControllerAi {
      * At a person's beginning of combat with an empty stack: the attack decision that follows a pass, previewed, so
      * the client can take the attack at this stop and answer that decision when it is asked. Null anywhere else.
      */
-    private Map<String, Object> attackAhead() {
+    private List<AttackPair> attackAhead() {
         Game game = getGame();
         if (!session.watching || !session.myTurn() || !game.getStack().isEmpty()
                 || !game.getPhaseHandler().is(PhaseType.COMBAT_BEGIN)) {
             return null;
         }
-        List<Map<String, Object>> refs = new ArrayList<>();
-        attackPairs(new Combat(getPlayer())).forEach(pair -> refs.add(attackRef(pair)));
-        if (refs.isEmpty()) {
-            return null;
-        }
-        Map<String, Object> ahead = new LinkedHashMap<>();
-        ahead.put("kind", "attack");
-        ahead.put("refs", refs);
-        return ahead;
+        return attackPairs(new Combat(getPlayer()));
     }
 
     /** At a table, another player's declare-attackers step with creatures attacking this player. */
@@ -570,8 +565,14 @@ public class ManualController extends PlayerControllerAi {
                 if (sa.isManaAbility()) { ref.put("mana", true); }
                 refs.add(ref);
             });
-            Decision decision = new Decision("play", session.turnLabel(), "", options, details, 1, 1, false, session.myTurn(), refs)
-                    .withAhead(attackAhead());
+            List<AttackPair> ahead = attackAhead();
+            Decision decision = new Decision("play", session.turnLabel(), "", options, details, 1, 1, false, session.myTurn(), refs);
+            DraftPreview preview = null;
+            if (ahead != null && !ahead.isEmpty()) {
+                decision = decision.withAhead(Map.of("kind", "attack", "refs", ahead.stream().map(this::attackRef).toList()));
+                preview = new CombatDraft(getGame().getCombat(), null, ahead.stream()
+                        .map(pair -> new CombatDraft.Edge(pair.creature(), pair.defender())).toList());
+            }
             session.checkpoint(reasking);
             List<SpellAbility> aiPick = new ArrayList<>();
             List<Integer> answer;
@@ -582,7 +583,7 @@ public class ManualController extends PlayerControllerAi {
                         aiPick.addAll(picked);
                     }
                     return List.of(aiPick.isEmpty() ? 1 : listed(playable, aiPick.get(0)));
-                });
+                }, null, preview);
             } catch (Channel.Interrupt interrupt) {
                 if (interrupt.restored) {
                     reasking = true;
@@ -1304,7 +1305,14 @@ public class ManualController extends PlayerControllerAi {
             return;
         }
         boolean[] declared = {false};
-        List<Integer> picks = ask("attack", "attackers, at most one defender each", options, null, 0, options.size(), false, () -> {
+        Decision decision = new Decision("attack", session.turnLabel(), "attackers, at most one defender each",
+                options, null, 0, options.size(), false, session.myTurn(), refs);
+        List<CombatDraft.Edge> pairs = new ArrayList<>();
+        for (int i = 0; i < creatures.size(); i++) {
+            pairs.add(new CombatDraft.Edge(creatures.get(i), defenders.get(i)));
+        }
+        CombatDraft draft = new CombatDraft(combat, null, pairs);
+        List<Integer> picks = decide(decision, () -> {
             super.declareAttackers(attacker, combat);
             declared[0] = true;
             List<Integer> out = new ArrayList<>();
@@ -1317,23 +1325,9 @@ public class ManualController extends PlayerControllerAi {
                 }
             }
             return out;
-        }, refs);
+        }, null, draft);
         if (!declared[0]) {
-            List<Card> chosen = new ArrayList<>();
-            for (int pick : picks) {
-                Card creature = creatures.get(pick - 1);
-                if (!chosen.contains(creature)) {
-                    chosen.add(creature);
-                    combat.addAttacker(creature, defenders.get(pick - 1));
-                }
-            }
-            if (!CombatUtil.validateAttackers(combat)) {
-                // an attack the rules refuse (goaded creatures stay home): Forge would ask again for ever, so
-                // Forge's AI attacks instead, on the record
-                chosen.forEach(combat::removeFromCombat);
-                session.recorder.write("attack", "failed", "breaks an attack requirement", "by", "ai");
-                super.declareAttackers(attacker, combat);
-            }
+            draft.apply(combat, picks);
         }
         trace("attackers picks=" + picks + " ai=" + declared[0] + " declared=" + combat.getAttackers());
     }
@@ -1345,7 +1339,9 @@ public class ManualController extends PlayerControllerAi {
         List<String> options = new ArrayList<>();
         for (Card blocker : defender.getCreaturesInPlay()) {
             for (Card attacker : combat.getAttackers()) {
-                if (defender.equals(combat.getDefendingPlayerRelatedTo(attacker)) && CombatUtil.canBlock(attacker, blocker, combat)) {
+                // A pair that a lure requirement delays can become available later in the draft.
+                if (defender.equals(combat.getDefendingPlayerRelatedTo(attacker)) && CombatUtil.canBlock(blocker, combat)
+                        && CombatUtil.canBeBlocked(attacker, combat, defender) && CombatUtil.canBlock(attacker, blocker)) {
                     blockers.add(blocker);
                     attackers.add(attacker);
                     options.add(cardLabel(blocker) + " blocks " + cardLabel(attacker));
@@ -1362,7 +1358,14 @@ public class ManualController extends PlayerControllerAi {
             ref.put("blocks", attackers.get(i).getId());
             refs.add(ref);
         }
-        List<Integer> picks = ask("block", "blockers, each blocking one attacker", options, null, 0, options.size(), false, () -> {
+        Decision decision = new Decision("block", session.turnLabel(), "assign blockers",
+                options, null, 0, options.size(), false, session.myTurn(), refs);
+        List<CombatDraft.Edge> pairs = new ArrayList<>();
+        for (int i = 0; i < blockers.size(); i++) {
+            pairs.add(new CombatDraft.Edge(blockers.get(i), attackers.get(i)));
+        }
+        CombatDraft draft = new CombatDraft(combat, defender, pairs);
+        List<Integer> picks = decide(decision, () -> {
             super.declareBlockers(defender, combat);
             declared[0] = true;
             List<Integer> out = new ArrayList<>();
@@ -1372,23 +1375,9 @@ public class ManualController extends PlayerControllerAi {
                 }
             }
             return out;
-        }, refs);
+        }, null, draft);
         if (!declared[0]) {
-            List<Card> chosen = new ArrayList<>();
-            for (int pick : picks) {
-                Card blocker = blockers.get(pick - 1);
-                if (!chosen.contains(blocker)) {
-                    chosen.add(blocker);
-                    combat.addBlocker(attackers.get(pick - 1), blocker);
-                }
-            }
-            String problem = CombatUtil.validateBlocks(combat, defender);
-            if (problem != null) {
-                // blocks the rules don't allow (a menace creature blocked by one): Forge's AI blocks instead, on the record
-                chosen.forEach(combat::undoBlockingAssignment);
-                session.recorder.write("block", "failed", problem, "by", "ai");
-                super.declareBlockers(defender, combat);
-            }
+            draft.apply(combat, picks);
         }
         trace("blockers picks=" + picks + " ai=" + declared[0] + " declared=" + combat.getAllBlockers());
     }
