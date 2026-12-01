@@ -1,6 +1,6 @@
 // Generates the CSS custom properties from the tokens, so the HTML layer and the canvas painters read one source.
 // Pure: `cssVariables` returns the names and values, `cssText` the rule; `installCss` puts it in a document.
-import { tokens } from "./tokens";
+import { ember, tokens } from "./tokens";
 import type { Tokens } from "./tokens";
 
 const kebab = (s: string): string =>
@@ -44,6 +44,7 @@ export function cssVariables(t: Tokens = tokens): readonly (readonly [string, st
   add("sig-danger-ink", t.signal.dangerInk);
   add("sig-danger-rim", t.signal.dangerRim);
   add("sig-gilt-rim", t.signal.giltRim);
+  for (const [k, v] of Object.entries(ember)) add(`ember-${k}`, v);
   for (const [k, v] of Object.entries(t.seat)) add(`seat-${k}`, v);
   for (const [k, v] of Object.entries(t.seatInk)) add(`seat-ink-${k}`, v);
   add("ui", t.font.ui);

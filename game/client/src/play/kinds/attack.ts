@@ -1,12 +1,14 @@
 // attack: tap creatures to toggle them at the current defender; tap another player's plate (or a planeswalker) to make
-// it the defender, which re-aims the picks so far; drag a creature onto a player or a planeswalker to attack it.
+// it the defender for the picks that follow (the picks so far stay where they are aimed: the battle focus pages by
+// defender, so a plate is also how another player's side is looked at); tap a creature attacking someone else to turn
+// it to the current defender; drag a creature onto a player or a planeswalker to attack it.
 // "All attack" picks every creature at the current defender; Clear; "Attack (n)" or "No attack" sends.
 import type { AttackDecision, CardId } from "../../protocol";
 import { seatId } from "../../model";
 import type { Target as ModelTarget } from "../../model";
 import { cardOf, hasSeat, inPlay } from "../facts";
 import { shortCard } from "../text";
-import { aim, defaultDefender, everyone, retarget, toggleAttacker } from "../interactions/pair";
+import { aim, defaultDefender, everyone, toggleAttacker } from "../interactions/pair";
 import { base, btn } from "./kind";
 import type { Btn, Kind } from "./kind";
 
@@ -43,12 +45,14 @@ export const attack: Kind<AttackDecision> = {
       if (r) m.card(r.card, "selected");
     }
     if (typeof draft.attackTo === "string" && hasSeat(c.f, draft.attackTo)) m.seat(seatId(draft.attackTo), "selected");
+    // (a planeswalker aimed at: gold, as its player's plate would be)
+    if (typeof draft.attackTo === "number") m.card(draft.attackTo as CardId, "selected");
   },
   tap(c, at) {
     const { d, f, draft } = c;
     if (at.seat !== null) {
       if (at.seat === f.me || !d.refs.some((r) => (r.to as string | number) === (at.seat as string))) return null;
-      return { draft: { ...draft, attackTo: at.seat, sel: retarget(draft.sel, d.refs, at.seat) } };
+      return { draft: { ...draft, attackTo: at.seat } };
     }
     const id = at.ids.find((x) => inPlay(f, x) && d.refs.some((r) => r.card === x));
     if (id === undefined) {

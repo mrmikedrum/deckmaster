@@ -49,6 +49,7 @@ export interface PageRenderer extends Renderer {
  * `siftGroupId`) is the card itself, as a tap on it on the table would be. */
 const targetOf = (g: HitGroup | null, chooser: number | null = null): Target => {
   if (!g) return { nothing: true };
+  if (g.id.startsWith("combat:") && g.members[0] !== undefined) return { card: g.members[0] };
   const card = g.id.startsWith("sift:") ? g.members[0] : undefined;
   if (card === undefined) return { group: g.id, members: g.members };
   // a card in a sift play opened to choose from says which chooser (refused once that one is gone)
@@ -60,6 +61,7 @@ interface Press {
   readonly commit: number;
   readonly stop: StopId | null;
   readonly group: HitGroup | null;
+  readonly face?: HTMLElement;
   /** The chooser the sift on screen was opened for (its revision), or null. */
   readonly chooser: number | null;
 }
@@ -81,7 +83,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   let drewScene = false;
   let opening: { gen: number; cancel: Cancel; released: boolean; requested: boolean } | null = null;
   /** What the last commit showed: canvas gestures are stamped with it and aimed at its stop. */
-  let drawn: { commit: number; attack: boolean; stop: StopId | null; chooser: number | null } = { commit: 0, attack: false, stop: null, chooser: null };
+  let drawn: { commit: number; attack: boolean; combatChoice: boolean; stop: StopId | null; chooser: number | null } = { commit: 0, attack: false, combatChoice: false, stop: null, chooser: null };
   /** The last press, read by the recognizer's `pick` as the pointer goes down (each gesture keeps its own). */
   let press: Press = { commit: 0, stop: null, group: null, chooser: null };
   /** The group a mouse hovers, as last emitted. */
@@ -96,7 +98,23 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   });
   ready.catch(() => undefined); // the cause is reported as a fault; a page with no one waiting on `ready` is no error
 
+  const faceAt = (x: number, y: number): HTMLElement | undefined => {
+    const battle = ports.ui.querySelector(".battle-focus:not([inert] *)");
+    const scope = battle?.querySelector("[data-battle-spread]") ?? battle;
+    return Array.from(scope?.querySelectorAll<HTMLElement>("[data-combat-card]:not(.fable-drag)") ?? [])
+      .find((el) => {
+        const r = el.getBoundingClientRect();
+        return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+      });
+  };
   const pick = (x: number, y: number): HitGroup | null => {
+    const face = faceAt(x, y);
+    if (face) {
+      const { left, top, right, bottom } = face.getBoundingClientRect();
+      const card = Number(face.dataset["combatCard"]) as CardId;
+      return { id: `combat:${card}`, members: [card], kind: "card", seat: null, order: 1e6,
+        quad: [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }] };
+    }
     if (!scene) return null;
     const r = ports.canvas.getBoundingClientRect();
     const p: Point = { x: x - r.left, y: y - r.top };
@@ -116,7 +134,8 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   };
   const act = (act: Act, at: Ms, p: Press): void => ports.emit({ t: "act", stamp: { at, commit: p.commit }, stop: p.stop, act });
   const capture = (e: PointerEvent): void => {
-    press = { commit: drawn.commit, stop: drawn.stop, group: pick(e.clientX, e.clientY), chooser: drawn.chooser };
+    const face = faceAt(e.clientX, e.clientY);
+    press = { commit: drawn.commit, stop: drawn.stop, group: pick(e.clientX, e.clientY), chooser: drawn.chooser, ...(face ? { face } : {}) };
   };
   const hover = (group: string | null): void => {
     if (group === hovered) return;
@@ -127,12 +146,42 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
     if (e.pointerType === "mouse" && e.buttons === 0) hover(pick(e.clientX, e.clientY)?.id ?? null);
   };
   const onOff = (): void => hover(null);
+  let dragged: HTMLElement | null = null;
+  let dragFace: HTMLElement | null = null;
+  const endDrag = (): void => {
+    dragged?.remove();
+    dragFace?.classList.remove("fable-drag-origin");
+    dragged = dragFace = null;
+  };
   const gesture = (g: Gesture<Press>): void => {
     switch (g.g) {
       case "tap":
         if (g.on) act({ a: "tap", on: targetOf(g.on.group, g.on.chooser) }, g.at, g.on);
         return;
+      case "dragStart": {
+        if (!g.on?.face || g.on.stop === null || !drawn.combatChoice) return;
+        dragFace = g.on.face;
+        const box = dragFace.getBoundingClientRect();
+        const copy = dragFace.cloneNode(true) as HTMLElement;
+        copy.removeAttribute("data-combat-card");
+        copy.setAttribute("aria-hidden", "true");
+        copy.inert = true;
+        copy.classList.add("fable-drag");
+        copy.style.left = `${box.left}px`;
+        copy.style.top = `${box.top}px`;
+        dragFace.classList.add("fable-drag-origin");
+        dragFace.closest(".battle-focus")?.append(copy);
+        dragged = copy;
+        return;
+      }
+      case "drag":
+        if (dragged) dragged.style.translate = `${g.dx}px ${g.dy}px`;
+        return;
+      case "cancel":
+        endDrag();
+        return;
       case "drop":
+        endDrag();
         // The drop's target is what is under it now (a seat's nameplate, which is chrome, or the table); its source,
         // stop and commit are the press's.
         if (g.on?.group) {
@@ -264,7 +313,9 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
         const zone = frame?.model.cards.get(id)?.zone;
         if (seq <= consumed || (zone !== "hand" && zone !== "stack")) handPoses.delete(id);
       }
-      drawn = { commit: state.commit, attack: state.session.decision?.kind === "attack", stop: frame?.cues.stop ?? null, chooser: state.focus.layers.find((e) => e.layer === "sift")?.choosing ?? null };
+      if (dragged && (press.stop !== frame?.cues.stop || !dragFace?.isConnected)) endDrag();
+      drawn = { commit: state.commit, attack: state.session.decision?.kind === "attack",
+        combatChoice: state.session.decision?.kind === "attack" || state.session.decision?.kind === "block", stop: frame?.cues.stop ?? null, chooser: state.focus.layers.find((e) => e.layer === "sift")?.choosing ?? null };
       const terminal = failure;
       failure = null;
       const active = (sceneReport?.active ?? false) || c.active || (binding?.active ?? false);
@@ -281,6 +332,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
       opening?.cancel();
       opening = null;
       prefetchPrints(new Set());
+      endDrag();
       binding?.dispose();
       ports.canvas.removeEventListener("pointerdown", ports.wake);
       ports.canvas.removeEventListener("pointerdown", capture);

@@ -9,7 +9,6 @@ import type { LayoutMemory } from "./seat";
 import type { CardId, Insets, SeatId, Viewport } from "./types";
 import { engineCombat, fighters, mergeCombat } from "./combat";
 import type { CombatPairs } from "./combat";
-import type { CombatForm } from "./arrange/gathering";
 import type { TableModel } from "../model";
 import { leafInputOf } from "./arrange/leaves";
 import { arrangedMemory } from "./arrange/adapter";
@@ -27,12 +26,8 @@ export interface TableInputOptions {
   readonly involved?: ReadonlySet<CardId>;
   /** A combat draft (play's `cues.combat`, as plain pairs): drawn over the engine's combat, its fighters in the row. */
   readonly combat?: CombatPairs | null;
-  /** How the combat is shown (the app's: the clash set aside is the table form); absent, the form it takes by itself. */
-  readonly combatForm?: CombatForm;
   /** Attackers that have had a blocker this combat (the app remembers them). */
   readonly blocked?: ReadonlySet<CardId>;
-  /** The clash's attackers in the order it first stood them (the app keeps it for the combat). */
-  readonly order?: readonly CardId[];
   /** What the arrangement engine is told beyond the model: the decision in hand, memory, a forced policy. */
   readonly engine?: EngineOptions;
   /** The stack is held up as the table's focus (`TableInput.stackHeld`): the mats do not part for it. */
@@ -81,10 +76,8 @@ export function tableInputOf(model: TableModel, o: TableInputOptions): TableInpu
     stack,
     ...(o.stackHeld && stack.length ? { stackHeld: true } : {}),
     combat,
-    ...(o.combatForm ? { combatForm: o.combatForm } : {}),
     // Forge's verdict on each attacker (it holds when the blockers leave), and any the app adds.
     ...(blocked.size ? { blocked } : {}),
-    ...(o.order?.length ? { order: o.order } : {}),
     engine: engineInputOf(model, seats, fighting, aimed, o.settling ?? false, o.engine ?? {}, o.memory ?? null),
   };
 }

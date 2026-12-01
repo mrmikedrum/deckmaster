@@ -466,20 +466,17 @@ when it hides what answers it (`Unit.cue`). What a decision offers on my side, a
 steps out of a pile only into whole free places after what rest shows, in the acting rank; anything else stays in its
 pile, lit, and a tap opens it.
 
-**Combat** is the gathering's (`layout/arrange/gathering.ts`), in one of two forms (`TableInput.combatForm`; absent,
-`combatFormOf`). **The clash**, when I am attacked or my attackers are blocked (or opponents' duels do not fit): every
-fighter upright on a plane carried toward the eye, one rank of columns between the plaques and my field row's tops
-(`TablePlan.fieldTop`, which it never covers: `clash-covers`), wings by defender, a blocker on its controller's side of
-its attacker, at the largest step from 1.8 at which every column fits one tier, the rest in a "more" column. Its
-fighters, brand slots (`slot:<attacker>`) and "more" (`clash:more`) are reached over the whole table. **The table
-form**: each unblocked attack I am in is a lane; each blocked fight between opponents stands as a **duel** in a row
-across the middle at table size, the mats parted for it; duels that do not fit raise the clash (`TablePlan.crowded`), or,
-set aside, stay home. `TablePlan.gathering` carries the columns, wings, plaques and extent for the scene and the chrome
-(`app/clash.ts`), which count the unblocked attackers' current power and say "unblocked", never "damage", until the
-engine reports damage dealt. Who is blocked is Forge's verdict.
+**Combat** stays on the table as lanes (layout/combat.ts). Blocked fights between opponents can stand as duels
+in the parted middle (layout/arrange/gathering.ts), or stay on their leaves when the row is full. For my attack decision,
+my attack or an attack on me, app/battle.ts reads Forge's pairings, blocked verdicts and damage facts into the
+battle focus. My creatures stand below the opponent's, whose nameplate turns to their page. The right wing holds the
+stack. Up to seven independent groups per side stand in the open at the standard viewport. The layout keeps the most
+important candidates in each row according to the arrangement engine and opens the remaining cards from a pile.
+Copy groups show their count and expand to individual cards. A printed face sends its card id through the usual play
+gesture path. A selected defender applies to the next attackers I pick.
 
 **The focus sheets** (the engine's focus containers, `arrange/sheet.ts`): a **pile** opened (any seat's pile, a
-graveyard or exile from its nameplate, the clash's "more") lays its cards singly in the pile's order; a seat's
+graveyard or exile from its nameplate) lays its cards singly in the pile's order; a seat's
 **spread** ("See X's board" on its nameplate) lays every permanent under its tier's caption (Ready, Tapped, Works, Lands
 or Mana), in the order its leaf shows them, copies one card with its count, an Aura right after its host: a spread hides
 nothing. Both are a sheet brought nearer: every card square to the camera at the table's one mesh size, carried toward
@@ -693,10 +690,7 @@ the projector; a test holds them equal), the base world (the tome, one warm spot
 the pages and the cards, a hemisphere fill and a faint room reflection), the shared geometry, and the `Painter` facade.
 The table is physical: cards are lit card stock at their true thickness (0.3 mm; a pile's height is its count), with a
 faint paper grain; the lamp's shadow map, fitted to the table's bounds and to what the screen shows (a test holds every fixture piece and a card let go anywhere on screen inside it), alone seats dice, heaps and standing cards (a single lying card, too thin for
-it, keeps a painted contact shade); the tome's texture paints no lamplight of its own. A card
-lifted off the table (the combat gathering) takes the lamp as it would on the table there, and its mirror of
-the lamp fades as it rises (`liftExposure`), so nothing lifted toward the lamp blows out; a behaviour spec holds a
-gathered card's face within a fifth of its brightness at rest.
+it, keeps a painted contact shade); the tome's texture paints no lamplight of its own. A lifted card keeps its print readable as it approaches the lamp (`liftExposure`).
 
 **Drawn together.** A card in the scene graph is a proxy (pose group, the body the tap turns, an invisible outline the
 audit measures and raycasts); each frame the host's `CardDeck` gathers the shown proxies into instanced meshes, one per
@@ -755,22 +749,21 @@ target is what is under it at release. A mouse with no button down reports the h
 changes (null when it leaves the canvas or presses; a touch never hovers): the app keeps it and the scene lifts that
 piece a little, with no replan. Taps, drags and hover are wired; hold and the wheel are not yet.
 
-**Focus** is one stack of typed layers, top last (`app/focus.ts`): the table's own (the stack, the clash, a seat's spread, a sift)
+**Focus** is one stack of typed layers, top last (`app/focus.ts`): the table's own (the stack, the battle focus, a seat's spread, a sift)
 always under the chrome's (play's sheet, the inspector, the mulligan, the Game menu, the hand's list, the log, the loss
 report); a new layer goes on top of its tier, one of each. An entry carries its subject (the inspector's card, a
 spread's seat, a sift's group, a sheet's page) and the control keyboard focus returns to when it goes (the chrome's `data-fk`). The app
 keeps it in step with what its layers stand for (`sync`): a `sheet` entry while play presents a sheet, the mulligan
 while one is asked, and the stack layer for every new stack (a new item brings it up again, even set aside) until the
-stack empties; and the clash while the combat raises it. The combat itself is remembered for its lifetime, a game's
-turn and Forge's combat ordinal while the engine shows a combat in a combat step, whatever its fighters or form do
-meanwhile (`CombatMemory`: the order the clash first stood its attackers in, and whether it wants the clash); it ends with the
-combat, a jump to the main phase included, and takes the clash and its chip with it. Play keeps its choice draft
+stack empties. The battle focus opens for combat involving me and hosts any stack while it is up. A game's turn
+and Forge's combat ordinal identify the combat (CombatMemory), so the focus, its chip and its card history
+go with it, including a jump to main. Play keeps its choice draft
 and whether its sheet may close.
 
 One rule for every way out, Escape, a tap outside (a sheet's scrim, an unclaimed tap on the table) and the ✕: the top
-layer goes (`dismiss`). The stack layer, the clash and the mulligan are set aside rather than closed, and a chip
-restores them (a tap on the stack does too; the clash stays aside for that combat, in the table form). While the clash is
-up an unclaimed tap on a fighter reads it and anywhere else sets the clash aside; a `sheet` on top asks play, and with nothing open play hears the dismiss. Opening is the
+layer goes (`dismiss`). The stack layer, the battle focus and the mulligan are set aside rather than closed, and a chip
+restores them. A battle set aside is shown on the table for the rest of that combat. An unclaimed tap on a printed
+fighter reads it; a `sheet` on top asks play, and with nothing open play hears the dismiss. Opening is the
 player's own: play's `inspect`, a tap play left on a hand card or a lone card (a sifted card is the card itself: its
 hit group, `sift:<card>`, is aimed at as the card), the Game button, View hand, the log strip, and the loss notice or
 the log's losses line. A tap play left on a pile, a well or a summary of more than one card, or on a graveyard or exile

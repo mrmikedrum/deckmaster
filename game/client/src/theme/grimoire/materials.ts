@@ -189,14 +189,8 @@ export const highlight = {
  */
 export const dim = { full: 0.16, design: 834, dark: 0.9, shade: 0x1c0f06, knee: 0.25, crush: 0.7, drain: 0.7, wash: [1.2, 0.95, 0.62], blur: 1.1 } as const;
 
-/**
- * The clash's shade: a light scrim over the table (`clash`, the owner found a deep one far too dark), and under the
- * fighters a calm ground of the page's own tone over the clash's area (`ground`: its colour and how much it covers,
- * `feather` px of soft edge), so no pile or name behind the fight shows through. Tuned on stills: nothing behind the
- * fight competes with it, and nothing reads as a hole in the table. A fighter on the plane takes `fighters` of the lamp
- * it would have on the table beneath: the plane stands over the bright near middle, and its cards come from the leaves.
- */
-export const shade = { clash: 0.24, ground: { colour: 0xc9b48a, alpha: 0.86, feather: 26, pad: 14 }, fighters: 0.9 } as const;
+/** The light shade behind the printed battle focus. */
+export const shade = { battle: 0.34 } as const;
 
 /**
  * A camera move onto a card or an area, and back: never free navigation, always a composed view. It comes down lower

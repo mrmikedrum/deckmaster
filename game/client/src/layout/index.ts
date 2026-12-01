@@ -22,5 +22,4 @@ export type { EngineInput, EngineOptions, LeafInput, LeafPlan } from "./arrange/
 export { NO_DECISION } from "./arrange/moment";
 export type { DecisionFacts } from "./arrange/moment";
 export { clearArrangeCaches } from "./arrange/memo";
-export { CLASH, combatFormOf } from "./arrange/gathering";
-export type { ClashColumn, ClashWing, CombatForm, Defender, Gathering } from "./arrange/gathering";
+export type { ClashWing, Defender, Gathering } from "./arrange/gathering";

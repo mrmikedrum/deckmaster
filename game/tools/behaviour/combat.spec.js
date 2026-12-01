@@ -25,7 +25,7 @@ test.describe("attack", () => {
     await table.press("Attack (1)");
     expect((await table.answered(1))[0].answer).toEqual([7]);
   });
-  test("tapping another player's plate re-aims the picks, and later picks go to that player", async ({ table }) => {
+  test("tapping another player's plate aims the picks that follow; the picks so far stay where they were aimed", async ({ table }) => {
     const s = snapshot("attack");
     await table.open(s);
     await table.tapCard(idOf(s, ATTACKERS[0])); await table.tapCard(idOf(s, ATTACKERS[1]));
@@ -33,14 +33,13 @@ test.describe("attack", () => {
     await table.tapCard(idOf(s, ATTACKERS[2]));
     expect(table.answers()).toEqual([]);
     await table.press("Attack (3)");
-    expect((await table.answered(1))[0].answer).toEqual([2, 5, 8]);
+    expect((await table.answered(1))[0].answer).toEqual([1, 4, 8]);
   });
   test("\"Everyone attacks\" picks every creature at the current target; it is gone once all are picked", async ({ table }) => {
     const s = snapshot("attack");
     await table.open(s);
     await table.tapPlate("cy");                                        // Dack
     await table.press("All attack");
-    await table.step(2000);                                              // the ten go to the fight
     expect(await table.buttons()).toEqual(["Clear", "Attack (4)", "Auto"]);
     await table.press("Attack (4)");
     expect((await table.answered(1))[0].answer).toEqual([3, 6, 9, 12]);
@@ -58,7 +57,16 @@ test.describe("attack", () => {
     const s = snapshot("attack"), { locate } = require("./harness.js");
     await table.open(s);
     const from = await locate(table.page, { card: idOf(s, ATTACKERS[1]) }), to = await locate(table.page, { plate: "cy" });
-    await table.drag(from, to);
+    const mouse = table.page.mouse;
+    await mouse.move(from.x, from.y);
+    await mouse.down();
+    await mouse.move(to.x, to.y, { steps: 8 });
+    const face = table.page.locator(".fable-drag");
+    await expect(face).toBeVisible();
+    const box = await face.boundingBox();
+    expect(Math.abs(box.x + box.width / 2 - to.x)).toBeLessThan(3);
+    await mouse.up();
+    await table.step(100);
     expect(await table.buttons()).toContain("Attack (1)");
     await table.press("Attack (1)");
     expect((await table.answered(1))[0].answer).toEqual([6]);          // Master of Waves -> Dack
@@ -152,6 +160,17 @@ test.describe("a crowded fight", () => {
   const choose = async (table, id, name) => {
     const sift = table.page.locator(".l-sift");
     if (await table.sheet().count()) return table.sheet().locator(".l-grid button").filter({ hasText: name }).first().click();
+    const page = table.page;
+    if (await page.locator(".battle-focus").count()) {
+      if (!await page.locator(`[data-combat-card="${id}"]`).count()) {
+        const pile = page.getByRole("button", { name: /^More of (yours|theirs),/ });
+        for (const button of await pile.all()) {
+          await button.click();
+          if (await page.locator(`[data-battle-spread] [data-combat-card="${id}"]`).count()) break;
+          await page.getByRole("button", { name: "Back to combat" }).click();
+        }
+      }
+    }
     await table.tapCard(id);
     if (await sift.isVisible()) {
       expect(table.answers()).toEqual([]);                               // nothing committed while the choice is open
@@ -191,6 +210,7 @@ test.describe("a crowded fight", () => {
     const melo = idOf(s, "Meloku the Clouded Mirror");
     const to = ["Marath", "Atraxa", "Dack", ...IDS];
     await table.open(withDecision(s, { kind: "attack", prompt: "Declare attackers", options: to.map(t => `${melo} -> ${t}`), refs: to.map(t => ({ card: melo, to: t })), min: 0, max: 1 }));
+    await table.tapPlate("bo");                                        // Atraxa's side
     await choose(table, IDS[4], "Walker E");                             // the defender first
     await table.tapCard(melo);
     await table.press("Attack (1)");
@@ -220,4 +240,20 @@ test.describe("a crowded fight", () => {
     await choose(table, IDS[9], NAMES[9]);
     expect((await table.answered(1))[0].answer).toEqual([10]);
   });
+});
+
+
+test("a combat target on another opponent's page is chosen with the focus open", { tag: "@cast" }, async ({ table }) => {
+  const s = snapshot("block");
+  const target = find(s, "Dack", "Restoration Angel");
+  const d = withDecision(s, {
+    kind: "targets", prompt: "Choose any target", options: [target.name, "Dack"],
+    refs: [{ card: target.id }, { player: "Dack" }], min: 1, max: 1,
+  });
+  await table.open(d);
+  await table.page.getByRole("button", { name: "View Dack's combat page" }).click();
+  await expect(table.page.locator(".battle-focus")).toHaveAttribute("data-fable-page", "Dack");
+  await expect(table.page.locator(`[data-combat-card="${target.id}"]`)).toBeVisible();
+  await table.tapCard(target.id);
+  expect((await table.answered(1))[0].answer).toEqual([1]);
 });

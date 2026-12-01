@@ -36,7 +36,52 @@ const tap = target => ({ tap: target });
 const key = key => ({ key });
 const board = (plate, name) => [tap({ plate }), { button: `See ${name}'s board` }];
 
+const { MOMENTS, design, BATTLE } = require("./combat-stills.js");
+// Combat declared by gestures on printed faces and nameplates.
+const face = (card, onto) => ({ gesture: { face: { card }, ...(onto ? { onto } : {}) } });
+const tab = (plate) => ({ gesture: { face: { plate } } });
+const moment = (key) => MOMENTS[key].env ?? MOMENTS[key].envs.at(-1);
+const byMoment = (name, ms, about, start, beats) => {
+  const first = { ...moment(start), v: 20 };
+  let v = 20;
+  const made = beats.map(([at, label, b]) => ({ at, label, ...(typeof b === "string" ? { push: { ...moment(b), v: ++v } } : b) }));
+  return { name, manual: true, ms, about, first, catalog: catalogFor([first, ...made.flatMap((b) => (b.push ? [b.push] : []))], design.catalog), beats: made };
+};
+/** A battle clip: its first envelope, then beats of [at, label, an envelope | a gesture]. */
+const battle = (name, ms, about, first, beats) => {
+  const made = beats.map(([at, label, b]) => ({ at, label, ...(b.view ? { push: b } : b) }));
+  return { name, manual: true, ms, about, first, catalog: catalogFor([first, ...made.flatMap((b) => (b.push ? [b.push] : []))], design.catalog), beats: made };
+};
+const press = (button) => ({ gesture: { button } });
+const at = (key, v) => ({ ...moment(key), v });
+const BATTLE_CLIPS = [
+  battle("battle-attack", 15400, "One combat in one focus: I pick four attackers at Marath and declare; the focus holds while Marath decides; two blockers walk out; I cast Snap from my hand on a blocker, it resolves; damage.", BATTLE.plan, [
+    [700, "Meloku", face(1089)], [1250, "Master of Waves", face(1057)], [1800, "Faerie Mastermind", face(1027)], [2350, "Whirler Rogue", face(1090)],
+    [3500, "Attack (4)", press("Attack (4)")], [3900, "Declared: waiting for Marath", BATTLE.wait],
+    [5900, "Blockers declared", BATTLE.blocks],
+    [7700, "Snap, from my hand", { gesture: { drag: { hand: 1004, dy: 320 } } }], [8100, "Choose its target", BATTLE.target],
+    [9300, "Herd Baloth", face(1064)], [9700, "Snap on the stack", BATTLE.trick],
+    [11500, "Resolve", press("Resolve")], [11900, "Herd Baloth returns to its owner's hand", BATTLE.resolved],
+    [13200, "Pass", press("Pass")], [13600, "Combat damage", BATTLE.damage]]),
+  battle("battle-walker", 9000, "I look at Atraxa's side, send two at her planeswalker and two at her, and declare; her block comes in and one mark lands on the planeswalker.", BATTLE.plan, [
+    [700, "Atraxa's side", tab("Atraxa")], [1700, "Tezzeret", face(1073)], [2300, "Meloku", face(1089)], [2850, "Faerie Mastermind", face(1027)],
+    [3700, "Atraxa herself", tab("Atraxa")], [4300, "Master of Waves", face(1057)], [4850, "Whirler Rogue", face(1090)],
+    [5800, "Attack (4)", press("Attack (4)")], [6200, "Declared", { ...MOMENTS["walker-2-wait"].envs[1], v: 21 }],
+    [7600, "Atraxa blocks", { ...MOMENTS["walker-3-blocks"].envs[2], v: 22 }]]),
+  battle("battle-attacked", 9800, "Atraxa attacks me with six; I block in the focus, a double block on Atraxa among them; the blocks are declared; damage.", { ...moment("before-combat"), v: 20 }, [
+    [500, "Atraxa attacks", at("attacked-by-six", 21)], [2200, "My block decision", at("declare-blocks", 22)],
+    [3000, "Master of Waves", face(1057)], [3500, "on Atraxa", face(1019)], [4300, "Mulldrifter", face(1141)], [4800, "on Atraxa too", face(1019)],
+    [5700, "Meloku onto Steel Overseer", face(1089, { card: 1041 })],
+    [6900, "Block (3)", press("Block (3)")], [7300, "Blocks declared", at("double-block", 23)]]),
+  battle("battle-opponents", 6400, "Marath attacks Dack on the table, Dack blocks, and I respond with Snap.", { ...moment("before-combat"), v: 20 }, [
+    [500, "Marath attacks Dack", at("opponents-attack", 21)], [2400, "Dack blocks", at("opponents-duels", 22)],
+    [4300, "Snap on Marath", { ...MOMENTS["opponents-trick"].envs[2], v: 23 }]]),
+  byMoment("battle-tabs", 6400, "I attack three opponents with four each: each nameplate is a tab with its fight's total; a tap switches.", "before-combat", [
+    [400, "Attackers declared", "my-three-defenders"], [2000, "Atraxa's tab", tab("Atraxa")], [3500, "Dack's tab", tab("Dack")], [5000, "Marath's tab", tab("Marath")]]),
+];
+
 module.exports = [
+  ...BATTLE_CLIPS,
   scripted({ name: "game", ms: 1500 * BOARDS.length + 4200, audit: true,
     about: "One game from turn 2 to turn 15: every seat's board grows a turn-step at a time. Then I lean in on Marath's crowded side, tap his biggest pile to look through it, and close it." },
     BOARDS[0], [

@@ -1,0 +1,652 @@
+@layer chrome {
+  /* ---- The battle focus: printed cards in two lines, the marks between them ------------------------------------- */
+  /* Over the dimmed table and under the plates, which are its tabs. Nothing but the close button takes a pointer:
+     the canvas picks the faces (app/renderer.ts). */
+  .battle-focus {
+    position: absolute;
+    inset: 0;
+    z-index: 24;
+    pointer-events: none;
+  }
+
+  /* A card standing in the lamp: lit from up and left, its shade thrown down and right, a pale pool at its foot. */
+  .fable-card,
+  .fable-spell {
+    position: absolute;
+    border-radius: calc(var(--w) * 0.05);
+    background: var(--ink);
+    box-shadow:
+      0 0 0 1px var(--card-edge),
+      calc(var(--w) * 0.05) calc(var(--w) * 0.08) calc(var(--w) * 0.13) rgba(8, 5, 3, 0.58),
+      0 calc(var(--w) * 0.06) calc(var(--w) * 0.2) calc(var(--w) * -0.06) rgba(255, 241, 210, 0.3);
+    transition:
+      left 0.32s cubic-bezier(0.2, 0.8, 0.2, 1),
+      top 0.32s cubic-bezier(0.2, 0.8, 0.2, 1),
+      width 0.32s cubic-bezier(0.2, 0.8, 0.2, 1),
+      height 0.32s cubic-bezier(0.2, 0.8, 0.2, 1),
+      filter 0.3s;
+    animation: fable-in 0.26s ease-out both;
+  }
+  .fable-card img,
+  .fable-spell img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    object-fit: cover;
+    object-position: top;
+  }
+  .fable-card .name,
+  .fable-spell .name {
+    position: absolute;
+    inset: 8% 6% auto;
+    color: var(--text);
+    font: 400 calc(var(--w) * 0.13) / 1.1 var(--serif);
+    text-align: center;
+  }
+  /* Current power and toughness, large: ink on bone, as the table's own cards print it. */
+  .fable-card .pt {
+    position: absolute;
+    right: 2.5%;
+    bottom: 2%;
+    min-width: 2.2em;
+    padding: 0.05em 0.2em 0;
+    border: 1.5px solid var(--card-edge);
+    border-radius: 4px;
+    background: linear-gradient(var(--bone), var(--bone-2));
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.55);
+    color: var(--ink);
+    font:
+      700 max(17px, calc(var(--w) * 0.17)) / 1.05 var(--num),
+      sans-serif;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    animation: fable-figure 0.9s ease-out;
+  }
+  /* Identical tokens behind one face: the edges of the cards under it, and a pile's sign saying how many. */
+  .fable-card.stacked {
+    box-shadow:
+      0 0 0 1px var(--card-edge),
+      calc(var(--w) * 0.05) calc(var(--w) * -0.05) 0 -1px var(--ink-2),
+      calc(var(--w) * 0.05) calc(var(--w) * -0.05) 0 0 var(--card-edge),
+      calc(var(--w) * 0.1) calc(var(--w) * -0.1) 0 -1px var(--wood-base),
+      calc(var(--w) * 0.1) calc(var(--w) * -0.1) 0 0 var(--card-edge),
+      calc(var(--w) * 0.05) calc(var(--w) * 0.08) calc(var(--w) * 0.13) rgba(8, 5, 3, 0.58);
+  }
+  .fable-card .count {
+    position: absolute;
+    left: calc(var(--w) * -0.04);
+    top: calc(var(--w) * -0.04);
+    min-width: 1.8em;
+    padding: 0.06em 0.18em 0;
+    border: 1.5px solid var(--card-edge);
+    border-radius: 4px;
+    background: var(--sheet);
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.55);
+    color: var(--ink);
+    font:
+      700 max(15px, calc(var(--w) * 0.17)) / 1.05 var(--num),
+      sans-serif;
+    text-align: center;
+  }
+  /* Damage marked on a creature, in the scribe's red on a slip; and where it went when it left. */
+  .fable-card .hit {
+    position: absolute;
+    left: 2.5%;
+    bottom: 2%;
+    display: flex;
+    align-items: center;
+    gap: 0.14em;
+    padding: 0.05em 0.22em 0;
+    border: 1.5px solid var(--card-edge);
+    border-radius: 4px;
+    background: var(--sheet);
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.55);
+    color: var(--sig-danger-ink);
+    font:
+      700 max(17px, calc(var(--w) * 0.17)) / 1.05 var(--num),
+      sans-serif;
+  }
+  .fable-card .hit b::before {
+    content: "−";
+  }
+  .fable-card .hit .l-icon {
+    --icon-ground: var(--bone);
+    width: 0.86em;
+    height: 0.86em;
+    color: var(--ink);
+  }
+  .fable-card.fallen img {
+    filter: grayscale(1) brightness(0.4);
+  }
+  .fable-card.fallen .pt {
+    opacity: 0.5;
+  }
+  /* What a decision makes of a card, in the table's own signals: ember for one I may choose, gold leaf for the one I
+     hold or chose, blood for mine with something aimed at it. */
+  .fable-card.mark-option {
+    box-shadow:
+      0 0 0 2.5px var(--sig-option),
+      0 0 16px 2px color-mix(in srgb, var(--sig-option) 78%, transparent),
+      calc(var(--w) * 0.05) calc(var(--w) * 0.08) calc(var(--w) * 0.13) rgba(8, 5, 3, 0.58);
+  }
+  .fable-card.mark-selected {
+    box-shadow:
+      0 0 0 3px var(--sig-gilt-rim),
+      0 0 0 4.5px var(--ink),
+      0 0 18px 4px color-mix(in srgb, var(--sig-selected) 70%, transparent),
+      calc(var(--w) * 0.05) calc(var(--w) * 0.08) calc(var(--w) * 0.13) rgba(8, 5, 3, 0.58);
+  }
+  .fable-card.mark-danger {
+    box-shadow:
+      0 0 0 3px var(--sig-danger-rim),
+      0 0 18px 3px color-mix(in srgb, var(--sig-danger) 60%, transparent),
+      calc(var(--w) * 0.05) calc(var(--w) * 0.08) calc(var(--w) * 0.13) rgba(8, 5, 3, 0.58);
+  }
+  /* A planeswalker in the fight: gilt-edged, a target in its own right. */
+  .fable-card.is-walker:not(.mark-selected, .mark-option, .mark-danger) {
+    box-shadow:
+      0 0 0 2px var(--gold),
+      0 0 0 3.5px var(--ink),
+      calc(var(--w) * 0.05) calc(var(--w) * 0.08) calc(var(--w) * 0.13) rgba(8, 5, 3, 0.58);
+  }
+  /* My reserve: my creatures out of this fight, each card's head showing under my line. */
+  .fable-card.bench,
+  .fable-card.aside {
+    overflow: hidden;
+    border-radius: calc(var(--w) * 0.05) calc(var(--w) * 0.05) 0 0;
+  }
+  .fable-card.bench {
+    transition: filter 0.3s;
+  }
+  .fable-card.bench img,
+  .fable-card.aside img {
+    height: calc(var(--w) * 1.3968);
+    border-radius: 0;
+  }
+  .fable-card.bench .pt,
+  .fable-card.aside .pt {
+    bottom: 5%;
+  }
+  .fable-card.aside .count {
+    left: 2%;
+    top: 4%;
+  }
+  /* The wing's sign: a slip of vellum, as a pile's. */
+  .fable-sign {
+    position: absolute;
+    translate: -50% -50%;
+    padding: calc(2 * var(--u)) calc(9 * var(--u)) calc(1 * var(--u));
+    border-radius: 4px;
+    background: var(--sheet);
+    box-shadow:
+      inset 0 0 0 1.5px rgba(40, 22, 5, 0.85),
+      0 3px 7px rgba(0, 0, 0, 0.5);
+    color: var(--ink);
+    font: 700 calc(15 * var(--u)) / 1.2 var(--num);
+    white-space: nowrap;
+  }
+  .fable-card.bench.tapped img,
+  .fable-card.aside.tapped img {
+    filter: grayscale(0.55) brightness(0.62);
+  }
+  .fable-card.bench.away img {
+    filter: grayscale(0.5) brightness(0.55);
+  }
+  .fable-card .away-to {
+    position: absolute;
+    left: 50%;
+    top: 30%;
+    translate: -50% 0;
+    padding: 0.1em 0.5em;
+    border: 1.5px solid var(--card-edge);
+    border-radius: 4px;
+    background: var(--sheet);
+    color: var(--ink);
+    font: italic 400 max(12px, calc(var(--w) * 0.12)) / 1.2 var(--serif);
+    white-space: nowrap;
+  }
+  .fable-card.aside .pt {
+    font-size: max(13px, calc(var(--w) * 0.22));
+  }
+  /* A card the next one overlaps keeps its figures on the side that shows. */
+  .fable-card.bench.stacked {
+    box-shadow:
+      0 0 0 1px var(--card-edge),
+      calc(var(--w) * 0.05) calc(var(--w) * 0.08) calc(var(--w) * 0.13) rgba(8, 5, 3, 0.58);
+  }
+  .fable-card.aside .count {
+    font-size: max(12px, calc(var(--w) * 0.22));
+  }
+
+  /* The stack, standing in the wing: gold for a spell, as on the table. */
+  .fable-spell {
+    box-shadow:
+      0 0 0 2.5px var(--sig-gilt-rim),
+      0 0 0 4px var(--ink),
+      0 0 22px 3px color-mix(in srgb, var(--sig-selected) 55%, transparent),
+      calc(var(--w) * 0.05) calc(var(--w) * 0.08) calc(var(--w) * 0.13) rgba(8, 5, 3, 0.6);
+  }
+  .fable-spell.under img {
+    filter: brightness(0.7);
+  }
+  .fable-thread path {
+    fill: none;
+    stroke-linecap: round;
+  }
+  .fable-thread .glow {
+    stroke: var(--ember-white);
+    stroke-width: 9px;
+    opacity: 0.32;
+    filter: url(#fable-flame);
+  }
+  .fable-thread .line {
+    stroke: var(--ember-white);
+    stroke-width: 2.6px;
+    filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.6));
+  }
+  .fable-thread .pool {
+    fill: var(--ember-white);
+    opacity: 0.4;
+    filter: url(#fable-flame);
+  }
+  .fable-thread .knot {
+    fill: var(--ember-white);
+    stroke: var(--ink);
+    stroke-width: 1.2px;
+  }
+  /* The planeswalker a raised attack is aimed at, carried on its point until that planeswalker stands opposite. */
+  .fable-aimed {
+    position: absolute;
+    border-radius: 50%;
+    background: var(--table) 50% 21% / 250% no-repeat;
+    box-shadow:
+      0 0 0 2px var(--gold),
+      0 0 0 3.5px var(--ink),
+      0 3px 8px rgba(0, 0, 0, 0.6);
+    animation: fable-fade 0.2s 0.25s both;
+  }
+
+  .fable-arrows {
+    position: absolute;
+    inset: 0;
+    overflow: visible;
+  }
+  .fable-arrows path,
+  .fable-arrows circle,
+  .fable-arrows rect {
+    vector-effect: none;
+  }
+
+  /* ---- A blocker stops it: a bronze boss, the chrome's own metal -------------------------------------------------- */
+  .fable-boss {
+    filter: drop-shadow(1.5px 2.5px 2.5px rgba(0, 0, 0, 0.6));
+  }
+  .fable-boss .rim {
+    fill: var(--ember-char);
+    stroke: var(--ember-char);
+    stroke-width: 2.4px;
+    stroke-linejoin: round;
+  }
+  .fable-boss .metal {
+    fill: url(#fable-bronze);
+  }
+  .fable-boss .lamp {
+    fill: url(#fable-lamp);
+  }
+  .fable-boss .ridge {
+    fill: none;
+    stroke: rgba(20, 10, 3, 0.5);
+    stroke-width: 0.9px;
+  }
+  .fable-boss .stud {
+    fill: var(--gold);
+    stroke: var(--card-edge);
+    stroke-width: 0.8px;
+  }
+
+  /* ---- Ember: the table's fire -------------------------------------------------------------------------------------- */
+  .ember.char .singe {
+    fill: rgba(110, 52, 14, 0.75);
+    filter: url(#fable-flame);
+  }
+  .ember.char .burn {
+    fill: var(--ember-char);
+    stroke: var(--ember-char);
+    stroke-width: 2.5px;
+    stroke-linejoin: round;
+    filter: url(#fable-soft);
+  }
+  .ember .haze {
+    fill: var(--ember-flame);
+    opacity: 0.55;
+    filter: url(#fable-flame);
+    mix-blend-mode: screen;
+  }
+  .ember .fire {
+    fill: var(--ember-edge);
+  }
+  .ember .point {
+    fill: var(--ember-flame);
+  }
+  .ember .point.back {
+    fill: var(--ember-coal);
+  }
+  .ember .heart {
+    fill: var(--ember-gold);
+    filter: url(#fable-soft);
+  }
+  .ember .flare {
+    fill: url(#fable-hot);
+    opacity: 0.55;
+    mix-blend-mode: screen;
+  }
+  .ember .glint {
+    fill: var(--ember-white);
+    filter: url(#fable-soft);
+  }
+  .ember.dealt .haze {
+    fill: var(--ember-gold);
+    opacity: 0.9;
+  }
+  .ember.dealt .fire {
+    fill: var(--sig-option);
+  }
+  .ember.dealt .point {
+    fill: var(--ember-gold);
+  }
+  .ember.dealt .heart,
+  .ember.dealt .glint {
+    fill: var(--ember-white);
+  }
+  .ember.dealt .flare {
+    opacity: 0.9;
+  }
+  .ember .spark {
+    fill: var(--ember-gold);
+    mix-blend-mode: screen;
+    animation: fable-spark 1.7s ease-in-out infinite;
+  }
+  .ember .spark.s1 {
+    fill: var(--sig-option);
+    animation-delay: -0.6s;
+  }
+  .ember .spark.s2 {
+    fill: var(--ember-gold);
+    animation-delay: -1.1s;
+  }
+  .ember.possible .point.unlit {
+    fill: rgba(26, 10, 4, 0.35);
+    stroke: var(--sig-option);
+    stroke-width: 1.5px;
+    stroke-dasharray: 3 4;
+    stroke-linecap: round;
+  }
+  .fable-figure.ember .burn,
+  .fable-total.ember .burn {
+    fill: url(#fable-brand);
+  }
+  .fable-figure.ember .ring,
+  .fable-total.ember .ring,
+  .fable-figure.ember .rays,
+  .fable-total.ember .rays {
+    fill: none;
+    stroke: var(--ember-edge);
+    stroke-width: 2px;
+    stroke-linecap: round;
+    filter: drop-shadow(0 0 2.5px var(--ember-flame));
+  }
+  .fable-figure.ember .ring.fine,
+  .fable-total.ember .ring.fine {
+    stroke-width: 1px;
+    opacity: 0.75;
+  }
+  .fable-figure.ember text,
+  .fable-total.ember text {
+    fill: var(--ember-gold);
+    font-family: var(--serif);
+    text-anchor: middle;
+    filter: drop-shadow(0 0 3px var(--ember-flame));
+  }
+  .fable-figure.ember .hot,
+  .fable-total.ember .hot {
+    fill: url(#fable-hot);
+  }
+  .fable-figure.ember.dealt .ring,
+  .fable-total.ember.dealt .ring,
+  .fable-figure.ember.dealt .rays,
+  .fable-total.ember.dealt .rays {
+    stroke: var(--ember-coal);
+    filter: none;
+  }
+  .fable-figure.ember.dealt text,
+  .fable-total.ember.dealt text {
+    fill: var(--ember-char);
+    filter: none;
+  }
+
+  /* A word on a mark ("Trample", "Double strike"): the old serif, lit, an ink line round it. */
+  .fable-word {
+    fill: var(--ember-white);
+    stroke: var(--ink);
+    stroke-width: 4.5px;
+    paint-order: stroke;
+    stroke-linejoin: round;
+    font: italic 400 calc(15 * var(--u)) var(--serif);
+    letter-spacing: 0.02em;
+  }
+  .fable-word.along {
+    font-size: calc(16 * var(--u));
+  }
+
+  .fable-pile,
+  .fight-page,
+  .fable-spread button {
+    background: var(--plaque);
+    box-shadow: var(--plaque-shadow), var(--btn-edge);
+    color: var(--btn-act-ink);
+    border: 0;
+    border-radius: 5px;
+    font: 700 calc(16 * var(--u)) / 1.2 var(--num);
+    pointer-events: auto;
+    cursor: pointer;
+  }
+  .fight-page {
+    position: absolute;
+    margin-top: 4px;
+    padding: 4px 10px;
+  }
+  .fable-pile {
+    position: absolute;
+    box-shadow:
+      var(--plaque-shadow),
+      var(--btn-edge),
+      0 3px 0 var(--ink-2),
+      0 5px 0 var(--card-edge);
+  }
+  .fable-card button.count {
+    pointer-events: auto;
+    cursor: pointer;
+  }
+  .fable-spread {
+    position: absolute;
+    inset: 0;
+    background: color-mix(in srgb, var(--table) 87%, transparent);
+  }
+  .fable-spread header {
+    position: absolute;
+    inset-inline: 5%;
+    display: flex;
+    align-items: center;
+    gap: 1em;
+    color: var(--bone);
+    font: 400 calc(22 * var(--u)) var(--serif);
+  }
+  .fable-spread button {
+    padding: 0.5em 0.8em;
+  }
+  .fable-spread button:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+  .fable-card.fable-drag {
+    z-index: 10;
+    opacity: 1;
+    animation: none;
+    transition: none;
+  }
+  .fable-card.fable-drag-origin {
+    opacity: 0.4;
+  }
+
+  .fable-close {
+    position: absolute;
+    right: max(18px, var(--safe-right, 0px));
+    top: calc(var(--safe-top, 0px) + 62 * var(--u));
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 5px;
+    background: var(--plaque);
+    box-shadow: var(--plaque-shadow), var(--btn-edge);
+    color: var(--btn-act-ink);
+    text-shadow: var(--btn-act-ink-shadow);
+    font: 400 20px var(--serif);
+    cursor: pointer;
+    pointer-events: auto;
+  }
+
+  /* Each piece arrives along its flow: cards settle, then the marks are drawn from the attacker outward. */
+  @keyframes fable-in {
+    from {
+      opacity: 0;
+      transform: scale(0.94);
+    }
+  }
+  @keyframes fable-fade {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes fable-figure {
+    from {
+      box-shadow:
+        0 0 0 3px var(--sig-gilt-rim),
+        0 0 16px 4px var(--sig-selected);
+    }
+  }
+  @keyframes fable-spark {
+    50% {
+      opacity: 0.25;
+    }
+  }
+  @keyframes fable-draw-down {
+    from {
+      clip-path: inset(-14px -14px 100% -14px);
+    }
+    to {
+      clip-path: inset(-14px);
+    }
+  }
+  @keyframes fable-draw-up {
+    from {
+      clip-path: inset(100% -14px -14px -14px);
+    }
+    to {
+      clip-path: inset(-14px);
+    }
+  }
+  .flow-down .fable-strike {
+    animation: fable-draw-down 0.34s 0.1s cubic-bezier(0.3, 0.7, 0.2, 1) both;
+  }
+  .flow-up .fable-strike {
+    animation: fable-draw-up 0.34s 0.1s cubic-bezier(0.3, 0.7, 0.2, 1) both;
+  }
+  .fable-total,
+  .fable-thread {
+    animation: fable-fade 0.25s 0.3s both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .fable-card,
+    .fable-spell,
+    .fable-strike,
+    .fable-total,
+    .fable-thread,
+    .fable-aimed,
+    .fable-card .pt,
+    .ember .spark {
+      animation: none;
+      transition: none;
+    }
+  }
+
+  /* ---- The nameplates as the combat's tabs ---------------------------------------------------------------------- */
+  /* An opponent with no part in the fight shown steps back; a defender's plate is a tab carrying its fight's total
+     on a slip hung toward the table; the tab on screen wears the lamp. */
+  .l-plate.fight-out {
+    filter: grayscale(0.7) brightness(0.5);
+    opacity: 0.82;
+  }
+  .l-plate.fight-shown .bronze,
+  .l-plate.fight-shown .tab {
+    box-shadow:
+      var(--plaque-shadow),
+      var(--btn-edge),
+      0 0 0 2px var(--sig-gilt-rim),
+      0 0 16px 2px color-mix(in srgb, var(--sig-selected) 60%, transparent);
+  }
+  .l-plate.fight-tab:not(.fight-shown) {
+    filter: brightness(0.86) drop-shadow(0 4px 8px rgba(0, 0, 0, 0.55));
+  }
+  /* The total: a slip of vellum hung from the plate, the figure in the scribe's red, as a debit against the life. */
+  .l-plate .fight-seal {
+    position: absolute;
+    left: 50%;
+    top: calc(100% + 6 * var(--u));
+    translate: -50% 0;
+    display: flex;
+    align-items: center;
+    gap: calc(5 * var(--u));
+    min-width: calc(50 * var(--u));
+    justify-content: center;
+    padding: calc(2 * var(--u)) calc(10 * var(--u)) calc(1 * var(--u));
+    border-radius: 4px;
+    background: var(--sheet);
+    box-shadow:
+      inset 0 0 0 1.5px rgba(40, 22, 5, 0.85),
+      inset 0 -3px 0 var(--sig-danger-ink),
+      0 4px 9px rgba(0, 0, 0, 0.55);
+    color: var(--sig-danger-ink);
+    font: 400 calc(26 * var(--u)) / 1.1 var(--serif);
+    text-shadow: none;
+    pointer-events: none;
+  }
+  .l-plate .fight-seal .l-icon {
+    --icon-ground: var(--bone);
+    width: calc(17 * var(--u));
+    height: calc(17 * var(--u));
+    color: var(--ink);
+  }
+  .l-plate.mine .fight-seal {
+    top: auto;
+    bottom: calc(100% + 6 * var(--u));
+  }
+  .l-plate.fight-tab:not(.fight-shown) .fight-seal {
+    scale: 0.86;
+    transform-origin: 50% 0;
+  }
+  .l-plate .fight-seal.dealt {
+    background: var(--sig-danger-ink);
+    box-shadow:
+      inset 0 0 0 1.5px rgba(40, 22, 5, 0.85),
+      0 4px 9px rgba(0, 0, 0, 0.55);
+    color: var(--text);
+  }
+  .l-plate .fight-seal.dealt .l-icon {
+    --icon-ground: var(--sig-danger-ink);
+    color: var(--text);
+  }
+}

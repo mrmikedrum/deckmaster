@@ -20,18 +20,13 @@ export function defaultDefender(refs: readonly AttackRef[], isIn: (seat: string)
   return tos.find((t) => typeof t === "string" && isIn(t)) ?? tos[0] ?? null;
 }
 
-/** Tap a creature: take it back, or pick it at the current defender. */
+/** Tap a creature: pick it at the current defender; one already attacking there is taken back, and one attacking
+ *  someone else turns to the current defender. */
 export function toggleAttacker(sel: Sel, refs: readonly AttackRef[], card: CardId, to: string | number | null): number[] {
-  return sel.some((o) => refs[o - 1]?.card === card) ? without(sel, refs, card) : [...sel, pairFor(refs, card, to)];
-}
-
-/** Tap another player's plate: the picks so far turn to them where they can. */
-export function retarget(sel: Sel, refs: readonly AttackRef[], to: string): number[] {
-  return sel.map((o) => {
-    const card = refs[o - 1]?.card;
-    const j = refs.findIndex((r) => r.card === card && r.to === to);
-    return j >= 0 ? j + 1 : o;
-  });
+  const at = sel.find((o) => refs[o - 1]?.card === card);
+  if (at === undefined) return [...sel, pairFor(refs, card, to)];
+  const here = pairFor(refs, card, to);
+  return refs[at - 1]?.to === to || here === at ? without(sel, refs, card) : sel.map((o) => (o === at ? here : o));
 }
 
 /** "Everyone attacks": every creature at the current defender. */

@@ -11,7 +11,7 @@ import type { TableModel } from "../../src/model";
 import type { CardId } from "../../src/protocol";
 import { catalog, corpusSnapshot, viewerOf } from "../model/fixtures";
 import { SUPPORTED } from "./boards";
-import { reach, underClash } from "./reach";
+import { reach } from "./reach";
 
 const VP = { w: 1180, h: 820 };
 const model = (name: string): TableModel => modelOf(corpusSnapshot(name), catalog, viewerOf())!;
@@ -26,7 +26,7 @@ const ATTACK = "037-attack-poison.json", BLOCK = "033-block-attack-on-planeswalk
 /** Every group a tap can reach, reached with a 44 px patch (a plate needs only a point). */
 function shortfalls(plan: TablePlan): string[] {
   const r = reach(plan);
-  return plan.hits.groups.filter((g) => !underClash(plan, g) && r.get(g.id)!.side < (g.kind === "plate" ? 1 : TAP_PX)).map((g) => `${g.id} ${r.get(g.id)!.side}px`);
+  return plan.hits.groups.filter((g) => r.get(g.id)!.side < (g.kind === "plate" ? 1 : TAP_PX)).map((g) => `${g.id} ${r.get(g.id)!.side}px`);
 }
 
 describe("the fight, as the table plans it (mat's pages too)", () => {
@@ -92,7 +92,7 @@ describe("lanes", () => {
     // a blocked attack whose blocker is gone aims at no one
     expect(combatLanes(plan.seats, you, { attacks: [{ attacker: id(834), defender: { seat: you } }], blocks: [{ blocker: id(99999), attacker: id(834) }] })).toEqual([]);
     // attacks from one seat at one page are a trunk: one landing, one crest (054 has three at Princess)
-    const busy = planTable(tableInputOf(model(BUSY), { viewport: VP, combatForm: "table" }));
+    const busy = planTable(tableInputOf(model(BUSY), { viewport: VP }));
     const at = combatLanes(busy.seats, you, busy.combat).filter((l) => l.defending === seatId("Princess") && "at" in l.to);
     expect(at.length).toBe(3);
     const ends = new Set(at.map((l) => ("at" in l.to ? `${l.to.at.x.toFixed(4)},${l.to.at.z.toFixed(4)}` : "")));

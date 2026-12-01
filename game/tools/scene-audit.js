@@ -16,6 +16,11 @@ const TRACK = () => {
     if (faces[b.id]) Object.assign(rec, { face: faces[b.id].width, stands: faces[b.id].standing });
     out[b.kind === "page" && pc ? "floor" + pidOf(pc.seat) : b.id] = rec;
   }
+  const battle = document.querySelector(".battle-focus:not([inert] *)");
+  for (const face of battle?.querySelectorAll("[data-combat-card]") ?? []) {
+    const b = face.getBoundingClientRect(), card = face.dataset.combatCard;
+    out["battle:" + card] = { role: "unit", pid: null, name: nameOf([Number(card)]), box: [b.left, b.top, b.right, b.bottom] };
+  }
   return { objects: out };
 };
 

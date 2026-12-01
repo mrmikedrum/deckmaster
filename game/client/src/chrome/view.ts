@@ -89,6 +89,9 @@ export interface PlateView {
   /** In a combat: the unblocked power coming at this seat ("−3"), in its tone; and whether this seat attacks. */
   readonly tally?: PlateTally | null;
   readonly attacking?: boolean;
+  /** A focus is up that this opponent has no part in: its plate steps back. */
+  readonly quiet?: boolean;
+
   /** Its commanders waiting in the command zone: a portrait each, against the plate, every seat alike. A tap reads it
    *  (mine: a tap or a drag onto the table casts it); `cast`: mine, one I may cast now (the ember on its portrait). */
   readonly commanders?: readonly (PickedCard & { readonly cast?: boolean })[];
@@ -102,43 +105,89 @@ export interface PlateTally {
   readonly place: SeatPlace;
 }
 
-/** The clash's chrome, at the gathering's screen positions (CSS px): the plaque over each wing, the brand in each
- * unblocked attacker's empty slot (its power; hollow at 0), the clasp between each pair. Nothing here is tapped: the
- * table's hit test reaches what they mark. */
-export interface ClashView {
-  readonly unit: number;
-  readonly plaques: readonly {
-    readonly key: string;
-    readonly x: number;
-    readonly y: number;
-    readonly w: number;
-    /** The combat summary, with its tally after the final middle dot. */
-    readonly words: string;
-    readonly cue: "power" | "damage" | null;
-    readonly tone: PlateTally["tone"];
-    readonly place: SeatPlace;
-  }[];
-  readonly brands: readonly {
-    readonly key: string;
-    readonly x: number;
-    readonly y: number;
-    readonly size: number;
-    readonly figure: string | null;
-    /** Twins: how many attackers share the column. */
-    readonly count: number | null;
-    readonly tone: PlateTally["tone"];
-    readonly place: SeatPlace;
-    /** The defender is below (me): the chevron points down; else up. */
-    readonly down: boolean;
-  }[];
-  readonly clasps: readonly { readonly key: string; readonly x: number; readonly y: number }[];
-  /** An attacked planeswalker's tally, over its top edge. */
-  readonly tallies: readonly { readonly key: string; readonly x: number; readonly y: number; readonly figure: string; readonly tone: PlateTally["tone"] }[];
-  /** The column for the fighters past one tier ("8 more · 14 power"); a tap on it opens them. */
-  readonly more: { readonly x: number; readonly y: number; readonly w: number; readonly h: number; readonly words: string } | null;
+export interface CombatFighter {
+  readonly copy: boolean;
+  readonly creature: boolean;
+  readonly importance: number;
+  readonly id: CardId;
+  readonly name: string;
+  readonly image: string | null;
+  readonly stats: string | null;
+  /** Current power, for arrow figures; null for a planeswalker. */
+  readonly power: number | null;
+  readonly keywords: readonly string[];
+  readonly mark: string | null;
+  readonly fallen: boolean;
+  readonly damage: number;
+  /** Battle focus: tapped (it cannot block), a planeswalker, and the zone it left the battlefield for mid-combat. */
+  readonly tapped: boolean;
+  readonly walker: boolean;
+  readonly gone: string | null;
 }
 
-/** A card picked up in a nameplate focus: its printed picture, or a back. */
+/** Something on the stack during a combat, as the battle focus shows it. */
+export interface BattleSpell {
+  readonly id: string;
+  readonly card: CardId | null;
+  readonly name: string;
+  readonly image: string | null;
+  readonly mine: boolean;
+  /** A spell's own card, or an ability of a card on the table. */
+  readonly spell: boolean;
+  readonly targets: readonly { readonly card?: CardId; readonly seat?: string }[];
+}
+
+/** A seat's creatures and planeswalkers on the battlefield that are not in the fight. */
+export interface BattleSide {
+  readonly seat: string;
+  readonly order: number;
+  readonly mine: boolean;
+  readonly others: readonly CombatFighter[];
+}
+
+export interface CombatPairing {
+  readonly attacker: CombatFighter;
+  readonly blockers: readonly CombatFighter[];
+  readonly blocked: boolean;
+  readonly dealt: number;
+}
+
+export interface CombatFront {
+  readonly targetSeat: string | null;
+  readonly name: string;
+  readonly seatOrder: number;
+  readonly key: string;
+  readonly targetCard: CombatFighter | null;
+  readonly incoming: boolean;
+  readonly unblocked: number;
+  readonly dealt: number;
+  readonly pairings: readonly CombatPairing[];
+}
+
+export interface BattleView {
+  readonly sourceSeat: string | null;
+  readonly outgoing: boolean;
+  readonly resolved: boolean;
+  readonly fronts: readonly CombatFront[];
+  /** The fable focus: this combat's key (its tab is forgotten with it), where the attacker sits among the seats, the
+   *  decision of mine it is up for, and my creatures that decision still offers. */
+  readonly key: string;
+  readonly choosing: "attack" | "block" | null;
+  readonly targeting: boolean;
+  readonly attackableSeats: ReadonlySet<string>;
+  readonly stackSeats: ReadonlySet<string>;
+  /** While I declare attackers: the player new attackers go at, or the planeswalker (its controller in `aim`). */
+  readonly aim: string | null;
+  readonly aimCard: CardId | null;
+  /** How far the combat has got: attackers declared (or being declared), blocks in, damage dealt. */
+  readonly stage: "attackers" | "blockers" | "damage";
+  readonly sides: readonly BattleSide[];
+  /** The stack, top first. */
+  readonly stack: readonly BattleSpell[];
+  /** My creatures attacking another defender than the one a page shows, by defender's seat. */
+  readonly me: string | null;
+}
+
 export interface PickedCard {
   readonly id: CardId | null;
   readonly name: string;
@@ -335,8 +384,8 @@ export interface ChromeView {
   readonly newGame: boolean;
   /** Every seat's nameplate. */
   readonly plates: readonly PlateView[];
-  /** The clash up: its plaques, brands and clasps; null otherwise. */
-  readonly clash: ClashView | null;
+  /** The battle focus when it has the table. */
+  readonly battle: BattleView | null;
   /** A nameplate opened. */
   readonly seatFocus: SeatFocusView | null;
 }
@@ -344,6 +393,7 @@ export interface ChromeView {
 /** What the chrome asks of the app itself rather than of play: the focus stack's moves and the Game menu's. */
 export type Order =
   | { readonly t: "dismiss" }
+  | { readonly t: "aside-battle" }
   | { readonly t: "restore"; readonly layer: ChromeLayer }
   | { readonly t: "open"; readonly layer: "inspector" | "menu" | "hand" | "log" | "losses"; readonly card: CardId | null }
   | { readonly t: "dismissRecap" }

@@ -1,7 +1,4 @@
-// Combat on the table, as the scene draws it: in the clash the fighters step out along the middle to its plane and home
-// again (`fight` legs, one after another per seat), over one light shade and a calm ground, with no lanes; in the table
-// form each attack is a lane from its attacker to where it lands, following the pieces as they move; unblocked damage strikes the plaque with a bolt per
-// attacker; and lanes, bolts and every other effect that moves on its own say so in the report (`ambient`).
+// Combat lanes and the damage effects on the table.
 import { describe as suite, expect, it } from "vitest";
 import { planTable, tableInputOf } from "../../src/layout";
 import type { CombatPairs } from "../../src/layout";
@@ -53,39 +50,18 @@ suite("describe", () => {
     for (const p of d.pieces.values()) if (d0.pieces.has(p.id)) expect(p.look.fade, p.id).toBe(d0.pieces.get(p.id)!.look.fade);
   });
 
-  it("attacked (033): the clash. Its fighters stand upright over one light shade on a calm ground, with no lanes; nothing else dims", () => {
+  it("the battle focus keeps the table pieces in place under one light dim", () => {
     const m = model("033-block-attack-on-planeswalker-they-attack.json");
-    const draft: CombatPairs = { attacks: [], blocks: [{ blocker: id(818), attacker: id(834) }] };
-    const f = frame(m, draft);
-    const d = describe({ model: m, plan: f.plan, cues: f.cues, focus: NO_FOCUS, hover: null });
+    const f = frame(m, null);
+    const d = describe({ model: m, plan: f.plan, cues: f.cues, focus: { ...NO_FOCUS, layer: "clash" }, hover: null });
+    const calm = describe({ model: m, plan: f.plan, cues: f.cues, focus: NO_FOCUS, hover: null });
     expect(d.lanes).toEqual([]);
-    expect(d.scrim).toBe(materials.shade.clash);
-    expect(d.ground).not.toBeNull();
-    const fighters = [...d.pieces.values()].filter((p) => p.fight);
-    // (and my planeswalker 819, which 872 attacks: at the end of its wing)
-    expect(fighters.map((p) => p.members[0]).sort()).toEqual([818, 819, 834, 872].map(id).sort());
-    for (const p of fighters) {
-      expect(d.above.has(p.id)).toBe(true);
-      expect(d.aloft?.has(p.id)).toBe(true);
-      expect(p.look.tap).toBe(0);
-      expect(d.highlight.has(p.id)).toBe(false);
-    }
-    // a non-fighter keeps its fade at rest: one shade, never a second dim per piece
-    const calm = frame(m, null, { plan: planTable(tableInputOf(m, { viewport: VP, combatForm: "table" })) });
-    const d0 = describe({ model: m, plan: calm.plan, cues: calm.cues, focus: NO_FOCUS, hover: null });
-    for (const p of d.pieces.values()) if (!p.fight && d0.pieces.has(p.id) && p.kind === "unit") expect(p.look.fade, p.id).toBe(d0.pieces.get(p.id)!.look.fade);
+    expect(calm.lanes.length).toBeGreaterThan(0);
+    expect(d.scrim).toBe(materials.shade.battle);
+    expect(d.above.size).toBe(0);
+    for (const p of d.pieces.values()) expect(p.pose).toEqual(calm.pieces.get(p.id)?.pose);
   });
 
-  it("while I decide, what of mine I may choose stands above the shade; once decided it goes under", () => {
-    const m = model("033-block-attack-on-planeswalker-they-attack.json");
-    const plan = planTable(tableInputOf(m, { viewport: VP }));
-    const mine = [...plan.seats.get(seatId("You"))!.units].find((u) => !u.fighting && u.role === "creature")!;
-    const marks = { ...NO_CUES.marks, cards: new Map([[mine.members[0]!, "option" as const]]) };
-    const asking = describe({ model: m, plan, cues: { ...NO_CUES, marks }, focus: NO_FOCUS, hover: null });
-    expect(asking.above.has(mine.id)).toBe(true);
-    const done = describe({ model: m, plan, cues: NO_CUES, focus: NO_FOCUS, hover: null });
-    expect(done.above.has(mine.id)).toBe(false);
-  });
 });
 
 suite("the stage", () => {
@@ -103,7 +79,7 @@ suite("the stage", () => {
     expect(sampleLeg({ k: "fight", out: true, hop: 0.5, up, wait: 0.4 }, a, b, 0.3, 500).pos).toEqual(a.pos);
   });
 
-  it("draws the lane from the attacker where it stands; a fighter steps out to the clash by a fight leg", () => {
+  it("draws the lane from the attacker where it stands", () => {
     const m = model("037-attack-poison.json");
     const stage = new Stage();
     let t = 1000;
@@ -116,13 +92,6 @@ suite("the stage", () => {
     const p0 = out.view.lanes[0]!.points[0]!;
     expect(Math.hypot(p0.x - foot(piece.now).x, p0.z - foot(piece.now).z)).toBeLessThan(0.31);
     expect(out.report.ambient).toBe(true);
-    // attacked: the fighters walk out to the clash
-    const at = model("033-block-attack-on-planeswalker-they-attack.json");
-    const s2 = new Stage();
-    s2.show(frame(at, null, { mode: "cut", plan: planTable(tableInputOf(at, { viewport: VP, combatForm: "table" })) }), t);
-    s2.show(frame(at, null), (t += 16));
-    const walking = s2.inspect().pieces.find((p) => p.members.includes(id(834)))!;
-    expect(walking.moving).toBe(true);
     // reduced motion holds the effects still
     expect(stage.show(frame(m, DRAFT, { reducedMotion: true }), t + 16).view.still).toBe(true);
   });

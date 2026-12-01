@@ -49,13 +49,12 @@ export interface FocusState {
 
 /**
  * What the app keeps for one combat, from its first sight to its end (whatever its fighters or its form do meanwhile):
- * the order the clash first stood its attackers in, and whether the combat raises the clash now. What happened in it
- * (who is blocked, what damage was dealt) is the engine's, read from each snapshot.
+ * whether the battle focus is wanted, and the identity used to keep the battle's card positions.
  */
 export interface CombatMemory {
   /** The combat's identity: its game, turn and Forge's combat ordinal. */
   readonly key: string;
-  readonly order: readonly CardId[];
+  readonly identity: object;
   readonly wanted: boolean;
 }
 
@@ -179,7 +178,7 @@ function combatSync(f: FocusState, c: CombatSight | undefined): FocusState {
   if ((sight?.key ?? "") !== (next.combat?.key ?? "")) {
     const { combat: _, ...rest } = close(next, "clash");
     void _;
-    next = sight ? { ...rest, combat: { key: sight.key, order: [], wanted: false } } : rest;
+    next = sight ? { ...rest, combat: { key: sight.key, identity: {}, wanted: false } } : rest;
   }
   const mem = next.combat;
   if (!sight || !mem) return next;

@@ -20,6 +20,16 @@ export const signal = {
   lit: "#ffc65c",
 } as const;
 
+/** The table's Ember, from the charred root to the hot point. */
+export const ember = {
+  char: "#170904",
+  coal: "#8e1a10",
+  edge: "#c8321e",
+  flame: "#ff5a1f",
+  gold: signal.lit,
+  white: "#fffbe8",
+} as const;
+
 /** The Grimoire: the table is the open pages of a tome, each seat an illuminated page bound in oxidised bronze. */
 export const colour = {
   table: "#1a110a",

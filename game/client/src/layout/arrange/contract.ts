@@ -362,6 +362,7 @@ export interface Arrangement {
   /** Derived from units, never trusted. */
   readonly home: ReadonlyMap<CardId, UnitId>;
   readonly pages: { readonly count: number; readonly current: number; readonly offeredOn: readonly number[] } | null;
+  readonly importance?: ReadonlyMap<CardId, number>;
   readonly attention: readonly Attention[];
   readonly seat: SeatFacts | null;
   readonly used: { readonly frame: Rect; readonly screen: Rect };

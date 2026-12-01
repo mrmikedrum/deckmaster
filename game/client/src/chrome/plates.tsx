@@ -3,6 +3,7 @@
 // the tap on its plate (a target when a decision asks for a player; otherwise it opens the seat in words). The focus
 // lays the summary out in words, one line led by each icon, so the page teaches the plate, with the seat's zones picked
 // up as printed cards. Pure projections; each sends an act for play or an order for the app.
+import { Fragment } from "preact";
 import type { JSX } from "preact";
 import { useMemo, useRef } from "preact/hooks";
 import type { CardId } from "../protocol";
@@ -11,6 +12,14 @@ import type { GlyphPart } from "../theme";
 import type { Send } from "./send";
 import { Close, onScrim } from "./sheet";
 import type { IconKind, PickedCard, PlateView, SeatFocusView } from "./view";
+
+/** A plate as a tab of the combat focus. */
+export interface PlateFight {
+  readonly role: "attacker" | "defender" | "out";
+  readonly shown: boolean;
+  readonly switchable: boolean;
+  readonly seal: { readonly n: number; readonly dealt: boolean } | null;
+}
 
 /** A seat glyph (theme's SEAT_GLYPHS): ink on a 24 box, the same on the plate and in its focus; struck through when the
  * absence is the answer. */
@@ -111,21 +120,25 @@ function Portrait({ card, seat, mine, send }: { card: PickedCard & { readonly ca
  * of another kind (a menu, a sheet, the inspector): a plate answers decisions, so it is reached only from the table or
  * from the nameplate focus, where another plate is the way to another seat.
  */
-export function Plates({ plates, open, inert, send }: { plates: readonly PlateView[]; open: string | null; inert: boolean; send: Send }): JSX.Element {
+export function Plates({ plates, open, inert, send, fight, onTab }: { plates: readonly PlateView[]; open: string | null; inert: boolean; send: Send; fight?: ReadonlyMap<string, PlateFight> | null; onTab?: (seat: string) => void }): JSX.Element {
   return (
     <div class="l-plates" inert={inert}>
       {plates.map((p) => {
         const waiting = (p.commanders ?? []).map((c) => `, ${c.name} ${WORD.command}`).join("");
+        // A nameplate also turns to its opponent’s page during combat.
+        const tab = fight?.get(p.seat) ?? null;
+        const fighting = tab ? [tab.role === "out" && !p.mine ? "fight-out" : "", tab.role === "defender" ? "fight-tab" : "", tab.shown ? "fight-shown" : "", tab.role === "attacker" ? "fight-attacker" : ""] : [];
         const said = p.out ? `${p.name}, out of the game` : `${p.name}, ${p.life} life, ${p.icons.map((i) => `${i.figure} ${WORD[i.kind]}`).join(", ")}${waiting}${p.tally ? `, ${p.tally.figure.slice(1)} unblocked` : ""}`;
+        const directTarget = tab?.switchable && p.ring !== null && onTab;
         return (
+          <Fragment key={p.seat}>
           <button
-            key={p.seat}
             type="button"
-            class={["l-plate", p.mine ? "mine" : "", p.active ? "turn" : "", p.ring ?? "", p.out ? "out" : "", p.attacking ? "attacking" : "", open === p.seat ? "open" : ""].filter(Boolean).join(" ")}
+            class={["l-plate", p.mine ? "mine" : "", p.active ? "turn" : "", p.ring ?? "", p.out ? "out" : "", p.attacking ? "attacking" : "", open === p.seat ? "open" : "", p.quiet ? "fight-out" : "", ...fighting].filter(Boolean).join(" ")}
             data-plate={p.seat}
             data-fk={`plate:${p.seat}`}
             aria-label={said}
-            aria-expanded={open === p.seat}
+            aria-expanded={tab?.shown ?? (open === p.seat)}
             style={`left:${p.x}px;top:${p.y}px;${p.mine ? "transform:translate(-50%,-100%);" : ""}--u:${p.unit}px;--seat:var(--seat-${p.place})`}
             onClick={(e) => {
               // My graveyard and exile counts open those zones directly.
@@ -137,6 +150,8 @@ export function Plates({ plates, open, inert, send }: { plates: readonly PlateVi
                 if (cmd.dataset["dragged"]) return void delete cmd.dataset["dragged"];
                 if (cmd.dataset["cmd"]) return send({ a: "tap", on: { card: Number(cmd.dataset["cmd"]) as CardId } });
               }
+              // Player targeting keeps the plate as an answer. Other plates can turn the page.
+              if (tab?.switchable && onTab && p.ring === null) return onTab(p.seat);
               send(p.out ? { t: "seat", seat: p.seat } : { a: "tap", on: { group: p.group as never, members: [] } });
             }}
           >
@@ -160,6 +175,12 @@ export function Plates({ plates, open, inert, send }: { plates: readonly PlateVi
                 </span>
               )}
             </span>
+            {tab?.seal && !directTarget ? (
+              <span class={tab.seal.dealt ? "fight-seal dealt" : "fight-seal"} aria-label={`${tab.seal.n} ${tab.seal.dealt ? "dealt" : "unblocked"}`}>
+                <Icon kind="power" />
+                {tab.seal.n}
+              </span>
+            ) : null}
             {p.icons.length ? (
               <span class="tab">
                 {p.icons.map((i) => (
@@ -171,6 +192,14 @@ export function Plates({ plates, open, inert, send }: { plates: readonly PlateVi
               </span>
             ) : null}
           </button>
+          {directTarget ? (
+            <button class="fight-page" type="button" aria-label={`View ${p.name}'s combat page`}
+              style={`left:${p.x}px;top:${p.y + Math.max(44, 44 * p.unit)}px;--u:${p.unit}px`}
+              onClick={() => directTarget(p.seat)}>
+              View side
+            </button>
+          ) : null}
+          </Fragment>
         );
       })}
     </div>

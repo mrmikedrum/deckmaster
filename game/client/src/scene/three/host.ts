@@ -30,7 +30,6 @@ import type { Assets } from "./assets";
 import { applyCamera, cameraParams, renderSizes } from "./camera";
 import type { CameraParams } from "./camera";
 import { DecalBatch } from "./batch";
-import type { FocusWell } from "./focus-pass";
 import { CardDeck } from "./cards";
 import { DiceDeck } from "./dice";
 import type { DieKind, Solid } from "./dice";
@@ -273,12 +272,9 @@ export class Host {
     this.world.tone(k);
   }
 
-  /** A focus's scrim over the table (its alpha, 0 for none), and the clash's calm ground under it (or null); what is on
-   *  the ABOVE layer draws over both. */
-  setScrim(alpha: number, well: FocusWell | null = null): void {
+  /** A focus's scrim over the table. The ABOVE layer draws over it. */
+  setScrim(alpha: number): void {
     this.focusPass.alpha = alpha;
-    this.focusPass.well = well;
-    this.focusPass.size = this.viewport;
   }
 
   /** The viewport the host was last given. */

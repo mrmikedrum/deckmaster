@@ -3,6 +3,7 @@
 // Each moment is its envelopes on the scripted transport, then the taps and keys it names, then a screenshot once the
 // table is settled.
 //   npm run build && node tools/combat-stills.js <outdir> [only,names] [--audit] [--viewport WxH]
+//   npm run build && node tools/combat-stills.js --demo
 const fs = require("fs"), path = require("path");
 const { chromium } = require("playwright");
 const { TRACK, AUDIT } = require("./scene-audit.js");
@@ -44,9 +45,9 @@ function blockDecision(attackers) {
   return { id: 7, kind: "block", prompt: "Declare blockers", options: refs.map(() => "block"), refs, min: 0, max: refs.length };
 }
 /** My attack decision: each untapped creature of mine at each opponent. */
-function attackDecision() {
+function attackDecision(walkers = []) {
   const refs = [];
-  for (const m of MINE) for (const to of ["Marath", "Atraxa", "Dack"]) refs.push({ card: m, to });
+  for (const m of MINE) for (const to of ["Marath", "Atraxa", "Dack", ...walkers]) refs.push({ card: m, to });
   return { id: 8, kind: "attack", prompt: "Declare attackers", options: refs.map(() => "attack"), refs, min: 0, max: refs.length };
 }
 
@@ -274,8 +275,113 @@ const crowdedTarget = (v) => {
   return decide(v, "targets", "target for Return target creature to its owner's hand.", mine.map((c) => [`${c.name} (${c.id})`, c.id]), { edit: (e) => (e.view.players = clone(CROWDED.view.players)) });
 };
 
+// ---- The battle focus through one combat: my attack on Marath, with a trick ------------------------------------------
+const MY4 = [[1089, "Marath"], [1057, "Marath"], [1027, "Marath"], [1090, "Marath"]];
+const MARATH_BLOCKS = [[1064, 1089], [1066, 1057]];
+const TEZZERET = 1073;
+/** A play decision of mine: pass, or the named cards of my hand. */
+const playDecision = (id, cards) => ({ id, kind: "play", prompt: "", options: ["Pass", ...cards.map(([n]) => n)], refs: [{}, ...cards.map(([, card]) => ({ card }))], min: 1, max: 1, mine: true });
+/** Snap leaves my hand for the stack, aimed at `target`. */
+const snapOnStack = (e, target) => {
+  const me = e.view.players.find((p) => p.name === "You"), snap = me.hand.find((c) => c.id === 1004);
+  me.hand = me.hand.filter((c) => c.id !== 1004);
+  e.view.stack = [{ id: 9004, source: { ...snap, zone: "stack" }, controller: "You", spell: true, text: "Snap", targets: [target] }];
+};
+/** Snap has resolved: it is in my graveyard and `target` has gone back to its owner's hand. */
+const snapped = (e, target) => {
+  const me = e.view.players.find((p) => p.name === "You"), snap = me.hand.find((c) => c.id === 1004);
+  me.hand = me.hand.filter((c) => c.id !== 1004);
+  me.graveyard = [...(me.graveyard || []), snap];
+  for (const p of e.view.players) p.battlefield = p.battlefield.filter((c) => c.id !== target);
+  e.view.combat.blockers = e.view.combat.blockers.filter((b) => b.id !== target);
+};
+const battle = (v, o) => Object.assign(fight({ active: "You", attackers: MY4, ...o }), { v });
+const BATTLE = {
+  plan: battle(20, { attackers: [], phase: "COMBAT_DECLARE_ATTACKERS", tap: false, decision: attackDecision([TEZZERET]) }),
+  wait: battle(21, { phase: "COMBAT_DECLARE_ATTACKERS", priority: "Marath" }),
+  blocks: battle(22, { blockers: MARATH_BLOCKS, decision: playDecision(31, [["Snap", 1004]]) }),
+  target: battle(23, { blockers: MARATH_BLOCKS, decision: { id: 32, kind: "targets", prompt: "target for Return target creature to its owner's hand. Untap up to two lands.", options: ["Herd Baloth", "Beast", "Marath, Will of the Wild"], refs: [{ card: 1064 }, { card: 1066 }, { card: 1015 }], min: 1, max: 1, mine: true } }),
+  trick: battle(24, { blockers: MARATH_BLOCKS, decision: playDecision(33, []), edit: (e) => snapOnStack(e, 1064) }),
+  resolved: battle(25, { blockers: MARATH_BLOCKS, decision: playDecision(34, []), edit: (e) => snapped(e, 1064) }),
+  damage: battle(26, {
+    blockers: MARATH_BLOCKS, phase: "COMBAT_DAMAGE", priority: "Marath",
+    edit: (e, seat, card) => {
+      snapped(e, 1064);
+      const me = seat("You"), waves = card(1057);
+      seat("Marath").life -= 4;
+      me.graveyard = [...me.graveyard, waves];
+      me.battlefield = me.battlefield.filter((c) => c.id !== 1057);
+      e.view.combat.damage = [
+        { source: 1027, target: "Marath", defender: "Marath", amount: 2 },
+        { source: 1090, target: "Marath", defender: "Marath", amount: 2 },
+        { source: 1057, target: 1066, defender: "Marath", amount: 2 },
+        { source: 1066, target: 1057, defender: null, amount: 4 },
+      ];
+    },
+  }),
+};
+const WALKER_ATTACK = [[1089, TEZZERET], [1027, TEZZERET], [1057, "Atraxa"], [1090, "Atraxa"]];
+const BATTLE_MOMENTS = {
+  "battle-1-plan": { what: "I may attack: my creatures below, Marath's untapped creatures above; nothing picked yet", env: BATTLE.plan },
+  "battle-2-declare": { what: "Four of mine picked at Marath: each steps up and raises its mark", env: BATTLE.plan, acts: [{ card: 1089 }, { card: 1057 }, { card: 1027 }, { card: 1090 }] },
+  "battle-3-wait": { what: "Declared, waiting for Marath: the focus holds the attack", envs: [BATTLE.plan, BATTLE.wait] },
+  "battle-4-blocks": { what: "Marath's blocks are in and I have priority: two blockers have walked out to face my attackers", envs: [BATTLE.plan, BATTLE.wait, BATTLE.blocks] },
+  "battle-5-target": { what: "Snap, cast from my hand: its target is chosen on the faces in the fight", envs: [BATTLE.plan, BATTLE.wait, BATTLE.blocks, BATTLE.target] },
+  "battle-6-trick": { what: "Snap on the stack, in the focus's wing, its thread on Herd Baloth", envs: [BATTLE.plan, BATTLE.wait, BATTLE.blocks, BATTLE.target, BATTLE.trick] },
+  "battle-7-resolved": { what: "Snap resolved: Herd Baloth is gone from where it stood; Meloku stays blocked", envs: [BATTLE.plan, BATTLE.wait, BATTLE.blocks, BATTLE.target, BATTLE.trick, BATTLE.resolved] },
+  "battle-8-damage": { what: "Damage: 4 to Marath, Master of Waves died to the Beast", envs: [BATTLE.plan, BATTLE.wait, BATTLE.blocks, BATTLE.target, BATTLE.trick, BATTLE.resolved, BATTLE.damage] },
+  "walker-1-declare": {
+    what: "Atraxa's page: two of mine sent at her planeswalker Tezzeret, two at Atraxa herself",
+    env: BATTLE.plan, acts: [{ plate: "Atraxa" }, { card: TEZZERET }, { card: 1089 }, { card: 1027 }, { plate: "Atraxa" }, { card: 1057 }, { card: 1090 }],
+  },
+  "walker-2-wait": { what: "Declared at Atraxa and Tezzeret: each mark at the planeswalker carries its portrait", envs: [BATTLE.plan, battle(21, { attackers: WALKER_ATTACK, phase: "COMBAT_DECLARE_ATTACKERS", priority: "Atraxa" })] },
+  "walker-3-blocks": {
+    what: "Atraxa blocks Meloku with Brimaz: Faerie Mastermind's mark lands on Tezzeret, two go through to Atraxa",
+    envs: [BATTLE.plan, battle(21, { attackers: WALKER_ATTACK, phase: "COMBAT_DECLARE_ATTACKERS", priority: "Atraxa" }), battle(22, { attackers: WALKER_ATTACK, blockers: [[1221, 1089]], decision: playDecision(31, [["Snap", 1004]]) })],
+  },
+  "double-1-blocks": {
+    what: "Marath blocks Meloku with two: the mark forks to both",
+    envs: [BATTLE.plan, BATTLE.wait, battle(22, { blockers: [[1064, 1089], [1066, 1089], [1035, 1057]], decision: playDecision(31, [["Snap", 1004]]) })],
+  },
+  "opponents-trick": {
+    what: "Marath attacks Dack, Dack blocks two: I respond with Snap on Marath, the focus still up",
+    envs: [
+      rest(19),
+      fight({ active: "Marath", attackers: [[1015, "Dack"], [1064, "Dack"], [1105, "Dack"], [1157, "Dack"]], phase: "COMBAT_DECLARE_ATTACKERS", priority: "Marath" }),
+      Object.assign(fight({ active: "Marath", attackers: [[1015, "Dack"], [1064, "Dack"], [1105, "Dack"], [1157, "Dack"]], blockers: [[1024, 1015], [1129, 1064]], decision: playDecision(41, []), edit: (e) => snapOnStack(e, 1015) }), { v: 21 }),
+    ],
+  },
+  "attacked-trick": {
+    what: "Atraxa attacks me, my blocks are in: Snap on Steel Overseer on the stack",
+    envs: [
+      rest(19),
+      fight({ active: "Atraxa", attackers: ATRAXA6.map((id) => [id, "You"]), priority: "Atraxa" }),
+      Object.assign(fight({ active: "Atraxa", attackers: ATRAXA6.map((id) => [id, "You"]), blockers: BLOCKS4, decision: playDecision(42, []), edit: (e) => snapOnStack(e, 1041) }), { v: 21 }),
+    ],
+  },
+};
+
 const MARATH4 = [[1015, "Dack"], [1064, "Dack"], [1105, "Dack"], [1157, "Dack"]];
+const MY_TWELVE = [1010, 1027, 1057, 1089, 1090, 1092, 1093, 1094, 1095, 1141, 1194, 1195];
+const MARATH_TOKENS = base().view.players.find((p) => p.name === "Marath").battlefield
+  .filter((c) => c.name === "Beast" || c.name === "Elemental (Marath)").slice(0, 16).map((c) => c.id);
 const MOMENTS = {
+  ...BATTLE_MOMENTS,
+  "my-three-defenders": {
+    what: "You attack three opponents · four attackers per seat",
+    env: fight({ active: "You", attackers: MY_TWELVE.map((id, i) => [id, ["Marath", "Atraxa", "Dack"][Math.floor(i / 4)]]),
+      blockers: [[1064, 1010], [1019, 1090], [1129, 1095]] }),
+  },
+  "my-twelve": {
+    what: "You attack Marath with twelve; eight blockers, two on one attacker",
+    env: fight({ active: "You", attackers: MY_TWELVE.map((id) => [id, "Marath"]),
+      blockers: [[1015, 1010], [1064, 1010], [1035, 1027], [1153, 1057], [1204, 1089], [1205, 1090], [1101, 1092], [1102, 1093]] }),
+  },
+  "sixteen-tokens": {
+    what: "Marath attacks you with sixteen Beast and Elemental tokens; four are blocked",
+    env: fight({ active: "Marath", priority: "Marath", attackers: MARATH_TOKENS.map((id) => [id, "You"]),
+      blockers: MINE.slice(0, 4).map((id, i) => [id, MARATH_TOKENS[i]]) }),
+  },
   "moment-priority-9": { what: "Turn 9, my main phase: plays lit, an Illusion and a Thopter among them", envs: [at(9, 18), usable9(19)] },
   "moment-priority-15": { what: "Turn 15, my main phase: plays lit, lands and rocks inside my mana piles", envs: [rest(18), usable(19)] },
   "moment-payment": { what: "Paying {1}{U} for Snap after a sweep of my tokens: Arcane Signet already lies alone; no place is free, so the other sources stay lit in their piles", envs: [swept(rest(18)), payment(19)] },
@@ -362,15 +468,92 @@ const MOMENTS = {
     env: fight({ active: "Dack", attackers: [[1129, 1073], [1024, 1073], [1048, "Atraxa"]], blockers: [[1221, 1129]], priority: "Dack" }),
   },
   "eleven-and-seven": {
-    what: "Marath attacks me with eleven (four of them identical Beasts); seven of mine block",
+    what: "Marath attacks me with eleven (four of them identical Beasts); seven of mine block, two on the last Beast",
     env: fight({
       active: "Marath",
       priority: "Marath",
       attackers: [1015, 1064, 1035, 1153, 1204, 1205, 1101, 1066, 1105, 1157, 1158].map((id) => [id, "You"]),
-      blockers: [[1089, 1015], [1057, 1064], [1027, 1035], [1141, 1153], [1090, 1204], [1142, 1205], [1010, 1101]],
+      blockers: [[1089, 1015], [1057, 1064], [1027, 1035], [1141, 1153], [1090, 1204], [1142, 1158], [1010, 1158]],
+      edit: (e, seat, card) => { card(1158).keywords = ["Trample"]; },
     }),
   },
+  "trample": {
+    what: "Trample · Atraxa deals 1 to Master of Waves and 7 to You; Master of Waves deals 2 back",
+    envs: [
+      fight({
+        active: "Atraxa", attackers: [[1019, "You"]], blockers: [[1057, 1019]], priority: "Atraxa",
+        edit: (e, seat, card) => { card(1019).keywords = ["Trample"]; },
+      }),
+      Object.assign(fight({
+        active: "Atraxa", attackers: [[1019, "You"]], blockers: [[1057, 1019]], priority: "Atraxa", phase: "COMBAT_DAMAGE",
+        edit: (e, seat, card) => {
+          card(1019).keywords = ["Trample"];
+          const me = seat("You"), blocker = card(1057);
+          me.life -= 7;
+          me.graveyard.push(blocker);
+          me.battlefield = me.battlefield.filter((c) => c.id !== blocker.id);
+          e.view.combat.blockers = [];
+          e.view.combat.damage = [
+            { source: 1019, target: 1057, defender: "You", amount: 1 },
+            { source: 1019, target: "You", defender: "You", amount: 7 },
+            { source: 1057, target: 1019, defender: null, amount: 2 },
+          ];
+        },
+      }), { v: 21 }),
+    ],
+  },
+  "trample-declared": {
+    what: "Trample · Atraxa blocked by Master of Waves, before damage: what may go through is only possible",
+    env: fight({
+      active: "Atraxa", attackers: [[1019, "You"], [1169, "You"]], blockers: [[1057, 1019]], priority: "Atraxa",
+      edit: (e, seat, card) => { card(1019).keywords = ["Trample"]; },
+    }),
+  },
+  "my-two-defenders": {
+    what: "You attack Marath with three and Dack with two; each blocks one: both fights side by side under their plates",
+    env: fight({ active: "You", attackers: [[1089, "Marath"], [1057, "Marath"], [1027, "Marath"], [1090, "Dack"], [1141, "Dack"]], blockers: [[1064, 1089], [1129, 1090]] }),
+  },
+  "declare-attackers": { what: "My attack decision, nothing picked yet: my creatures wait in the back row, the arrow shows where they will go", env: fight({ active: "You", attackers: [], phase: "COMBAT_DECLARE_ATTACKERS", tap: false, decision: attackDecision() }) },
+  "declare-attack-split": {
+    what: "My attack decision: three picked at Marath, then Dack's plate tapped and two more sent there by a drag",
+    env: fight({ active: "You", attackers: [], phase: "COMBAT_DECLARE_ATTACKERS", tap: false, decision: attackDecision() }),
+    taps: [1089, 1057, 1027], drags: [[1090, "Dack"], [1141, "Dack"]],
+  },
+  "declare-blocks": { what: "My block decision, nothing picked yet: Atraxa's six over my back row", env: fight({ active: "Atraxa", attackers: atraxa6, decision: blockDecision(atraxa6) }) },
+  "declare-double-block": {
+    what: "My block decision: Master of Waves and Mulldrifter both on Atraxa, Meloku on Steel Overseer",
+    env: fight({ active: "Atraxa", attackers: atraxa6, decision: blockDecision(atraxa6) }),
+    taps: [1057, 1019, 1141, 1019, 1089, 1041],
+  },
+  "double-strike": {
+    what: "Double strike · after the first damage step, Steel Overseer has dealt 6 and Meloku has died",
+    envs: [
+      fight({
+        active: "Atraxa", attackers: [[1041, "You"], [1169, "You"]], blockers: [[1089, 1041]], priority: "Atraxa",
+        edit: (e, seat, card) => { card(1041).keywords = ["Double strike"]; },
+      }),
+      Object.assign(fight({
+        active: "Atraxa", attackers: [[1041, "You"], [1169, "You"]], blockers: [[1089, 1041]], priority: "Atraxa", phase: "COMBAT_FIRST_STRIKE_DAMAGE",
+        edit: (e, seat, card) => {
+          card(1041).keywords = ["Double strike"];
+          const me = seat("You"), blocker = card(1089);
+          me.graveyard.push(blocker);
+          me.battlefield = me.battlefield.filter((c) => c.id !== blocker.id);
+          e.view.combat.blockers = [];
+          e.view.combat.damage = [{ source: 1041, target: 1089, defender: "You", amount: 6 }];
+        },
+      }), { v: 21 }),
+    ],
+  },
+  "split-player-walker": {
+    what: "Split attack · Dack attacks You, Atraxa, and Tezzeret in one combat",
+    env: fight({ active: "Dack", attackers: [[1048, "You"], [1049, "Atraxa"], [1129, 1073]], blockers: [[1221, 1129]], priority: "Dack" }),
+  },
 };
+
+
+const fixtureUrl = (name) => `/combat-fixture/${name}.json`;
+const scenarioOf = (m) => ({ catalog: design.catalog, envelopes: m.steps ? [m.steps[0].env] : (m.envs ?? [m.env]) });
 
 async function settle(page) {
   await page.evaluate(() => document.fonts.ready);
@@ -379,6 +562,12 @@ async function settle(page) {
 
 /** Tap the middle of the hit group holding this card. */
 async function tapCard(page, card) {
+  const face = page.locator(`[data-combat-card="${card}"]`).first();
+  const printed = (await face.count()) ? await face.boundingBox() : null;
+  if (printed) {
+    await page.mouse.click(printed.x + printed.width / 2, printed.y + printed.height / 2);
+    return settle(page);
+  }
   const g = await page.evaluate((c) => window.__deckmaster.hits().filter((h) => h.members.includes(c)).sort((a, b) => b.order - a.order)[0], card);
   if (!g) throw new Error(`no hit group for ${card}`);
   const x = g.quad.reduce((t, p) => t + p.x, 0) / 4, y = g.quad.reduce((t, p) => t + p.y, 0) / 4;
@@ -386,7 +575,8 @@ async function tapCard(page, card) {
   await settle(page);
 }
 
-module.exports.copyPileFixture = () => ({ catalog: design.catalog, envelopes: [MOMENTS["dice-high"].env] });
+const copyPileFixture = () => ({ catalog: design.catalog, envelopes: [MOMENTS["dice-high"].env] });
+module.exports = { MOMENTS, design, BATTLE, copyPileFixture };
 
 if (require.main === module) (async () => {
   // --viewport WxH: CSS px (the table scales with it: twice the iPad's is the same picture at twice the detail).
@@ -396,17 +586,19 @@ if (require.main === module) (async () => {
   const audits = [];
   const viewport = { width: vw, height: vh };
   const only = onlyArg ? new Set(onlyArg.split(",")) : null;
-  fs.mkdirSync(outDir, { recursive: true });
   const { base: url, server } = await serve();
   const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+  const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, baseURL: url });
   try {
     for (const [name, m] of Object.entries(MOMENTS)) {
       if (only && !only.has(name)) continue;
-      const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, baseURL: url });
       const page = await ctx.newPage();
       const errors = [];
       page.on("pageerror", (e) => errors.push(String(e)));
       // The art loader swallows failed loads and draws a blank face; a still without its art is no evidence.
+      page.on("response", (r) => {
+        if (r.status() >= 400 && r.url().includes("/cache/card/")) errors.push(`printed image ${r.status()}: ${r.url()}`);
+      });
       page.on("response", (r) => { if (r.status() >= 400 && r.url().includes("/cache/cards/art/")) errors.push(`art ${r.status()}: ${r.url()}`); });
       page.on("requestfailed", (r) => { if (r.url().includes("/cache/cards/art/")) errors.push(`art failed: ${r.url()}`); });
       const capture = async (name, label, gate) => {
@@ -423,9 +615,8 @@ if (require.main === module) (async () => {
         const render = await page.evaluate(() => (({ calls, triangles, cards, cardBatches, sprites, spriteBatches }) => ({ calls, triangles, cards, cardBatches, sprites, spriteBatches }))(window.__deckmaster.scene.stats()));
         audits.push({ frame: audits.length + 1, label, still, gate, objects, render, ...measurement });
       };
-      const first = m.steps ? [m.steps[0].env] : (m.envs ?? [m.env]);
-      await page.route("**/still-scenario.json", (r) => r.fulfill({ json: { catalog: design.catalog, envelopes: first } }));
-      await page.goto("index.html?script=still-scenario.json");
+      await page.route(fixtureUrl(name), (r) => r.fulfill({ json: scenarioOf(m) }));
+      await page.goto(`index.html?script=${fixtureUrl(name)}`);
       await page.waitForFunction(() => window.__deckmaster && window.__deckmaster.seats().length > 0, null, { timeout: 30000 });
       await settle(page);
       // A sequence: a still after each envelope, pushed one at a time as the bridge would.
@@ -437,10 +628,30 @@ if (require.main === module) (async () => {
           await capture(stepName, st.what, true);
           console.log(`${stepName}: ${st.what}`);
         }
-        await ctx.close();
+        await page.close();
         continue;
       }
       for (const c of m.taps ?? []) await tapCard(page, c);
+      // The battle focus: taps on printed faces and nameplates, in order.
+      for (const a of m.acts ?? []) {
+        await page.waitForTimeout(380);   // the faces glide to their places
+        if (a.plate) {
+          const r = await page.locator(`[data-plate="${a.plate}"]`).boundingBox();
+          await page.mouse.click(r.x + r.width * 0.3, r.y + r.height / 2);
+          await settle(page);
+        } else await tapCard(page, a.card);
+      }
+      // A printed face dragged onto a seat's nameplate.
+      for (const [c, seat] of m.drags ?? []) {
+        await page.waitForTimeout(450);   // the faces glide to their places
+        const from = await page.locator(`[data-combat-card="${c}"]`).first().boundingBox();
+        const to = await page.locator(`[data-plate="${seat}"]`).boundingBox();
+        await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+        await page.mouse.down();
+        for (let i = 1; i <= 8; i++) await page.mouse.move(from.x + from.width / 2 + ((to.x + to.width / 2 - from.x - from.width / 2) * i) / 8, from.y + from.height / 2 + ((to.y + to.height / 2 - from.y - from.height / 2) * i) / 8);
+        await page.mouse.up();
+        await settle(page);
+      }
       if (m.mixed) {
         // A pile of that seat's holding unlike cards (a fan), tapped in its middle.
         const env = (m.envs ?? [m.env]).at(-1), names = new Map(env.view.players.flatMap((p) => p.battlefield).map((c) => [c.id, c.name]));
@@ -471,13 +682,15 @@ if (require.main === module) (async () => {
         await settle(page);
       }
       await settle(page);
+      if (await page.locator(".battle-focus").count()) await page.waitForTimeout(400);
       // Spread and hand are inspected visually. The sampled audit measures the table and its stack target.
       await capture(name, m.what, !m.board && !m.hand);
       console.log(`${name}: ${m.what}`);
-      await ctx.close();
+      await page.close();
     }
     if (audit) fs.writeFileSync(path.join(outDir, "audit.json"), JSON.stringify({ viewport: [viewport.width, viewport.height], audits }));
   } finally {
+    await ctx.close();
     await browser.close();
     server.close();
   }

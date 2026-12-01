@@ -29,7 +29,8 @@ import { Inspector } from "./inspector";
 import { LogSheet, LogStrip, LossSheet } from "./log";
 import { Chips, GameButton, HandList, Menu, Mulligan, SheetMarks, SiftBar } from "./layers";
 import { Plates, SeatFocus } from "./plates";
-import { Clash } from "./clash";
+import { CombatFable, fableStateOf, plateSpots } from "./battle";
+import type { PlateSpots } from "./battle";
 import { Prompt, WaitingPrompt } from "./prompt";
 import { isOrder } from "./send";
 import type { Send } from "./send";
@@ -255,6 +256,10 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
     stamped(p.commit, p.stop, originOf(p.el))(what, now());
   };
   let toast = "";
+  let battleAim: string | null = null;
+  let battleTab: string | null = null;
+  let battleKey: string | null = null;
+  let battlePlates: PlateSpots = {};
   let cut = false;
   /** The layers last drawn: one coming up takes focus, one going gives it back. */
   let shown: readonly LayerView[] = [];
@@ -394,6 +399,18 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
         const hold = c.mayAnswer ? (c.prompt?.buttons.find((b) => b.role === "hold") ?? null) : null;
         // Auto-pass's countdown, for the layers that cover the prompt (the hand's list, the inspector).
         const fill = hold && c.prompt?.countdown ? progress(c.prompt.countdown, t) : null;
+        const battle = view.battle;
+        if (battle && battle.key !== battleKey) {
+          battleKey = battle.key;
+          battleTab = null;
+        }
+        if (battle?.choosing === "attack" && battle.aim !== battleAim) battleTab = null;
+        battleAim = battle?.aim ?? null;
+        const room = { vw: w, vh: h, u };
+        if (battle) battlePlates = plateSpots(layer);
+        const battleState = battle
+          ? fableStateOf(battle, view.plates.filter((p) => !p.out).map((p) => p.seat), battle.choosing === "attack" ? (battleTab ?? battle.aim) : battleTab)
+          : null;
         const drawLayer = (l: ChromeLayer) => {
           const style = layerStyle(l);
           switch (l) {
@@ -462,9 +479,18 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
                 {drawLayer(l)}
               </div>
             ))}
-            {view.waiting === null && view.clash ? <Clash view={view.clash} /> : null}
+            {battle && battleState ? (
+              <div inert={base}>
+                <CombatFable key={battle.key} view={battle} state={battleState} room={room} plates={battlePlates} send={send} />
+              </div>
+            ) : null}
             {view.waiting === null ? (
-              <Plates plates={view.plates} open={view.seatFocus?.seat ?? null} inert={topModal !== null && topModal !== "seat"} send={send} />
+              <Plates plates={view.plates} open={view.seatFocus?.seat ?? null} inert={topModal !== null && topModal !== "seat"} send={send}
+                fight={battleState?.tabs ?? null}
+                onTab={(seat) => {
+                  battleTab = seat;
+                  ports.wake();
+                }} />
             ) : null}
             <div class={view.toast !== null ? "l-toast on" : "l-toast"} role="status" aria-live="polite">
               {toast}
@@ -472,6 +498,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
           </>,
           layer,
         );
+        if (battle && JSON.stringify(plateSpots(layer)) !== JSON.stringify(battlePlates)) ports.wake();
         settleFocus(view.layers, topModal);
         const counting = bar !== null && c.mayAnswer && running(bar.countdown, t);
         return { active: handActive || binding.active || counting, fault: null, ...(carried.length ? { carried } : {}) };
