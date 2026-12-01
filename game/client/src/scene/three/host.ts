@@ -42,7 +42,7 @@ import { Painter } from "./painter";
 import { TextureCache } from "./textures";
 import type { Lease } from "./textures";
 import { FocusPass } from "./focus-pass";
-import { createWorld } from "./world";
+import { createWorld, fitLampShadow, screenReach } from "./world";
 import type { World } from "./world";
 
 const MB = 1024 * 1024;
@@ -246,12 +246,19 @@ export class Host {
     this.composer.setPixelRatio(composerDpr);
     this.composer.setSize(s.width, s.height);
     applyCamera(this.camera, this.override ?? cameraParams(this.spec, viewport));
-    this.shadowStale = true;
+    this.fitShadow();
   }
 
   setCamera(spec: CameraSpec): void {
     this.spec = spec;
     applyCamera(this.camera, this.override ?? cameraParams(spec, this.viewport));
+    this.fitShadow();
+  }
+
+  /** The lamp's shadow map holds the table and what the table's camera shows on this screen (a zoom shows less). */
+  private fitShadow(): void {
+    fitLampShadow(this.world.lamp, screenReach(this.spec, this.viewport));
+    this.shadowStale = true;
   }
 
   /** Draw from a composed camera (a zoom), or the table's own again (null). */
