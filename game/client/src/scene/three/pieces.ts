@@ -523,15 +523,17 @@ class UnitView implements PieceView {
   }
 
   /**
-   * The light under it: a presented (standing) card is lifted on a pale pool, or stands in mist while it is not yet
+   * The light under it: a presented (standing) card is lifted on a pale pool (unless it stands on a heap of its copies), or stands in mist while it is not yet
    * awake; the moment brightens the pool under what answers it (and lights its edge: `look`) and puts out the light of
    * what it leaves out; a pile holding something that matters glows low under it and a mote rises from it.
    */
   private light(d: Extract<Draw, { t: "unit" }>, mark: ActorView["mark"]): void {
     // (a lying card's moment light is on its edge alone: a pool under it would show through it)
     const stands = d.posture === "stand";
+    // (A copy standing on its heap stands on cards, not on the page: no pale pool is painted under it, so the lamp's
+    // shadows round its foot show and nothing glows behind it. What says something stays: mist, a moment's light, embers.)
     const tone: StandTone | null =
-      mark === "option" ? "ember" : !stands ? null : d.light === "forward" ? "lit" : d.light === "down" ? null : d.sick ? "mist" : "pale";
+      mark === "option" ? "ember" : !stands ? null : d.light === "forward" ? "lit" : d.light === "down" ? null : d.sick ? "mist" : this.heap.length ? null : "pale";
     if (this.stand && this.stand.tone !== tone) {
       this.ground.group.remove(this.stand.effect.object);
       this.stand.effect.dispose();

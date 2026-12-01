@@ -641,7 +641,7 @@ still rim, `signal.lit`, under the ember) and a gold pool where it stands; what 
 pile hiding what answers it, and what another player has just put down (the narrative's `arrived`), carry a mote.
 **Highlight** steps cards out of the physical light: each rises a little toward the eye (a tap reaches it where it rose),
 its face is drawn flat and unlit, a thin halo rings it in its tone's colour (ember mine, blood a threat, gold a spell),
-and the rest falls back (strength 0.16 under the stack, 0.12 choosing targets; `materials.dim` says what a strength does: the table as drawn drains to a sepia wash, a touch soft, its bright labels and dice brought down to the page, still readable); each card eases out and back on its own over 200 ms (cut under reduced motion), and lifted
+and the rest falls back (strength 0.16 under the stack, 0.12 choosing targets; `materials.dim` says what a strength does: the table as drawn drains most of its colour to a sepia wash, a touch soft, its bright labels and dice brought down to the page, still readable); each card eases out and back on its own over 200 ms (cut under reduced motion), and lifted
 cards keep throwing shadows onto the dimmed table. Drawn over the rest, a highlighted card is also reached first by a
 tap. The stack as the focus brings its own (its spells and what they aim
 at); the app asks for the rest (`highlight`: choosing targets). Each moment's look (dim, lift, flat, halo) is a theme

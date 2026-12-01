@@ -2,7 +2,7 @@
 // table at rest (turns 4, 9 and 15), the stack at rest, combat (the clash, duels in the parted middle), a seat leaving.
 // Each moment is its envelopes on the scripted transport, then the taps and keys it names, then a screenshot once the
 // table is settled.
-//   npm run build && node tools/combat-stills.js <outdir> [only,names] [--audit] [--viewport WxH] [--query dim=ink]
+//   npm run build && node tools/combat-stills.js <outdir> [only,names] [--audit] [--viewport WxH]
 const fs = require("fs"), path = require("path");
 const { chromium } = require("playwright");
 const { TRACK, AUDIT } = require("./scene-audit.js");
@@ -392,8 +392,6 @@ if (require.main === module) (async () => {
   // --viewport WxH: CSS px (the table scales with it: twice the iPad's is the same picture at twice the detail).
   const args = process.argv.slice(2), audit = args.includes("--audit"), sized = args.indexOf("--viewport");
   const [vw, vh] = sized < 0 ? [1210, 834] : args.splice(sized, 2)[1].split("x").map(Number);
-  // --query a=b: more of the page's query (a trial's switch, as `dim=ink`).
-  const asked = args.indexOf("--query"), query = asked < 0 ? "" : `&${args.splice(asked, 2)[1]}`;
   const [outDir = "combat-stills", onlyArg] = args.filter((arg) => arg !== "--audit");
   const audits = [];
   const viewport = { width: vw, height: vh };
@@ -427,7 +425,7 @@ if (require.main === module) (async () => {
       };
       const first = m.steps ? [m.steps[0].env] : (m.envs ?? [m.env]);
       await page.route("**/still-scenario.json", (r) => r.fulfill({ json: { catalog: design.catalog, envelopes: first } }));
-      await page.goto(`index.html?script=still-scenario.json${query}`);
+      await page.goto("index.html?script=still-scenario.json");
       await page.waitForFunction(() => window.__deckmaster && window.__deckmaster.seats().length > 0, null, { timeout: 30000 });
       await settle(page);
       // A sequence: a still after each envelope, pushed one at a time as the bridge would.

@@ -1,5 +1,5 @@
-// A focus in the composer (the stack, the clash): the table as drawn falls back (`materials.dim`: into shadow, out of
-// focus or to an ink wash, its bright labels and dice quietened with it), then what stands above it (the stack's cards,
+// A focus in the composer (the stack, the clash): the table as drawn falls back (`materials.dim`: to an ink wash of
+// itself, its bright labels and dice quietened with it), then what stands above it (the stack's cards,
 // what they aim at, the arcs, the clash's fighters) is drawn again over that in its own place, sharp and at full colour. What stands above is marked by a layer (ABOVE); everything is still drawn in the first pass, so its
 // shadows fall as before. The clash also asks for a calm ground under its fighters: a soft-edged panel of the page's own
 // tone over the area it covers (`FocusWell`), so the boards behind it stop showing through, while the shade over the rest
@@ -77,13 +77,9 @@ void main() {
   gl_FragColor = vec4(c, 1.0);
 }`;
 
-export type DimMode = keyof typeof materials.dim.modes;
-
 export class FocusPass extends Pass {
   /** How far the table falls back, as the look's scrim alpha: 0 draws nothing. */
   alpha = 0;
-  /** How the table falls back. */
-  mode: DimMode = materials.dim.mode;
   /** The calm ground under the clash, or null. */
   well: FocusWell | null = null;
   /** The viewport, CSS px (the well's rect is in it). */
@@ -92,26 +88,23 @@ export class FocusPass extends Pass {
   private wellShown: FocusWell | null = null;
   private readonly material: ShaderMaterial;
   private readonly quad: FullScreenQuad;
-  private readonly veil: Color;
 
   constructor(
     private readonly scene: Scene,
     private readonly camera: Camera,
-    colour: number,
   ) {
     super();
     this.needsSwap = false;
-    this.veil = new Color(colour);
     this.material = new ShaderMaterial({
       uniforms: {
         tTable: { value: null as Texture | null },
         uPx: { value: new Vector2(1, 1) },
         uBlur: { value: 0 },
-        uScrim: { value: new Color(colour) },
+        uScrim: { value: new Color(materials.dim.shade) },
         uAlpha: { value: 0 },
-        uKnee: { value: 1 },
+        uKnee: { value: materials.dim.knee },
         uCrush: { value: 0 },
-        uWash: { value: new Vector3(1, 1, 1) },
+        uWash: { value: new Vector3(...materials.dim.wash) },
         uDrain: { value: 0 },
         uRect: { value: new Vector4() },
         uSize: { value: new Vector2(1, 1) },
@@ -137,18 +130,15 @@ export class FocusPass extends Pass {
     renderer.setRenderTarget(write);
     renderer.autoClear = false;
     // (Uniforms are updated in place, and only when what they say changed: nothing is allocated per frame.)
-    const u = this.material.uniforms, w = this.well, D = materials.dim, look = D.modes[this.mode];
+    const u = this.material.uniforms, w = this.well, D = materials.dim;
     // How far in the focus is: its effects come in with the scrim and are whole from `D.full` up.
     const k = Math.min(1, this.alpha / D.full);
     u["tTable"]!.value = read.texture;
     (u["uPx"]!.value as Vector2).set(1 / read.width, 1 / read.height);
-    u["uBlur"]!.value = look.blur * k * (read.height / D.design);
-    (u["uScrim"]!.value as Color).set(look.shade ?? this.veil);
-    u["uAlpha"]!.value = linearAlpha(this.alpha * look.dark);
-    u["uKnee"]!.value = look.knee;
-    u["uCrush"]!.value = look.crush * k;
-    (u["uWash"]!.value as Vector3).fromArray(look.wash);
-    u["uDrain"]!.value = look.drain * k;
+    u["uBlur"]!.value = D.blur * k * (read.height / D.design);
+    u["uAlpha"]!.value = linearAlpha(this.alpha * D.dark);
+    u["uCrush"]!.value = D.crush * k;
+    u["uDrain"]!.value = D.drain * k;
     (u["uSize"]!.value as Vector2).set(this.size.w, this.size.h);
     u["uWellAlpha"]!.value = w ? linearAlpha(w.alpha) : 0;
     if (w && w !== this.wellShown) {
