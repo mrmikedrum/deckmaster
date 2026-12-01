@@ -51,13 +51,11 @@ const read = (kind: DieKind, fs: readonly Seen[]): { says: Seen; other: Seen } =
   kind === "d20" && materials.dice.d20Says === "facing" ? { says: facingMe(fs), other: onTop(fs) } : { says: onTop(fs), other: facingMe(fs) };
 
 describe("dice", () => {
-  it("picks the die with the fewest faces that can say the count", () => {
+  it("picks the die that says the count plainest", () => {
     expect(diceFor(1)).toEqual([]);
     expect(diceFor(2)).toEqual([{ kind: "d6", face: 2 }]);
     expect(diceFor(6)).toEqual([{ kind: "d6", face: 6 }]);
-    expect(diceFor(7)).toEqual([{ kind: "d10", face: 7 }]);
-    expect(diceFor(9)).toEqual([{ kind: "d10", face: 9 }]);
-    expect(diceFor(10)).toEqual([{ kind: "d20", face: 10 }]);
+    expect(diceFor(7)).toEqual([{ kind: "d20", face: 7 }]);
     expect(diceFor(20)).toEqual([{ kind: "d20", face: 20 }]);
     expect(diceFor(21)).toEqual([{ kind: "d10", face: 2 }, { kind: "d10", face: 1 }]);
     expect(diceFor(104)).toEqual([{ kind: "d10", face: 1 }, { kind: "d10", face: 0 }, { kind: "d10", face: 4 }]);

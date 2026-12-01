@@ -1,9 +1,10 @@
 // Dice count copies, and nothing else: a pile of identical cards has dice on it saying how many it holds. They are real
 // dice: a cube, a pentagonal trapezohedron and an icosahedron, every face numbered as on the die in your hand (opposite
-// faces of a d6 sum to 7, of a d10 to 9, of a d20 to 21), resting on the face opposite the count, the count's numeral
-// upright to my seat and its neighbours showing round it. The count picks the die with the fewest faces that can say it,
-// because fewer faces are larger faces and a larger numeral: 2 to 6 a d6, 7 to 9 a d10, 10 to 20 a d20, and from 21 a d10
-// for each digit, read left to right (a d10 has no 10; its 0 means ten only to people who roll them).
+// faces of a d6 sum to 7, of a d10 to 9, of a d20 to 21), resting flat on a face, turned to my seat so the count's
+// numeral is upright to me and its neighbours show round it. The count picks the die that says it plainest from where I
+// sit: 2 to 6 a d6 (the largest faces, the count on top); 7 to 20 a d20 (it has a face square to my seat, `d20`); and
+// from 21 a d10 for each digit, read left to right. A d10 says nothing alone: its top face is seen edge-on between
+// neighbours as large as itself, and it has no 10 (its 0 means ten only to people who roll them).
 //
 // Every die of a kind is one instance of one mesh, all kinds reading one sheet of faces (theme `paintDiceSheet`), so the
 // table's dice cost a draw call per kind however many there are. A die in the scene graph is a proxy, as a card is: the
@@ -24,7 +25,6 @@ export type DieKind = "d6" | "d10" | "d20";
 export function diceFor(n: number): { kind: DieKind; face: number }[] {
   if (n < 2) return [];
   if (n <= 6) return [{ kind: "d6", face: n }];
-  if (n <= 9) return [{ kind: "d10", face: n }];
   if (n <= 20) return [{ kind: "d20", face: n }];
   return [...String(n)].map((d) => ({ kind: "d10" as const, face: Number(d) }));
 }
@@ -329,11 +329,13 @@ class Die {
   /** The die itself, which hops and tumbles about its middle; its contact shade stays where it rests. */
   readonly spin = new Group();
   readonly width: number;
+  /** Its own little turn, so dice are never perfectly square (a d6 more than the dice read off a slanted face). */
+  private readonly jitter: number;
   private readonly state: DieState;
   private readonly rests: number;
   private readonly shade: Mesh<PlaneGeometry, MeshBasicMaterial>;
   private readonly lease: Lease;
-  constructor(host: Host, kind: DieKind, face: number, yaw: number) {
+  constructor(host: Host, kind: DieKind, face: number, toss: number) {
     const s = solids()[kind], pose = s.rest.get(face) ?? [...s.rest.values()][0]!;
     this.width = s.width;
     this.rests = pose.height;
@@ -350,7 +352,12 @@ class Die {
     this.shade.position.y = 0.0015;
     this.shade.renderOrder = -1;
     this.group.add(this.shade, this.spin);
-    this.group.rotation.y = yaw;
+    this.jitter = toss * P.yaw[kind];
+    this.group.rotation.y = this.jitter;
+  }
+  /** Turn it (about its own middle) to face `yaw` from its row's frame: toward my seat. */
+  aim(yaw: number): void {
+    this.group.rotation.y = this.jitter + yaw;
   }
   /** `k`: how far through its tumble (1: at rest). */
   pose(k: number): void {
@@ -377,6 +384,7 @@ export class Dice {
   private dice: Die[] = [];
   private n = 0;
   private level = 1;
+  private yaw = 0;
   private changedAt: number | null = null;
   private pending = false;
   constructor(
@@ -395,9 +403,10 @@ export class Dice {
     this.span = 0;
     this.depth = 0;
     this.dice = diceFor(n).map((spec, i) => {
-      // A little yaw each, seeded by the pile, so dice are never perfectly square.
-      const yaw = (((this.seed * 7919 + i * 104729) % 1000) / 1000 - 0.5) * 2 * P.yaw;
-      const die = new Die(this.host, spec.kind, spec.face, yaw);
+      // A little turn each (-1..1 of its kind's), seeded by the pile.
+      const toss = (((this.seed * 7919 + i * 104729) % 1000) / 1000 - 0.5) * 2;
+      const die = new Die(this.host, spec.kind, spec.face, toss);
+      die.aim(this.yaw);
       if (i) this.span += die.width * (P.gap - 1);
       die.group.position.x = this.span + die.width / 2;
       this.span += die.width;
@@ -406,6 +415,15 @@ export class Dice {
       this.group.add(die.group);
       return die;
     });
+  }
+  /**
+   * Turn every die to my seat: `yaw` is the way to the camera from the pile, in the row's frame. A die's count is
+   * upright to whoever looks from there, so a pile at the table's side reads as one in the middle does.
+   */
+  aim(yaw: number): void {
+    if (Math.abs(yaw - this.yaw) < 1e-4) return;
+    this.yaw = yaw;
+    for (const d of this.dice) d.aim(yaw);
   }
   /** Dimmed with its pile (1: lit). */
   tone(k: number): void {

@@ -291,7 +291,7 @@ const MOMENTS = {
   "turn-15": { what: "Turn 15 at rest: the dense board", env: rest(19) },
   "my-crowded": { what: "My side crowded: twenty more Illusions, a dozen more Elementals, twelve more Islands, six Thopters", env: crowdedSide(19) },
   "token-heavy": { what: "A token-heavy table: twelve Beasts (four tapped), eleven Thopters, twenty Illusions (six tapped), twelve Incubators lying (three tapped)", env: tokenHeavy(19) },
-  "dice-low": { what: "My side as piles of 2 to 9 copies: a d6 to six, a d10 to nine; six Incubators lying", env: dicePiles(19, [2, 3, 4, 5, 6, 7, 8, 9], 6) },
+  "dice-low": { what: "My side as piles of 2 to 9 copies: a d6 to six, a d20 from seven; six Incubators lying", env: dicePiles(19, [2, 3, 4, 5, 6, 7, 8, 9], 6) },
   "dice-high": { what: "My side as piles of 10 to 104 copies: a d20 to twenty, then a d10 a digit; sixteen Incubators lying", env: dicePiles(19, [10, 12, 16, 19, 20, 23, 42, 104], 16) },
   "creature-light": { what: "A creature-light side of mine: taxes, locks, an engine and a planeswalker; two Thopters", env: lightSide(19) },
   "usable-in-pile": { what: "My main phase: lands and rocks I can use inside my mana pile, Insight Engine inside my works pile", env: usable(19) },

@@ -81,9 +81,10 @@ export const dice = {
   env: 1.6,
   /** How much of the room's light (not the lamp's) a die takes: its sides fall off so the lamp-lit top face leads. */
   room: 0.5,
-  /** Dice side by side stand this far apart (a share of their width), each turned a little (radians). */
+  /** Dice side by side stand this far apart (a share of their width), each turned a little (radians, by kind: the
+   *  dice read off a slanted face keep nearly square to my seat). */
   gap: 1.06,
-  yaw: 0.16,
+  yaw: { d6: 0.14, d10: 0.05, d20: 0.05 },
   /** A die whose count changed hops and tumbles to its new face: how long (s) and how high. */
   tumble: 0.35,
   hop: 0.12,
