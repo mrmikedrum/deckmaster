@@ -46,7 +46,7 @@ export function battleViewOf(
   const damage = model.combat?.damage ?? [];
   const battleKey = `${model.gen}|${model.turn}|${model.combat?.ordinal ?? 0}`;
   const drafting = decision?.kind === "attack";
-  const kind = decision?.kind === "block" ? "block" : drafting && !busy ? "attack" : null;
+  const kind = busy ? null : decision?.kind === "block" ? "block" : drafting ? "attack" : null;
   const combat = plan?.combat ?? null;
   let memory = histories.get(identity);
   if (!memory) {

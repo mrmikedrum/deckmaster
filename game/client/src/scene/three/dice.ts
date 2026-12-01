@@ -451,6 +451,5 @@ export function renderDiceImage(host: Host, world: World, sheet: Texture, count:
     output.dispose();
     linear.dispose();
     deck.dispose();
-    dice.dispose();
   }
 }

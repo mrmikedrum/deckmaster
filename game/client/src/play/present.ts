@@ -55,7 +55,7 @@ const sheetView = (v: SheetOf | null): SheetView | null => (v ? { ...v, buttons:
 function build(s: S): Presentation {
   const c = ctxOf(s);
   const busy = !!s.inflight;
-  const combat = c && (!busy || c.d.kind === "attack") ? kindOf(c.d).combat(c) : null;
+  const combat = c ? kindOf(c.d).combat(c) : null;
   const combatOptions = c && !busy && c.f.mayAnswer && (c.d.kind === "attack" || c.d.kind === "block")
     ? new Set(c.d.refs.map((r) => r.card))
     : null;

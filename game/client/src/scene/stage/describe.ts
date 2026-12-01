@@ -70,6 +70,10 @@ export function describe(input: DescribeInput, labels = new LabelLayout(input.pl
   // The table follows its topmost open layer, even under a chrome layer (a sheet over the stack keeps it dimmed).
   const table = tableFocus(focus);
   const battle = table?.layer === "clash" || (table?.layer === "stack" && (focus.table ?? []).some((layer) => layer.layer === "clash"));
+  const committed = new Set([
+    ...(plan.combat?.attacks.map((a) => a.attacker) ?? []),
+    ...(plan.combat?.blocks.map((b) => b.blocker) ?? []),
+  ]);
   const stackUp = table?.layer === "stack" && model.stack.length > 0 && !battle;
   const softSeat = model.active !== null && model.active !== me ? model.active : null;
   // A sheet up: a pile opened, or a seat's spread ("See X's board").
@@ -115,7 +119,8 @@ export function describe(input: DescribeInput, labels = new LabelLayout(input.pl
 
     const rows = mine ? wellRows(sp.units) : new Map<string, { alt: boolean; small: boolean }>();
     for (const u of sp.units) {
-      const piece = unitPiece(input, labels, seat, u, mine, dimOf(seat), lookOf, markOf, rows.get(u.id));
+      const spent = battle && mine && u.members.every((id) => committed.has(id) && !ownTarget(id));
+      const piece = unitPiece(input, labels, seat, u, mine, spent ? SHADE.committed : dimOf(seat), lookOf, markOf, rows.get(u.id));
       put({ ...piece, ...(u.fighting ? { fight: true } : {}) });
     }
 

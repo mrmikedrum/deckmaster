@@ -190,7 +190,7 @@ export const highlight = {
 export const dim = { full: 0.16, design: 834, dark: 0.9, shade: 0x1c0f06, knee: 0.25, crush: 0.7, drain: 0.7, wash: [1.2, 0.95, 0.62], blur: 1.1 } as const;
 
 /** The light shade behind the printed battle focus. */
-export const shade = { battle: 0.34 } as const;
+export const shade = { battle: 0.34, committed: 0.62 } as const;
 
 /**
  * A camera move onto a card or an area, and back: never free navigation, always a composed view. It comes down lower

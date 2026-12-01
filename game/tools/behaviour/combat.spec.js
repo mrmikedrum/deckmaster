@@ -377,3 +377,19 @@ test("a split attack holds its chosen page through submission and confirmation",
   await expect(battle).toHaveAttribute("data-fable-page", "Dack");
   await expect(battle.locator(`.attacker[data-combat-card="${last}"]`)).toBeVisible();
 });
+
+test("chosen blockers stay in the fight while their answer is pending", async ({ table }) => {
+  const s = snapshot("block");
+  const meloku = idOf(s, "Meloku the Clouded Mirror");
+  const d = { kind: "block", options: ["Meloku blocks"], refs: [{ card: meloku, blocks: s.view.combat.attackers[0].id }], min: 0, max: 1 };
+  await table.open(withDecision(s, d));
+  await table.tapCard(meloku);
+  const print = table.page.locator(`.blocker[data-combat-card="${meloku}"]`);
+  await expect(print).toBeVisible();
+  table.hold = true;
+  await table.press("Block (1)");
+  expect(await table.answered(1)).toHaveLength(1);
+  await expect(print).toBeVisible();
+  await table.release();
+  await expect(print).toBeVisible();
+});
