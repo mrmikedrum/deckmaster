@@ -298,7 +298,7 @@ function makePlates(model: TableModel, plan: TablePlan | null, marks: ReadonlyMa
     const i = others.indexOf(s);
     const mark = marks.get(s.id);
     const icons = s.out ? [] : [...restIcons(model, s.id, summaryOf(model, s.id)), ...(mine ? zoneIcons(model, s.id) : [])];
-    const commanders = s.out ? [] : picked(model, model.zone(s.id, "command"));
+    const commanders = s.out ? [] : picked(model, model.zone(s.id, "command"), plan?.copyKeys);
     return {
       seat: String(s.id),
       group: `plate:${s.id}`,
@@ -369,11 +369,11 @@ function makePlates(model: TableModel, plan: TablePlan | null, marks: ReadonlyMa
   });
 }
 
-const picked = (model: TableModel, ids: readonly number[]): PickedCard[] =>
+const picked = (model: TableModel, ids: readonly number[], keys?: TablePlan["copyKeys"]): PickedCard[] =>
   ids
     .map((id) => model.cards.get(id as never))
     .filter((c): c is Card => !!c)
-    .map((c) => ({ id: c.id, copyKey: model.copyKeys[c.id] ?? String(c.id), name: c.face.name, image: c.faceDown ? null : c.face.img, art: c.faceDown ? null : c.face.art }));
+    .map((c) => ({ id: c.id, copyKey: keys?.[c.id] ?? String(c.id), name: c.face.name, image: c.faceDown ? null : c.face.img, art: c.faceDown ? null : c.face.art }));
 
 /** "9 Beast 4/4, 8 Elemental 3/3 and 10 others": the biggest groups of like creatures. */
 function groupsLine(t: Tally): string | null {
@@ -386,7 +386,7 @@ function groupsLine(t: Tally): string | null {
 
 /** The nameplate focus: the seat in words, a line per icon (an icon the plate does not show at rest too, its absence
  * spelled out), its zones picked up, and what else a player would ask. */
-export function seatFocusOf(model: TableModel, seat: SeatId): SeatFocusView | null {
+export function seatFocusOf(model: TableModel, seat: SeatId, keys?: TablePlan["copyKeys"]): SeatFocusView | null {
   const s = model.seat(seat);
   if (!s) return null;
   const me = model.viewer.perspective, mine = seat === me;
@@ -414,11 +414,11 @@ export function seatFocusOf(model: TableModel, seat: SeatId): SeatFocusView | nu
     // (my own hand is in front of me: its count is no news)
     ...(mine ? [] : [{ icon: "hand" as const, head: `${s.hand} card${s.hand === 1 ? "" : "s"} in hand`, sub: null }]),
   ];
-  const graveyard = picked(model, [...model.zone(seat, "graveyard")].reverse());
-  const exile = picked(model, [...model.zone(seat, "exile")].reverse());
-  const command = picked(model, model.zone(seat, "command"));
+  const graveyard = picked(model, [...model.zone(seat, "graveyard")].reverse(), keys);
+  const exile = picked(model, [...model.zone(seat, "exile")].reverse(), keys);
+  const command = picked(model, model.zone(seat, "command"), keys);
   // An opponent's hand only when it is shown (its count is a line); mine never (it is in front of me).
-  const hand = !mine && s.handVisible ? picked(model, model.zone(seat, "hand")) : [];
+  const hand = !mine && s.handVisible ? picked(model, model.zone(seat, "hand"), keys) : [];
   const also = [
     s.poison ? `Poison ${s.poison}` : null,
     s.monarch ? "The monarch" : null,

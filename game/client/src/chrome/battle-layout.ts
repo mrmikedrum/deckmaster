@@ -137,7 +137,7 @@ function columnsOf(front: CombatFront, resolved: boolean): Col[] {
   const twins = new Map<string, number>();
   for (const pair of front.pairings) {
     const a = pair.attacker;
-    const plain = !resolved && !pair.blocked && a.copy && !a.damage && !a.fallen;
+    const plain = !resolved && !pair.blocked && !a.damage && !a.fallen;
     const key = plain ? copyKey(a) + (a.mark ?? "") : null;
     const at = key === null ? undefined : twins.get(key);
     const power = a.gone ? 0 : Math.max(0, a.power ?? 0);
@@ -396,12 +396,12 @@ function row(fighters: readonly CombatFighter[]): CopyGroup[] {
   const out: CopyGroup[] = [];
   const twins = new Map<string, CopyGroup>();
   for (const fighter of fighters) {
-    const key = fighter.copy ? copyKey(fighter) + (fighter.mark ?? "") : null;
-    const group = key === null ? undefined : twins.get(key);
+    const key = copyKey(fighter) + (fighter.mark ?? "");
+    const group = twins.get(key);
     if (group) group.copies.push(fighter);
     else {
       const next = { fighter, copies: [fighter] };
-      if (key !== null) twins.set(key, next);
+      twins.set(key, next);
       out.push(next);
     }
   }

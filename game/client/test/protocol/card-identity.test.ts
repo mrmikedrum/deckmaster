@@ -1,16 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { cardCopyKeys, decodeSnapshot } from "../../src/protocol";
+import { cardIdentity, decodeSnapshot } from "../../src/protocol";
+
+import type { CardId } from "../../src/protocol";
+import { admitsSwap } from "./copy-swap-oracle";
 
 const card = (id: number) => ({ id, name: "Soldier", owner: "You", controller: "You", type: "Creature — Soldier", power: 2, toughness: 2 });
 const player = (name: string) => ({ name, life: 40, library: 90, battlefield: [card(10), card(11), { ...card(12), name: "Another permanent" }] });
 const attacker = (id: number) => ({ id, defender: "Them", blocked: false });
-const spell = (targets: number[]) => ({ id: 10, source: null, controller: "Them", spell: true, text: "Target a permanent", targets });
+const spell = (targets: number[]) => ({ id: 10, source: null, controller: "Them", spell: true, text: "Agony Warp", targets });
 const choice = (cards: number[]) => ({
   id: 1, kind: "targets", turn: "T1 main1", options: cards.map(() => "Soldier"),
   min: 1, max: 1, repeat: false, refs: cards.map((card) => ({ card })),
 });
 const snapshot = (o: {
   battlefield?: readonly object[];
+  graveyard?: readonly object[];
   damage?: Record<string, number>;
   attackers?: ReturnType<typeof attacker>[];
   blockers?: { id: number; blocking: number }[];
@@ -23,7 +27,7 @@ const snapshot = (o: {
     view: {
       me: "You", turn: 1, label: "T1 main1", phase: "MAIN1", stack: o.stack ?? [], log: o.log ?? [],
       players: [
-        { ...player("You"), battlefield: o.battlefield ?? player("You").battlefield, command: [], graveyard: [], exile: [] },
+        { ...player("You"), battlefield: o.battlefield ?? player("You").battlefield, command: [], graveyard: o.graveyard ?? [], exile: [] },
         { ...player("Them"), battlefield: [], command: [], graveyard: [], exile: [], commanderDamage: o.damage },
       ],
       combat: { attackers: o.attackers ?? [], blockers: o.blockers ?? [] },
@@ -33,8 +37,10 @@ const snapshot = (o: {
   return { view: r.value.view!, decision: r.value.decision };
 };
 const copies = ({ view, decision }: ReturnType<typeof snapshot>) => {
-  const keys = cardCopyKeys(view, decision);
-  return keys[10] === keys[11];
+  const keys = cardIdentity(view, decision, []).keys;
+  const same = keys[10] === keys[11];
+  expect(same).toBe(admitsSwap(view, decision, [], 10 as CardId, 11 as CardId));
+  return same;
 };
 
 describe("copy identity under a swap of cards 10 and 11", () => {
@@ -65,9 +71,27 @@ describe("copy identity under a swap of cards 10 and 11", () => {
     expect(copies(snapshot({
       attackers: [attacker(11), attacker(10)],
       damage: { "10": 19, "11": 19 },
-      stack: [spell([11, 10])],
       targets: [11, 10],
     }))).toBe(true);
+  });
+
+  it("preserves the order of sub-ability targets", () => {
+    expect(copies(snapshot({ stack: [spell([10, 11])] }))).toBe(false);
+    expect(copies(snapshot({ stack: [spell([11, 10])] }))).toBe(false);
+  });
+
+  it("keeps identical graveyard cards at distinct public positions", () => {
+    expect(copies(snapshot({ battlefield: [], graveyard: [card(10), card(11)] }))).toBe(false);
+  });
+
+  it("reuses copy keys on a life-only revision, including the option draft", () => {
+    const { view, decision } = snapshot();
+    const keys = cardIdentity(view, decision, [1]).keys;
+    expect(keys[10]).not.toBe(keys[11]);
+    expect(admitsSwap(view, decision, [1], 10 as CardId, 11 as CardId)).toBe(false);
+    const next = structuredClone(view);
+    const [you, ...others] = next.players;
+    expect(cardIdentity({ ...next, players: [{ ...you!, life: 19 }, ...others] }, decision, [1]).keys).toBe(keys);
   });
 
   it("does not rename a stack instance id or an unbranded count", () => {

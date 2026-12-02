@@ -1,7 +1,5 @@
-// Card ids are the wire's branded references, including when they are record keys.
-// Compare the whole public model before and after a transposition. Hashing only individual
-// card views would miss the rest of the table, and comparing their incoming references
-// one by one would split symmetric relations, such as two attackers aimed at the same player.
+// Follow branded wire references. An ordered position is part of a reference's path;
+// an unordered collection contributes a multiset of records normalized for each card.
 import { contentHash } from "./content-hash";
 import type { Card, Decision, View } from "./decode";
 import type { CardId } from "./schema";
@@ -15,105 +13,268 @@ interface Shape {
   readonly value?: Shape;
   readonly wrapped?: Shape;
   readonly options?: readonly unknown[];
-  readonly pipe?: readonly { readonly type: string; readonly name?: string; readonly metadata?: { readonly ordered?: boolean } }[];
+  readonly pipe?: readonly { readonly type: string; readonly name?: string; readonly metadata?: { readonly unordered?: boolean } }[];
 }
 
-type Rename = (id: CardId) => number;
-interface Part {
-  readonly value: string;
-  readonly ids: ReadonlySet<CardId>;
-  rename(change: Rename, touches: (ids: ReadonlySet<CardId>) => boolean): string;
+export type CardCopyKeys = Readonly<Record<number, string>>;
+
+const brand = (s: Shape | undefined, name: string): boolean => s?.pipe?.some((item) => item.type === "brand" && item.name === name) ?? false;
+const unordered = (s: Shape | undefined): boolean => s?.pipe?.some((item) => item.metadata?.unordered) ?? false;
+const unwrap = (s: Shape | undefined): Shape | undefined => s?.wrapped ? unwrap(s.wrapped) : s;
+
+function matching(s: Shape | undefined, value: unknown): Shape | undefined {
+  const shape = unwrap(s);
+  if (shape?.type !== "union") return shape;
+  return (shape.options as readonly Shape[]).find((option) => option.entries
+    ? value != null && typeof value === "object" && Object.keys(option.entries).some((k) => Object.hasOwn(value, k))
+    : typeof value === option.type);
 }
 
-const none = new Set<CardId>();
-const atom = (value: unknown): Part => {
-  const text = JSON.stringify(value) ?? "undefined";
-  return { value: text, ids: none, rename: () => text };
-};
-const ref = (id: CardId): Part => ({ value: String(id), ids: new Set([id]), rename: (change) => String(change(id)) });
-const collection = (parts: readonly Part[], unordered: boolean, object = false): Part => {
-  const join = (values: string[]): string => {
-    const inside = (unordered ? values.sort() : values).join(",");
-    return object ? `{${inside}}` : `[${inside}]`;
-  };
-  const value = join(parts.map((p) => p.value));
-  const ids = new Set(parts.flatMap((p) => [...p.ids]));
-  return { value, ids, rename: (change, touches) => join(parts.map((p) => touches(p.ids) ? p.rename(change, touches) : p.value)) };
-};
+interface Atom {
+  readonly path: string;
+  readonly value: unknown;
+  readonly shape: Shape | undefined;
+  readonly key?: CardId;
+}
 
-const brand = (shape: Shape | undefined): string | undefined => shape?.pipe?.find((part) => part.type === "brand")?.name;
-const unwrap = (shape: Shape | undefined): Shape | undefined => shape?.wrapped ? unwrap(shape.wrapped) : shape;
+type Project = (value: unknown, path: string, out: Atom[]) => void;
 
-function structure(value: unknown, input?: Shape, card?: (value: Card, part: Part) => void): Part {
-  const shape = unwrap(input);
-  if (value == null) return atom(value);
-  if (shape?.type === "union") {
-    // An object alternative is identified by the keys in its decoded value. Primitive
-    // alternatives use their wire type, so a player name or a stack id never renames as a card.
-    const option = (shape.options as readonly Shape[]).find((s) =>
-      s.entries ? typeof value === "object" && Object.keys(s.entries).some((k) => Object.hasOwn(value as object, k)) : typeof value === s.type);
-    return structure(value, option, card);
+/** Compile the dependency paths once. A scalar with no card reference, such as
+ *  a life total, never enters the projection or invalidates its signatures. */
+function project(input: Shape | undefined): Project | undefined {
+  const s = unwrap(input);
+  if (!s) return undefined;
+  if (s === CardSchema || brand(s, "CardId")) {
+    return (value, path, out) => { if (value != null) out.push({ path, value, shape: s }); };
   }
-  if (typeof value === "number" && brand(shape) === "CardId") return ref(value as CardId);
-  if (Array.isArray(value)) {
-    return collection(value.map((v) => structure(v, shape?.item, card)), !shape?.pipe?.some((p) => p.metadata?.ordered));
+  if (s.type === "union") {
+    const arms = new Map((s.options as readonly Shape[]).map((arm) => [arm, project(arm)]));
+    if (![...arms.values()].some(Boolean)) return undefined;
+    return (value, path, out) => {
+      const arm = matching(s, value);
+      if (arm) arms.get(arm)?.(value, path, out);
+    };
   }
-  if (typeof value !== "object") return atom(value);
-  const keyed = brand(shape?.key) === "CardIdKey";
-  const part = collection(Object.entries(value).map(([key, child]) => collection([
-    keyed ? ref(Number(key) as CardId) : atom(key),
-    structure(child, shape?.entries?.[key] ?? shape?.value, card),
-  ], false)), true, true);
-  if (shape === CardSchema) card?.(value as Card, part);
-  return part;
-}
-
-/** Each offer carries its ref, label and detail together. Option numbers are positions, not values.
- *  Preserve the order within an identical ref's menu (e.g. blue then red for a mana source). */
-function offers(refs: readonly unknown[], shape: Shape | undefined, labels: readonly string[] = [], details: readonly string[] | null = null, picked: readonly number[] = []): Part {
-  const rank = new Map<string, number>();
-  const counts = new Map<number, number>();
-  for (const option of picked) counts.set(option, (counts.get(option) ?? 0) + 1);
-  return collection(refs.map((r, i) => {
-    const target = structure(r, shape);
-    const ordinal = rank.get(target.value) ?? 0;
-    rank.set(target.value, ordinal + 1);
-    return collection([target, atom(ordinal), atom(labels[i]), atom(details?.[i]), atom(counts.get(i + 1) ?? 0)], false);
-  }), true);
-}
-
-function options(d: Decision | null, picked: readonly number[]): Part {
-  if (!d) return atom(null);
-  const shape = decisionShape(d.kind);
-  const refs = ("refs" in d ? d.refs : null) ?? d.options.map(() => null);
-  const preview = d.kind === "play" ? d.ahead : null;
-  const immediate = offers(refs, unwrap(shape?.entries.refs)?.item, d.options, d.details, preview ? [] : picked);
-  const ahead = preview ? offers(preview.refs, AheadSchema.entries.refs.item, [], null, picked) : atom(null);
-  return collection([immediate, ahead], false);
-}
-
-/** Representative of each equivalence class, in id order. Bucket by the card view with
- *  every card id erased, then compare the canonical public view and offers under the swap. */
-export function cardCopyKeys(view: View, decision: Decision | null, picked: readonly number[] = []): Readonly<Record<number, string>> {
-  const hashes = new Map<CardId, { name: string; hash: string }>();
-  const table = structure(view, ViewSchema, (c, part) => {
-    if (!hashes.has(c.id)) hashes.set(c.id, { name: c.name, hash: contentHash(part.rename(() => 0, (ids) => ids.size > 0)) });
-  });
-  const decisionOptions = options(decision, picked);
-  const classes = new Map<string, CardId[]>();
-  const keys: Record<number, string> = {};
-  for (const [id, { name, hash }] of [...hashes].sort(([a], [b]) => a - b)) {
-    const candidates = classes.get(hash);
-    const match = candidates?.find((other) => {
-      const change: Rename = (ref) => ref === id ? other : ref === other ? id : ref;
-      const touches = (ids: ReadonlySet<CardId>): boolean => ids.has(id) || ids.has(other);
-      return table.value === table.rename(change, touches) && decisionOptions.value === decisionOptions.rename(change, touches);
+  const each = project(s.item);
+  if (s.item && each) {
+    const item = s.item;
+    return unordered(s)
+      ? (value, path, out) => { if (Array.isArray(value)) for (const row of value) out.push({ path, value: row, shape: item }); }
+      : (value, path, out) => { if (Array.isArray(value)) value.forEach((row, i) => each(row, `${path}[${i}]`, out)); };
+  }
+  if (s.entries) {
+    const fields = Object.entries(s.entries).flatMap(([key, child]) => {
+      const visit = project(child);
+      return visit ? [[key, visit] as const] : [];
     });
-    keys[id] = `${name}|${hash}:${match ?? id}`;
-    if (match === undefined) {
-      if (candidates) candidates.push(id);
-      else classes.set(hash, [id]);
+    if (fields.length) return (value, path, out) => {
+      if (value != null) for (const [key, visit] of fields) visit((value as Record<string, unknown>)[key], `${path}.${key}`, out);
+    };
+  }
+  if (brand(s.key, "CardIdKey")) return (value, path, out) => {
+    for (const [key, entry] of Object.entries(value ?? {})) out.push({ path, value: entry, shape: s.value, key: Number(key) as CardId });
+  };
+  const entry = project(s.value);
+  if (entry) return (value, path, out) => {
+    for (const [key, row] of Object.entries(value ?? {})) entry(row, `${path}[${JSON.stringify(key)}]`, out);
+  };
+  return undefined;
+}
+
+const projectView = project(ViewSchema)!;
+
+type Token = string | CardId;
+const literal = (value: unknown): string => JSON.stringify(value) ?? "undefined";
+
+type Encode = (value: unknown, out: Token[]) => void;
+const encodeLiteral: Encode = (value, out) => { out.push(literal(value)); };
+const encoders = new WeakMap<Shape, Encode>();
+
+/** Compile the schema's encoders once. Only the branded branches emit numeric
+ *  tokens. Ordinary values are emitted directly as JSON. */
+function encoder(input: Shape | undefined): Encode {
+  const s = unwrap(input);
+  if (!s) return encodeLiteral;
+  const cached = encoders.get(s);
+  if (cached) return cached;
+  const encode = compile(s);
+  encoders.set(s, encode);
+  return encode;
+}
+
+function compile(s: Shape): Encode {
+  if (brand(s, "CardId")) return (value, out) => {
+    out.push(typeof value === "number" ? value as CardId : literal(value));
+  };
+  if (s.type === "union") {
+    const arms = new Map((s.options as readonly Shape[]).map((arm) => [arm, encoder(arm)]));
+    return (value, out) => (arms.get(matching(s, value)!) ?? encodeLiteral)(value, out);
+  }
+  if (s.item) {
+    const item = encoder(s.item);
+    if (!unordered(s) && item === encodeLiteral) return encodeLiteral;
+    if (!unordered(s)) return (value, out) => {
+      if (!Array.isArray(value)) return encodeLiteral(value, out);
+      out.push("[");
+      for (const row of value) { item(row, out); out.push(","); }
+      out.push("]");
+    };
+    return (value, out) => {
+      if (!Array.isArray(value)) return encodeLiteral(value, out);
+      const rows = value.map((row) => {
+        const part: Token[] = [];
+        item(row, part);
+        return { part, order: part.join("") };
+      });
+      out.push("[");
+      for (const { part } of rows.sort((a, b) => a.order < b.order ? -1 : a.order > b.order ? 1 : 0)) out.push(...part, ",");
+      out.push("]");
+    };
+  }
+  if (s.entries || s.value) {
+    const fields = Object.fromEntries(Object.entries(s.entries ?? {}).map(([k, child]) => [k, { name: literal(k), encode: encoder(child) }]));
+    const entry = encoder(s.value), keyed = brand(s.key, "CardIdKey");
+    return (value, out) => {
+      if (!value || typeof value !== "object") return encodeLiteral(value, out);
+      const object = value as Record<string, unknown>;
+      out.push("{");
+      for (const key of Object.keys(object).sort()) {
+        const field = Object.hasOwn(fields, key) ? fields[key] : undefined;
+        out.push(keyed ? Number(key) as CardId : field?.name ?? literal(key), ":");
+        (field?.encode ?? entry)(object[key], out);
+        out.push(",");
+      }
+      out.push("}");
+    };
+  }
+  return encodeLiteral;
+}
+
+type Signatures = Map<CardId, number[]>;
+
+/** Intern each normalized reference once. Visiting the inverted index in insertion
+ *  order gives every card a canonical multiset without sorting its references. */
+function collect() {
+  const refs = new Map<string, Map<CardId, number>>();
+  return {
+    add(path: string, parts: readonly Token[]): void {
+      for (const id of new Set(parts.filter((part): part is CardId => typeof part === "number"))) {
+        const key = `${path}\0${parts.map((part) => part === id ? "*" : part).join("")}`;
+        let counts = refs.get(key);
+        if (!counts) refs.set(key, counts = new Map());
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+    },
+    finish(): Signatures {
+      const signatures: Signatures = new Map();
+      let ref = 0;
+      for (const counts of refs.values()) {
+        for (const [id, count] of counts) {
+          let list = signatures.get(id);
+          if (!list) signatures.set(id, list = []);
+          list.push(ref, count);
+        }
+        ref++;
+      }
+      return signatures;
+    },
+  };
+}
+
+const append = (index: ReturnType<typeof collect>, refs: readonly unknown[], shape: Shape | undefined, path: string, picked: readonly number[], labels?: readonly string[], details?: readonly string[] | null): void => {
+  const rank = new Map<string, number>(), counts = new Map<number, number>();
+  const encode = encoder(shape);
+  for (const option of picked) counts.set(option, (counts.get(option) ?? 0) + 1);
+  refs.forEach((ref, i) => {
+    const part: Token[] = [];
+    encode(ref, part);
+    const key = part.join("");
+    const ordinal = rank.get(key) ?? 0;
+    rank.set(key, ordinal + 1);
+    // Ref rows are interchangeable across copies. A source's own menu order is part of its row.
+    index.add(path, [...part, "\0", literal([ordinal, labels?.[i], details?.[i], counts.get(i + 1) ?? 0])]);
+  });
+};
+
+interface ViewIndex {
+  readonly signatures: Signatures;
+  readonly cards: Map<CardId, { name: string; hash: string }>;
+  readonly drafts: Map<string, CardIdentity>;
+}
+const views = new WeakMap<View, ViewIndex>();
+let last: { fingerprint: string; index: ViewIndex } | undefined;
+
+function viewIndex(view: View): ViewIndex {
+  const cached = views.get(view);
+  if (cached) return cached;
+  const atoms: Atom[] = [];
+  projectView(view, "", atoms);
+  const fingerprint = JSON.stringify(atoms.map(({ path, value, key }) => [path, value, key]));
+  if (last?.fingerprint === fingerprint) {
+    views.set(view, last.index);
+    return last.index;
+  }
+  const index = collect(), cards: ViewIndex["cards"] = new Map();
+  for (const atom of atoms) {
+    const part: Token[] = [];
+    encoder(atom.shape)(atom.value, part);
+    if (atom.key !== undefined) part.unshift(atom.key, ":");
+    index.add(atom.path, part);
+    if (atom.shape === CardSchema) {
+      const c = atom.value as Card;
+      if (!cards.has(c.id)) cards.set(c.id, { name: c.name, hash: contentHash(part.map((p) => p === c.id ? "*" : p).join("")) });
     }
   }
-  return keys;
+  const made = { signatures: index.finish(), cards, drafts: new Map<string, CardIdentity>() };
+  last = { fingerprint, index: made };
+  views.set(view, made);
+  return made;
+}
+
+interface CardIdentity {
+  readonly keys: CardCopyKeys;
+  /** The same classification before picks, for validating the inactive members of a cycling pile. */
+  readonly undrafted: CardCopyKeys;
+}
+
+/** Card classes under the public references and the current option draft. */
+export function cardIdentity(view: View, decision: Decision | null, picked: readonly number[]): CardIdentity {
+  return classified(viewIndex(view), decision, picked);
+}
+
+function classified(view: ViewIndex, decision: Decision | null, picked: readonly number[]): CardIdentity {
+  const { signatures, cards, drafts } = view;
+  const stamp = JSON.stringify([decision, picked]);
+  const cached = drafts.get(stamp);
+  if (cached) return cached;
+  const index = collect();
+  if (decision) {
+    const preview = decision.kind === "play" ? decision.ahead : null;
+    const refs = ("refs" in decision ? decision.refs : null) ?? [];
+    const shape = decisionShape(decision.kind);
+    append(index, refs, unwrap(shape?.entries.refs)?.item, "offers", preview ? [] : picked, decision.options, decision.details);
+    if (preview) append(index, preview.refs, AheadSchema.entries.refs.item, "ahead", picked);
+  }
+  const options = index.finish();
+  const classes = new Map<string, { first: CardId; members: CardId[] }>();
+  for (const id of cards.keys()) {
+    const key = `${signatures.get(id)?.join(",")}|${options.get(id)?.join(",")}`;
+    const group = classes.get(key);
+    if (group) {
+      if (id < group.first) group.first = id;
+      group.members.push(id);
+    } else classes.set(key, { first: id, members: [id] });
+  }
+  const keys: Record<number, string> = {};
+  for (const { first, members } of classes.values()) {
+    const { name, hash } = cards.get(first)!;
+    for (const id of members) keys[id] = `${name}|${hash}:${first}`;
+  }
+  if (drafts.size >= 64) drafts.clear();
+  const result: CardIdentity = {
+    keys,
+    get undrafted() { return picked.length ? classified(view, decision, []).keys : keys; },
+  };
+  drafts.set(stamp, result);
+  return result;
 }

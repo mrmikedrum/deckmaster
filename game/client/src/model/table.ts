@@ -2,7 +2,7 @@
 // its zones and attachments indexed once, and the one thing it remembers: each seat's commanders as last seen. Ported from live.js `apply` (the view -> GAME transform), without its positional seat
 // ids: a seat is its name, and seats come from the bridge's `pilots` so a player who has lost keeps their place.
 import type { CardId, LogEntry, PlayerName, Snapshot, StackId, View } from "../protocol";
-import { cardCopyKeys, contentHash } from "../protocol";
+import { contentHash } from "../protocol";
 import type { CardCatalog } from "./catalog";
 import { cardOf } from "./card";
 import type { Card } from "./card";
@@ -105,7 +105,6 @@ export interface TableModel {
   readonly view: View;
   readonly decision: Snapshot["decision"];
   readonly decisionRev: string;
-  readonly copyKeys: Readonly<Record<number, string>>;
   /** Bottom first (the wire sends the top first). */
   readonly stack: readonly StackItem[];
   readonly combat: Combat | null;
@@ -285,7 +284,6 @@ export function modelOf(
     log: view.log,
     commanders: [...commanders].map(([seat, list]) => [seat, list.map((c) => c.id)]),
   };
-  let copies: TableModel["copyKeys"] | undefined;
   return {
     ...content,
     rev: contentHash(JSON.stringify([content, view])),
@@ -294,7 +292,6 @@ export function modelOf(
     view,
     decision: snap.decision,
     decisionRev: contentHash(JSON.stringify(snap.decision)),
-    get copyKeys() { return (copies ??= cardCopyKeys(view, snap.decision)); },
     seat: (id) => bySeat.get(id),
     zone: (seat, zone) => zones.get(zoneKey(seat, zone)) ?? NONE,
     attachments: (card) => attached.get(card) ?? NONE,

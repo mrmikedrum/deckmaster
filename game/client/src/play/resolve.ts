@@ -11,7 +11,8 @@
 // Otherwise nothing is committed: the group opens for the player to choose a member, and the gesture, both ends kept,
 // completes with the card chosen. A member "could mean" what its gesture alone would do: send, change the picks, open a
 // sheet or the inspector; one the gesture cannot use (nothing, a toast) is inert.
-import type { CardId, Decision } from "../protocol";
+import { cardIdentity } from "../protocol";
+import type { CardCopyKeys, CardId, Decision } from "../protocol";
 import type { Facts } from "./facts";
 import { attackRefs } from "./intent";
 import type { Reaction } from "./kinds/kind";
@@ -43,9 +44,9 @@ export function meaningful(r: Reaction | null, draft: Draft): boolean {
 const refsOf = (d: Decision): readonly Record<string, unknown>[] => ("refs" in d && Array.isArray(d.refs) ? (d.refs as readonly Record<string, unknown>[]) : []);
 
 /** A reaction with each of `ids` as its interchangeable representative and each option as what it does: twins read the same. */
-function canonical(r: Reaction | null, d: Decision, f: Facts, ids: readonly CardId[]): string {
+function canonical(r: Reaction | null, d: Decision, keys: CardCopyKeys, ids: readonly CardId[]): string {
   if (!r) return "null";
-  const card = (v: unknown): unknown => (typeof v === "number" && ids.includes(v as CardId) ? f.copyKeys[v] ?? v : v);
+  const card = (v: unknown): unknown => (typeof v === "number" && ids.includes(v as CardId) ? keys[v] ?? v : v);
   const opt = (o: number): string => {
     const ref = refsOf(d)[o - 1];
     const label = (d.options[o - 1] ?? "").replace(/\b\d+\b/g, (n) => String(card(+n)));
@@ -67,6 +68,28 @@ function canonical(r: Reaction | null, d: Decision, f: Facts, ids: readonly Card
   });
 }
 
+/** In a pile of otherwise interchangeable cards these gestures cycle through
+ *  the eligible copies. Inactive copies still have to share the public identity. */
+function cyclingMembers(d: Decision, draft: Draft, ids: readonly CardId[]): readonly CardId[] {
+  const attack = attackRefs(d);
+  if (attack && ids.every((id) => attack.some((r) => r.card === id))) {
+    const assigned = new Set(draft.sel.map((n) => attack[n - 1]?.card));
+    const free = ids.filter((id) => !assigned.has(id) && !draft.held.includes(id));
+    if (free.length) return free;
+    const on = ids.filter((id) => assigned.has(id));
+    return on.length ? on : ids;
+  }
+  if (d.kind !== "pay" && d.kind !== "targets" && d.kind !== "choose") return ids;
+  if (!draft.sel.length || draft.sel.length >= d.max && d.kind === "pay") return ids;
+  if (d.kind === "pay" && !ids.every((id) => {
+    const opts = d.refs.filter((r) => r.card === id);
+    return opts.length === 1 && !opts[0]!.repeats;
+  })) return ids;
+  const picked = new Set(draft.sel.map((n) => d.refs[n - 1]?.card));
+  const free = ids.filter((id) => !picked.has(id));
+  return free.length ? free : ids;
+}
+
 /**
  * The gesture's reaction, or a choice: the first end that is a group whose meaning hangs on which member was meant
  * opens that group, and the gesture waits for the card chosen (`pending`). Null: a target is stale.
@@ -79,6 +102,7 @@ export function resolve(g: Gesture, d: Decision, f: Facts, draft: Draft, reach: 
     ends[end] = at;
   }
   const run = (e: Ends): Reaction | null => (g.a === "tap" ? act.tap(e.at!) : act.drag(e.from!, e.onto!));
+  let identity: ReturnType<typeof cardIdentity> | undefined;
   for (const end of ENDS[g.a]) {
     const at = ends[end]!;
     if (at.group === undefined || at.ids.length < 2) continue;
@@ -87,10 +111,16 @@ export function resolve(g: Gesture, d: Decision, f: Facts, draft: Draft, reach: 
     const meant = at.ids.filter((_, i) => meaningful(alone[i]!, draft));
     if (!meant.length) continue;
     const spread = at.group.startsWith("sheet:");
-    const one = f.copyKeys[meant[0]!] ?? String(meant[0]!);
+    identity ??= cardIdentity(f.view, d, draft.sel);
+    const keys = identity.keys;
+    const active = g.a === "tap" ? cyclingMembers(d, draft, meant) : meant;
+    const one = keys[active[0]!] ?? String(active[0]!);
     const name = f.cards[meant[0]!]?.name;
-    const twins = meant.every((m) => (f.copyKeys[m] ?? String(m)) === one) && at.ids.every((m) => meant.includes(m) || f.cards[m]?.name === name);
-    const same = (k: number): boolean => canonical(run({ ...ends, [end]: { ...at, ids: [...at.ids.slice(k), ...at.ids.slice(0, k)] } }), d, f, at.ids) === canonical(run(ends), d, f, at.ids);
+    const base = active.length === meant.length ? keys : identity.undrafted;
+    const twins = active.every((m) => (keys[m] ?? String(m)) === one) &&
+      meant.every((m) => (base[m] ?? String(m)) === (base[meant[0]!] ?? String(meant[0]!))) &&
+      at.ids.every((m) => meant.includes(m) || f.cards[m]?.name === name);
+    const same = (k: number): boolean => canonical(run({ ...ends, [end]: { ...at, ids: [...at.ids.slice(k), ...at.ids.slice(0, k)] } }), d, keys, at.ids) === canonical(run(ends), d, keys, at.ids);
     if (!twins || !at.ids.every((_, k) => k === 0 || same(k))) {
       // A spread's stack is already on a sheet and cannot open another chooser.
       if (spread) return { r: { toast: "These copies need different choices" } };

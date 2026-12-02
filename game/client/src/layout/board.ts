@@ -1,3 +1,5 @@
+import { cardIdentity } from "../protocol";
+import type { CardCopyKeys } from "../protocol";
 import type { Card, TableModel } from "../model";
 import type { CardId, SeatId } from "./types";
 
@@ -45,7 +47,7 @@ export function boardCard(c: Card, sig: string): BoardCard {
  * host), plus other seats' Auras and Equipment attached to its own. A host that is not on the battlefield leaves the
  * attachment on its controller's board.
  */
-export function boardOf(model: TableModel, seat: SeatId): SeatBoard {
+export function boardOf(model: TableModel, seat: SeatId, keys = cardIdentity(model.view, model.decision, []).keys): SeatBoard {
   const onField = (id: CardId | null) => (id === null ? undefined : model.cards.get(id));
   const host = (c: Card) => {
     const h = onField(c.attachedTo);
@@ -58,10 +60,10 @@ export function boardOf(model: TableModel, seat: SeatId): SeatBoard {
       const c = model.cards.get(id);
       if (c && drawnOn(c) === seat) cards.push(c);
     }
-  return { seat, mine: seat === model.viewer.perspective, cards: cards.map((c) => boardCard(c, model.copyKeys[c.id] ?? String(c.id))) };
+  return { seat, mine: seat === model.viewer.perspective, cards: cards.map((c) => boardCard(c, keys[c.id] ?? String(c.id))) };
 }
 
 /** Every seat's board, in the model's seat order (the perspective first). Seats that are out have empty boards. */
-export function boards(model: TableModel): { readonly seat: SeatId; readonly board: SeatBoard }[] {
-  return model.seats.map((s) => ({ seat: s.id, board: boardOf(model, s.id) }));
+export function boards(model: TableModel, keys: CardCopyKeys = cardIdentity(model.view, model.decision, []).keys): { readonly seat: SeatId; readonly board: SeatBoard }[] {
+  return model.seats.map((s) => ({ seat: s.id, board: boardOf(model, s.id, keys) }));
 }

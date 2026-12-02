@@ -1,3 +1,4 @@
+import { cardIdentity } from "../../src/protocol";
 // The presentation predicates against the old client's own expressions (old.ts), over every card in the corpus, and as
 // tables over real cards.
 import { describe, expect, it } from "vitest";
@@ -143,11 +144,13 @@ describe("copy identity on the board", () => {
   ];
   it("copies in the same state share it", () => {
     const m = tableOf({ seats: { You: { battlefield: [base, token(2, "Soldier Token", "You")] } } });
-    expect(m.copyKeys[1]).toBe(m.copyKeys[2]);
+    const keys = cardIdentity(m.view, m.decision, []).keys;
+    expect(keys[1]).toBe(keys[2]);
   });
   it.each(variants)("%s differs", (_, other) => {
     const m = tableOf({ seats: { You: { battlefield: [base, other] } } });
-    expect(m.copyKeys[1]).not.toBe(m.copyKeys[2]);
+    const keys = cardIdentity(m.view, m.decision, []).keys;
+    expect(keys[1]).not.toBe(keys[2]);
   });
 });
 

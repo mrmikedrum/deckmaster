@@ -2,6 +2,8 @@
 // app owns planning (app/plan.ts decides when to plan and keeps the layout memory); this pure mapping is on layout's
 // boundary so the app and the scene's workbench plan the corpus exactly alike. It takes plain facts, never play's types:
 // the cards a combat draft involves come in as ids.
+import { cardIdentity } from "../protocol";
+import type { CardCopyKeys } from "../protocol";
 import { boards } from "./board";
 import type { StackEntry, TableInput } from "./plan";
 import type { ChromeMode } from "./reservations";
@@ -16,6 +18,7 @@ import type { EngineOptions } from "./arrange/leaves";
 
 export interface TableInputOptions {
   readonly viewport: Viewport;
+  readonly copyKeys?: CardCopyKeys;
   /** The safe-area insets, CSS px: the reservations keep clear of them. None by default. */
   readonly safe?: Insets;
   readonly mode?: ChromeMode;
@@ -68,9 +71,11 @@ export function tableInputOf(model: TableModel, o: TableInputOptions): TableInpu
   // The near place is the camera's: the perspective's seat, whether or not it is still in the game (out, its board is
   // empty and its plate says so). The other places are the opponents still in the game: one out gives its room back
   // (its plate stays, a chip). With none left the game is over and the table is the near place alone.
-  const seats = boards(model).filter((b, i) => i === 0 || !model.seat(b.seat)?.out);
+  const copyKeys = o.copyKeys ?? cardIdentity(model.view, model.decision, []).keys;
+  const seats = boards(model, copyKeys).filter((b, i) => i === 0 || !model.seat(b.seat)?.out);
   return {
     viewport: o.viewport,
+    copyKeys,
     ...(o.safe ? { safe: o.safe } : {}),
     mode: o.mode ?? "normal",
     seats,

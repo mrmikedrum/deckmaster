@@ -109,7 +109,6 @@ export interface PlateTally {
 
 export interface CombatFighter {
   readonly copyKey?: string;
-  readonly copy: boolean;
   readonly creature: boolean;
   readonly importance: number;
   readonly id: CardId;

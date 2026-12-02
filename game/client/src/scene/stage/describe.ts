@@ -472,7 +472,7 @@ function unitPiece(
     .map((id) => model.cards.get(id))
     .filter((c): c is Card => !!c)
     .map((c) => ({ card: c.id, face: faceOfCard(model, c) }));
-  const { copies, tapNote, tapped, mixed } = copiesOf(model, u, small);
+  const { copies, tapNote, tapped, mixed } = copiesOf(model, plan.copyKeys, u, small);
   // A pile of a creature's copies is titled by its name and count, so a count of bodies never reads as a counter's chip.
   const title = u.title ?? (u.role === "creature" && u.members.length > 1 && top ? `${shortName(top.face.name)} ${u.members.length}` : null);
   const draw: Draw = {
@@ -543,11 +543,11 @@ export function tappedCopies(k: number, n: number, t: number): number {
 }
 
 /** The copies a unit draws, ready first, each tapped one a tapped member's face; and its tapped count where inexact. */
-function copiesOf(model: TableModel, u: Unit, small = false): { copies: { face: FaceSpec | null; tapped: boolean }[]; tapNote: string | null; tapped: number; mixed: boolean } {
+function copiesOf(model: TableModel, copyKeys: TablePlan["copyKeys"], u: Unit, small = false): { copies: { face: FaceSpec | null; tapped: boolean }[]; tapNote: string | null; tapped: number; mixed: boolean } {
   const cs = u.members.map((id) => model.cards.get(id)).filter((c): c is Card => !!c);
   const n = cs.length, k = Math.max(1, Math.min(n, u.kind === "well" ? PILE_COPIES.well : PILE_COPIES.pile));
   const tapped = cs.filter((c) => c.tapped), t = tapped.length, kt = tappedCopies(k, n, t);
-  const keys = new Map(cs.map((c) => [c.id, model.copyKeys[c.id] ?? String(c.id)]));
+  const keys = new Map(cs.map((c) => [c.id, copyKeys[c.id] ?? String(c.id)]));
   const mixed = u.kind === "summary" || new Set(keys.values()).size > 1;
   // Put distinct faces first so the exposed edges belong to the cards the pile actually holds.
   const distinct = (cards: Card[]): Card[] => {

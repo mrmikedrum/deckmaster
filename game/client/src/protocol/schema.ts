@@ -36,7 +36,7 @@ const cardOrPlayer = v.union([cardId, playerName]);
 // The identity comparison follows these schema types, so an id-looking count or
 // a player's name never becomes a card reference.
 const cardIdKey = v.pipe(v.string(), v.regex(/^-?\d+$/), v.brand("CardIdKey"));
-const sequence = <T extends v.GenericSchema>(item: T) => v.pipe(v.array(item), v.metadata({ ordered: true }));
+const unordered = <T extends v.GenericSchema>(item: T) => v.pipe(v.array(item), v.metadata({ unordered: true }));
 const counts = v.optional(v.record(v.string(), count), () => ({}));
 
 // ---- The view ----------------------------------------------------------------------------------------------------
@@ -89,7 +89,7 @@ export const PlayerSchema = v.object({
   /** Everyone else's hand size; null for the viewer. */
   handCount: v.nullish(count, null),
   library: count,
-  battlefield: cards,
+  battlefield: unordered(CardSchema),
   command: cards,
   graveyard: cards,
   exile: cards,
@@ -120,7 +120,7 @@ export const CombatSchema = v.object({
   blocksDeclared: v.nullish(v.boolean(), null),
   /** defender: a player's name, a planeswalker's or battle's card id, or null. blocked: Forge's verdict (it stays true
    *  when the blockers leave, and turns false when an effect unblocks); null from an engine that does not say. */
-  attackers: v.array(
+  attackers: unordered(
     v.object({
       id: cardId,
       defender: v.nullish(cardOrPlayer, null),
@@ -130,11 +130,11 @@ export const CombatSchema = v.object({
     }),
   ),
   /** One entry per blocker and attacker it blocks. */
-  blockers: v.array(v.object({ id: cardId, blocking: cardId })),
+  blockers: unordered(v.object({ id: cardId, blocking: cardId })),
   /** The combat damage dealt in this combat so far, after prevention, summed by source, target (a player's name or a
    *  card id) and defender (what the source was attacking when it hit; null for a blocker) over its damage steps.
    *  Empty before damage, and from an engine that does not say. */
-  damage: v.optional(v.array(v.object({ source: cardId, target: cardOrPlayer, defender: v.nullish(cardOrPlayer, null), amount: count })), () => []),
+  damage: v.optional(unordered(v.object({ source: cardId, target: cardOrPlayer, defender: v.nullish(cardOrPlayer, null), amount: count })), () => []),
 });
 
 export const LogEntrySchema = v.object({
@@ -174,12 +174,12 @@ export const ViewSchema = v.object({
   /** The viewer. After the viewer loses, `players` no longer lists them. */
   me: playerName,
   /** Turn order from the viewer while they are in the game. Players who have lost are gone. */
-  players: sequence(PlayerSchema),
+  players: v.array(PlayerSchema),
   /** Top of the stack first. */
-  stack: sequence(StackItemSchema),
+  stack: v.array(StackItemSchema),
   combat: v.nullish(CombatSchema, null),
   /** The last entries of Forge's game log (up to 60), oldest first. */
-  log: v.optional(sequence(LogEntrySchema), () => []),
+  log: v.optional(v.array(LogEntrySchema), () => []),
   over: flag,
 });
 

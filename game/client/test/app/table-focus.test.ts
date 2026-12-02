@@ -512,6 +512,27 @@ describe("a chooser for a gesture", () => {
     expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [1] }]);
   });
 
+  it("a well of two identical Islands lets me take back the red draft and keep blue", () => {
+    const e = board({ v: 1, islands: 2 });
+    e.decision = {
+      id: 1, kind: "pay", turn: "main", prompt: "Pay {U}{R}", repeat: false, min: 0, max: 3,
+      options: ["Island (U)", "Island (R)", "Island (U)", "Island (R)"],
+      refs: [10, 10, 11, 11].map((card) => ({ card })),
+    };
+    const r = started(e);
+    const act = (a: play.Act) => { r.send(a); r.frame((r.now += 10)); };
+    act({ a: "tap", on: { card: 10 as CardId } });
+    act({ a: "pick", option: 1 });
+    act({ a: "tap", on: { card: 11 as CardId } });
+    act({ a: "pick", option: 4 });
+    tap(r, islands(r));
+    expect(r.commits.at(-1)!.view.sift?.prints?.map((p) => p.members)).toEqual([[10], [11]]);
+    expectPrintTap(r, 11, 11);
+    act({ a: "press", button: "takeBack" });
+    act({ a: "press", button: "pay" });
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [1] }]);
+  });
+
   it("a new decision closes it, and the gesture goes with it", () => {
     const { r, g } = opened();
     const exile = paying(2, { id: 2, kind: "targets", turn: "T1 main1", prompt: "Exile target land", repeat: false, options: ["Island", "Island"], refs: [{ card: 10 }, { card: 11 }], min: 1, max: 1 });
@@ -713,6 +734,14 @@ describe("the clash, a table layer", () => {
     expect(r.commits.at(-1)!.view.sift?.prints?.map((p) => p.members)).toEqual([[70], [71]]);
     expectPrintTap(r, 71, 71);
     expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [2] }]);
+  });
+
+  it("groups ordinary identical attackers in the same battle column", () => {
+    const e = fight({ v: 1, at: "You", attackers: [190, 191] });
+    ((e.view as Json).players as Json[])[1]!.battlefield = [190, 191].map((id) => creature(id, "Shadowborn Apostle", "Atraxa"));
+    const r = started(e);
+    const columns = layoutOf(r).layout.cards.filter((c) => c.id === 190 || c.id === 191);
+    expect(columns.map((c) => c.copies.map((member) => member.id))).toEqual([[190, 191]]);
   });
 
   it("shares a battle die and an opened print for symmetric unblocked attackers", () => {

@@ -212,7 +212,7 @@ export function chromeView(s: AppState, scene: SceneReport | null = null, measur
     })),
     battle: battleUp ? battle : null,
     planning: battleUp && !!battle?.plan,
-    seatFocus: model && seatOpen ? seatFocusOf(model, seatOpen) : null,
+    seatFocus: model && seatOpen ? seatFocusOf(model, seatOpen, s.plan?.copyKeys) : null,
   };
 }
 

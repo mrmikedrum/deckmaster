@@ -1,3 +1,4 @@
+import type { CardCopyKeys } from "../protocol";
 import { FLOOR, TAP_PX } from "./board";
 import type { SeatBoard } from "./board";
 import { pinhole } from "./projector";
@@ -64,6 +65,7 @@ export interface TableInput {
   /** The safe-area insets, CSS px (none if absent): the reservations take them in, and a tap reaches only inside them. */
   readonly safe?: Insets;
   readonly mode: ChromeMode;
+  readonly copyKeys?: CardCopyKeys;
   /** The perspective first, then clockwise: near, left, across, right. */
   readonly seats: readonly { readonly seat: SeatId; readonly board: SeatBoard }[];
   readonly involved: ReadonlySet<CardId>;
@@ -118,6 +120,7 @@ export interface HitGroups {
 export interface TablePlan {
   /** Changes when placement or membership changes. */
   readonly rev: number;
+  readonly copyKeys: CardCopyKeys;
   readonly viewport: Viewport;
   readonly projector: Projector;
   readonly reserve: Reservations;
@@ -165,7 +168,6 @@ export interface TablePlan {
     readonly declaring?: boolean;
     /** The whole decision, including options on other leaves. */
     readonly pileOffered?: ReadonlySet<CardId>;
-    readonly copyKeys?: Readonly<Record<number, string>>;
     readonly pileSelected?: ReadonlySet<CardId>;
   };
 }
@@ -312,7 +314,7 @@ export function planTable(input: TableInput): TablePlan {
     .join("\n");
   const screen = `${quads(hits.groups.map((g) => g.quad))}\n${quads(hits.groups.flatMap((g) => (g.face ? [g.face] : [])))}\n${quads(stack.map((x) => x.quad))}\n${quads(stackUp.map((x) => x.quad))}`;
   const gathered = c.gathered ? JSON.stringify([c.gathered.duels, c.gathered.wings]) : "";
-  return { rev: fnv(`${placement}\n${hits.rev}\n${screen}\n${gathered}\n${part}`), viewport: vp, projector, reserve, seats, memory, hits, stack, stackUp, violations: v, combat, blocked: input.blocked ?? new Set(), gathering: c.gathered, fieldTop: fieldTop + myDrop(part), leaves, ...(me ? { mine: me } : {}), part, crowded, decision: decisionOf(input) };
+  return { rev: fnv(`${placement}\n${hits.rev}\n${screen}\n${gathered}\n${part}`), viewport: vp, copyKeys: input.copyKeys ?? {}, projector, reserve, seats, memory, hits, stack, stackUp, violations: v, combat, blocked: input.blocked ?? new Set(), gathering: c.gathered, fieldTop: fieldTop + myDrop(part), leaves, ...(me ? { mine: me } : {}), part, crowded, decision: decisionOf(input) };
 }
 
 /** What the decision up offers, and whether it is choosing cards: priority's plays are usable, not chosen. */

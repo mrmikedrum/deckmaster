@@ -3,6 +3,7 @@
 // The flags are non-exclusive; policies decide precedence. Nothing here caches a classification.
 import { RULE_CARDS, cardKey, costValue, isTreasure, textReach } from "../../model";
 import type { Card, TableModel } from "../../model";
+import { cardIdentity } from "../../protocol";
 import type { CardId } from "../types";
 import type { ArrCard, TypeSet } from "./contract";
 
@@ -86,9 +87,9 @@ export function arrCardOf(c: Card, lookKey = String(c.id)): ArrCard {
 }
 
 /** The card `id` of the model, as the engine reads it now; null when the model has no such card. */
-export function arrCard(model: TableModel, id: CardId): ArrCard | null {
+export function arrCard(model: TableModel, id: CardId, key?: string): ArrCard | null {
   const c = model.cards.get(id);
-  return c ? arrCardOf(c, model.copyKeys[id]) : null;
+  return c ? arrCardOf(c, key ?? cardIdentity(model.view, model.decision, []).keys[id]) : null;
 }
 
 /**

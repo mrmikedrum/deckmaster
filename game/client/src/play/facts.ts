@@ -1,8 +1,7 @@
 // The table as play needs it, as plain data: what a TableModel says that a prompt, a mark or a tap reads, with the
 // model's readings (threat, the sweep) computed once per snapshot. Kept in play's state, so the state stays
 // JSON-serialisable while the model (maps, functions) does not.
-import type { CardId, Decision } from "../protocol";
-import { cardCopyKeys, contentHash } from "../protocol";
+import type { CardId, View } from "../protocol";
 import type { Attack, SeatId, StackItem, TableModel, Zone } from "../model";
 import { asides, isCreatureSweep, threatens, topOf } from "../model";
 
@@ -48,7 +47,7 @@ export interface Facts {
   readonly over: boolean;
   readonly seats: readonly { readonly id: SeatId; readonly name: string; readonly out: boolean }[];
   readonly cards: Readonly<Record<number, CardFact>>;
-  readonly copyKeys: TableModel["copyKeys"];
+  readonly view: View;
   /** My hand, in the engine's order. */
   readonly hand: readonly CardId[];
   /** My commander, wherever it is. */
@@ -68,7 +67,7 @@ export interface Facts {
   readonly floating: string;
 }
 
-export function factsOf(m: TableModel, decision: Decision | null): Facts {
+export function factsOf(m: TableModel): Facts {
   const me = m.viewer.perspective;
   const cards: Record<number, CardFact> = {};
   for (const c of m.cards.values()) {
@@ -116,7 +115,7 @@ export function factsOf(m: TableModel, decision: Decision | null): Facts {
     over: m.over,
     seats: m.seats.map((s) => ({ id: s.id, name: s.name as string, out: s.out })),
     cards,
-    copyKeys: decision === m.decision || contentHash(JSON.stringify(decision)) === m.decisionRev ? m.copyKeys : cardCopyKeys(m.view, decision),
+    view: m.view,
     hand: m.zone(me, "hand"),
     stack: m.stack.map((s) => ({
       ...s,

@@ -8,7 +8,7 @@ import { NO_DECISION, planTable, reservations, tableInputOf } from "../layout";
 import type { DecisionFacts } from "../layout";
 import type { TableModel } from "../model";
 import { pickedOptions } from "../play";
-import { cardCopyKeys } from "../protocol";
+import { cardIdentity } from "../protocol";
 import type { BoardCues } from "../play";
 import type { CardId, Decision } from "../protocol";
 import type { AppState } from "./state";
@@ -98,12 +98,13 @@ export function replan(s: AppState, cues: BoardCues, settling = false): Replanne
   const setOpen = isOpen(s.focus, "sift");
   const pileSelected = new Set<CardId>();
   if (setOpen) for (const [id, mark] of cues.marks.cards) if (mark === "selected") pileSelected.add(id);
-  const picks = setOpen ? pickedOptions(s.play) : [];
+  const picks = pickedOptions(s.play);
   const key = keyOf(model, s, mode, pairsKey(cues), settling, decision, pileSelected, picks);
   if (key === s.planKey) return { state: s, error: null };
   try {
     const plan = planTable(
       tableInputOf(model, {
+        copyKeys: cardIdentity(model.view, s.session.decision, picks).keys,
         viewport: { w: s.viewport.w, h: s.viewport.h },
         safe: s.viewport.safe,
         mode,
@@ -121,8 +122,7 @@ export function replan(s: AppState, cues: BoardCues, settling = false): Replanne
       }),
     );
     const pileOffered = new Set(decision.options);
-    const copyKeys = picks.length ? cardCopyKeys(model.view, s.session.decision, picks) : null;
-    const choices = { ...plan.decision, pileOffered, pileSelected, ...(copyKeys ? { copyKeys } : {}) };
+    const choices = { ...plan.decision, pileOffered, pileSelected };
     return { state: { ...s, plan: { ...plan, decision: choices }, planKey: key, layoutMemory: plan.memory, reserve: plan.reserve }, error: null };
   } catch (e) {
     return { state: { ...s, plan: null, planKey: key, reserve }, error: e instanceof Error ? e.message : String(e) };

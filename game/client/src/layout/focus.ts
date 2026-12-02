@@ -135,7 +135,7 @@ function make(model: TableModel, plan: TablePlan, focus: SheetFocus, page: numbe
   const card = (id: CardId, zone: boolean): ArrCard | null => {
     const source = model.cards.get(id);
     if (!source) return null;
-    const c = arrCardOf(source, plan.decision.copyKeys?.[id] ?? model.copyKeys[id]);
+    const c = arrCardOf(source, plan.copyKeys[id]);
     if (focus.kind === "spread") return c;
     return { ...c, tapped: !zone && c.tapped };
   };
