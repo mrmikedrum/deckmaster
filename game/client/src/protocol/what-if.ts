@@ -21,6 +21,7 @@ const preview = v.object({
   id: decisionId,
   revision: v.number(),
   committable: v.boolean(),
+  paymentUnverified: v.optional(v.boolean()),
   reason: v.optional(v.string()),
   available: v.array(v.number()),
   unverified: v.optional(v.array(v.number()), []),

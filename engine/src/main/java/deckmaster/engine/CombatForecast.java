@@ -55,7 +55,8 @@ final class CombatForecast {
         try {
             // A preview must neither consume the live sequence nor disclose a future live random choice.
             return SeededRandom.isolated(() -> {
-                GameCopier copier = new GameCopier(live).publicOnly();
+                // Search trials fork a position whose hidden cards have already been replaced.
+                GameCopier copier = new GameCopier(live).publicOnly(card -> true);
                 Game game = copier.makeCopy();
                 Player seat = defender == null ? null : copier.find(defender);
                 var edges = draft.stream().map(p -> new CombatDraft.Edge(copier.find(p.card()), copier.find(p.to()))).toList();
@@ -83,6 +84,7 @@ final class CombatForecast {
     }
 
     private Result run(boolean ahead, boolean outcome) {
+        AITimeoutTracker.check();
         List<Player> players = List.copyOf(game.getPlayers());
         Map<Player, Integer> life = new LinkedHashMap<>();
         Map<Player, Integer> poison = new LinkedHashMap<>();

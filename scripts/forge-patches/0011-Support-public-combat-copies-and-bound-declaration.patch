@@ -5,42 +5,52 @@ Subject: [PATCH] Support public combat copies and bound declaration validation
 
 Goldfish-Upstream: local
 ---
- .../java/forge/ai/simulation/GameCopier.java  | 36 ++++++++++++--
+ .../java/forge/ai/simulation/GameCopier.java  | 39 +++++++++++++--
  .../forge/game/combat/AttackConstraints.java  |  7 +++
  .../java/forge/game/combat/CombatUtil.java    | 47 +++++++++++++++----
- 3 files changed, 78 insertions(+), 12 deletions(-)
+ 3 files changed, 81 insertions(+), 12 deletions(-)
 
 diff --git a/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java b/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java
-index 37e370dbaa..97e0147522 100644
+index 37e370dbaa..4a6ef7ca23 100644
 --- a/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java
 +++ b/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java
-@@ -56,6 +56,7 @@ public class GameCopier {
+@@ -38,6 +38,7 @@ import java.util.Collections;
+ import java.util.HashMap;
+ import java.util.List;
+ import java.util.Map;
++import java.util.function.Predicate;
+ 
+ public class GameCopier {
+     private static final ZoneType[] ZONES = new ZoneType[] {
+@@ -56,6 +57,8 @@ public class GameCopier {
      private CopiedGameObjectMap gameObjectMap;
      private GameSnapshot snapshot = null;
      /** Copy the spells on the stack too (see {@link GameSimulator#COPY_STACK}); decided per copier. */
 +    private boolean publicOnly;
++    private Predicate<Card> visible;
      private boolean copyStack = GameSimulator.COPY_STACK;
      private final Map<SpellAbility, SpellAbility> stackMap = new HashMap<>();
  
-@@ -72,6 +73,17 @@ public class GameCopier {
+@@ -72,6 +75,18 @@ public class GameCopier {
          return this;
      }
  
-+    /** Keep private zone counts while withholding their cards and decks from the simulation. */
-+    public GameCopier publicOnly() {
++    /** Keep visible cards and private zone counts while withholding the other cards and deck lists. */
++    public GameCopier publicOnly(Predicate<Card> visible) {
 +        publicOnly = true;
++        this.visible = visible;
 +        return this;
 +    }
 +
 +    private boolean privateCard(ZoneType zone, Card card) {
-+        return publicOnly && (zone == ZoneType.Hand || zone == ZoneType.Library
-+                || zone == ZoneType.Exile && card.isFaceDown());
++        return publicOnly && (zone.isHidden() || zone == ZoneType.Exile && card.isFaceDown())
++                && !visible.test(card);
 +    }
 +
      public Game getOriginalGame() {
          return origGame;
      }
-@@ -104,6 +116,9 @@ public class GameCopier {
+@@ -104,6 +119,9 @@ public class GameCopier {
      }
      public Game makeCopy(PhaseType advanceToPhase, Player aiPlayer) {
          if (origGame.EXPERIMENTAL_RESTORE_SNAPSHOT) {
@@ -50,7 +60,7 @@ index 37e370dbaa..97e0147522 100644
              // How do we advance to phase when using restores?
              return snapshot.makeCopy();
          }
-@@ -187,6 +202,9 @@ public class GameCopier {
+@@ -187,6 +205,9 @@ public class GameCopier {
  
          for (Card c : newGame.getCardsInGame()) {
              Card origCard = (Card) reverseFind(c);
@@ -60,7 +70,7 @@ index 37e370dbaa..97e0147522 100644
              // what a card holds on to other cards with: an imprint (Chrome Mox's colors), cards exiled with it (cast
              // from exile, returned when it leaves), encoded and chosen cards
              c.addImprintedCards(mapCards(origCard.getImprintedCards(), commanderMap));
-@@ -267,7 +285,7 @@ public class GameCopier {
+@@ -267,7 +288,7 @@ public class GameCopier {
  
          newGame.getAction().checkStaticAbilities(); // abilities statics grant, for the stack's entries to be found
  
@@ -69,7 +79,7 @@ index 37e370dbaa..97e0147522 100644
              copyStack(origGame, newGame, gameObjectMap);
          // after the stack: a Saga or dungeon whose last chapter or room is still on it stays
          newGame.getAction().checkStateEffects(true); //ensure state based effects and triggers are updated
-@@ -489,9 +507,9 @@ public class GameCopier {
+@@ -489,9 +510,9 @@ public class GameCopier {
      }
  
      private RegisteredPlayer clonePlayer(RegisteredPlayer p) {
@@ -81,7 +91,7 @@ index 37e370dbaa..97e0147522 100644
              // TODO should probably also override them if they're normal AI
              lp = new LobbyPlayerAi(p.getPlayer().getName(), Sets.newHashSet(AIOption.USE_FULL_SIMULATION));
          }
-@@ -529,6 +547,7 @@ public class GameCopier {
+@@ -529,6 +550,7 @@ public class GameCopier {
  
          for (ZoneType zone : ZONES) {
              for (Card card : origGame.getCardsIn(zone)) {
@@ -89,7 +99,7 @@ index 37e370dbaa..97e0147522 100644
                  addCard(newGame, zone, card, aiPlayer);
              }
              // TODO CardsAddedThisTurn is now messed up
-@@ -689,6 +708,17 @@ public class GameCopier {
+@@ -689,6 +711,17 @@ public class GameCopier {
      private void addCard(Game newGame, ZoneType zone, Card c, Player aiPlayer) {
          // an effect owned by a player who left the game works on from another player's command zone
          final Player owner = playerMap.containsKey(c.getOwner()) ? playerMap.get(c.getOwner()) : newGame.getPlayer(c.getOwner().getId());

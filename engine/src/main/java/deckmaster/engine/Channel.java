@@ -208,7 +208,7 @@ final class Channel {
         pending = null;
     }
 
-    Map<String, Object> whatIf(long id, List<Integer> picks, long searchNanos) {
+    Map<String, Object> whatIf(long id, List<Integer> picks, long searchNanos, long forecastNanos) {
         Object budget = AITimeoutTracker.arm(System.nanoTime() + 2_500_000_000L, true);
         try {
             DraftPreview work;
@@ -219,13 +219,13 @@ final class Channel {
                         throw new IllegalArgumentException("No preview is available for this decision");
                     }
                     Map<String, Object> cached = previews.get(picks);
-                    if (cached != null) {
+                    if (cached != null && forecastNanos == 2_500_000_000L) {
                         return cached;
                     }
                     work = parked.preview().capture();
                 }
             }
-            Map<String, Object> result = SeededRandom.isolated(() -> work.inspect(picks, searchNanos));
+            Map<String, Object> result = SeededRandom.isolated(() -> work.inspect(picks, searchNanos, forecastNanos));
             synchronized (this) {
                 require(id);
                 if (!Boolean.TRUE.equals(result.get("limited"))) {

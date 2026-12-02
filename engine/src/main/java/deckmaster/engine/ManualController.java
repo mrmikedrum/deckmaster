@@ -571,7 +571,7 @@ public class ManualController extends PlayerControllerAi {
             if (ahead != null && !ahead.isEmpty()) {
                 decision = decision.withAhead(Map.of("kind", "attack", "refs", ahead.stream().map(this::attackRef).toList()));
                 preview = new CombatDraft(getGame().getCombat(), null, ahead.stream()
-                        .map(pair -> new CombatDraft.Edge(pair.creature(), pair.defender())).toList());
+                        .map(pair -> new CombatDraft.Edge(pair.creature(), pair.defender())).toList(), getPlayer());
             }
             session.checkpoint(reasking);
             List<SpellAbility> aiPick = new ArrayList<>();
@@ -1311,7 +1311,7 @@ public class ManualController extends PlayerControllerAi {
         for (int i = 0; i < creatures.size(); i++) {
             pairs.add(new CombatDraft.Edge(creatures.get(i), defenders.get(i)));
         }
-        CombatDraft draft = new CombatDraft(combat, null, pairs);
+        CombatDraft draft = new CombatDraft(combat, null, pairs, getPlayer());
         List<Integer> picks = decide(decision, () -> {
             super.declareAttackers(attacker, combat);
             declared[0] = true;
@@ -1364,7 +1364,7 @@ public class ManualController extends PlayerControllerAi {
         for (int i = 0; i < blockers.size(); i++) {
             pairs.add(new CombatDraft.Edge(blockers.get(i), attackers.get(i)));
         }
-        CombatDraft draft = new CombatDraft(combat, defender, pairs);
+        CombatDraft draft = new CombatDraft(combat, defender, pairs, getPlayer());
         List<Integer> picks = decide(decision, () -> {
             super.declareBlockers(defender, combat);
             declared[0] = true;

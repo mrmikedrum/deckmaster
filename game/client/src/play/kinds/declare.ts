@@ -8,7 +8,7 @@ import { seatId } from "../../model";
 import type { Facts } from "../facts";
 import { cardOf, inPlay } from "../facts";
 import { attackOf } from "../intent";
-import { aimAt, assignedOf, attackersOf, everyone, isTarget, pickUp, targetsOf } from "../interactions/declare";
+import { aimAt, assignedOf, attackersOf, isTarget, pickUp, targetsOf } from "../interactions/declare";
 import type { Reached } from "../reach";
 import type { Draft } from "../state";
 import { shortCard } from "../text";
@@ -27,7 +27,11 @@ export interface Declare {
 const optionsOf = (x: Declare): readonly number[] => x.guarded
   ? x.preview ? [...x.preview.available, ...x.preview.unverified] : []
   : x.refs.map((_, i) => i + 1);
-const offeredRefs = (x: Declare): AttackRef[] => optionsOf(x).flatMap((n) => x.refs[n - 1] ?? []);
+const refOptions = (x: Declare): AttackRef[] => optionsOf(x).flatMap((n) => x.refs[n - 1] ?? []);
+const offeredRefs = (x: Declare): AttackRef[] => {
+  const assigned = assignedOf(x.draft.sel, x.refs);
+  return refOptions(x).filter((r) => !assigned.has(r.card));
+};
 const targetRefs = (x: Declare): AttackRef[] => offeredRefs(x).filter((r) => !x.guarded || !x.draft.held.length || x.draft.held.includes(r.card));
 
 /** A player a ref names who is still in the game: one who has left is no target. */
@@ -40,9 +44,20 @@ const mineIn = (x: Declare, ids: readonly CardId[]): CardId[] => {
 const CANT = (n: number, all: boolean): string => (n === 1 ? (all ? "It can't attack there" : "One of them can't attack there") : all ? "They can't attack there" : `${n} of them can't attack there`);
 
 /** Aim `cards` at `to`: those that may attack it are assigned; the rest stay picked up, with a word. */
-function aim(x: Declare, cards: readonly CardId[], to: string | number, keep: readonly CardId[]): Reaction {
+function aim(x: Declare, cards: readonly CardId[], to: string | number, keep: readonly CardId[], drag = false): Reaction {
   if (x.guarded) {
-    const options = optionsOf(x).filter((n) => x.refs[n - 1]?.to === to);
+    const assigned = assignedOf(x.draft.sel, x.refs);
+    const atTarget = optionsOf(x).filter((n) => x.refs[n - 1]?.to === to);
+    const move = drag ? atTarget.find((n) => {
+      const card = x.refs[n - 1]!.card;
+      return assigned.has(card) && cards.includes(card);
+    }) : undefined;
+    if (move !== undefined) {
+      const card = x.refs[move - 1]!.card;
+      const sel = [...x.draft.sel.filter((n) => x.refs[n - 1]?.card !== card), move];
+      return { draft: { ...x.draft, sel } };
+    }
+    const options = atTarget.filter((n) => !assigned.has(x.refs[n - 1]!.card));
     const matches = options.filter((n) => cards.includes(x.refs[n - 1]!.card));
     if (!matches.length) return { toast: "Forge hasn't offered that attack" };
     if (matches.length > 1 && matches.length === options.length) {
@@ -88,8 +103,8 @@ export function declareTap(x: Declare, at: Reached): Reaction | null {
 export function declareDrag(x: Declare, from: Reached, onto: Reached): Reaction | null {
   const mine = mineIn(x, from.ids);
   if (!mine.length) return null;
-  const to = targetAt(x, onto, x.guarded ? offeredRefs(x).filter((r) => mine.includes(r.card)) : x.refs);
-  return to === null ? {} : aim(x, mine, to, x.draft.held);
+  const to = targetAt(x, onto, x.guarded ? refOptions(x).filter((r) => mine.includes(r.card)) : x.refs);
+  return to === null ? {} : aim(x, mine, to, x.draft.held, true);
 }
 
 export function declareMarks(x: Declare, m: MarkSink): void {
@@ -112,7 +127,7 @@ export function declareHint(x: Declare): string | null {
 /** "All attack", "Clear" and "Plan", each only while it would do something. */
 export function declareButtons(x: Declare): Btn[] {
   const { draft } = x, out: Btn[] = [];
-  const all = everyone(draft, offeredRefs(x));
+  const all = attackersOf(offeredRefs(x));
   if (all.some((id) => !draft.held.includes(id))) out.push(btn("everyone", "All attack", () => ({ draft: { ...draft, held: all } })));
   if (draft.sel.length || draft.held.length) out.push(btn("clear", "Clear", () => ({ draft: { ...draft, sel: [], held: [], then: null } }), { role: "clear" }));
   if (draft.sel.length) out.push(btn("plan", "Plan", () => ({ plan: true }), { role: "plan" }));

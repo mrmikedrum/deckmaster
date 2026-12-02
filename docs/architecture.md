@@ -367,14 +367,16 @@ The channel checks the decision again before returning, and the bridge rechecks 
 
 Forge checks pairs and whole declarations. When the completion search reaches its budget, eligible
 pairs that still need a proof are offered as unverified. Declare checks the whole draft and preserves
-it on refusal. Both attack editors use the checked additions. All attack uses the largest set Forge
-verified for the chosen defender, or asks the player to choose individually if the search could not prove it.
+it on refusal. Both attack editors use the checked additions and replacement pairs. A replacement
+is checked with the original pair removed. All attack uses the largest set Forge verified for the
+chosen defender, or asks the player to choose individually if the search could not prove it.
 
-The copy replaces private cards with opaque placeholders and uses its own random sample. It runs the
-Forge declaration and damage steps without priority. The forecast stops before resolving queued
-abilities, so trigger choices and their availability cannot disclose private cards. Where the forecast
-can finish, the reply contains combat damage, net life and poison change, and the combatants' death
-and final zone. The table and battle focus share the result.
+The copy preserves cards Forge makes visible to the asking seat, including revealed library cards.
+It replaces other private cards with opaque placeholders and uses its own random sample. The
+forecast is withheld if any permanent's power, toughness, keywords, or types differ from the live
+board. Otherwise the copy runs the Forge declaration and damage steps without priority and stops
+before resolving queued abilities. A completed forecast reports damage, net life and poison change,
+and the combatants' death and final zone. The table and battle focus share the result.
 
 ## Tables: agents playing with people
 
@@ -500,9 +502,12 @@ engine to them. The rules:
 - **What-if** (`POST /api/what-if`): `{gen, id, revision, answer: [1-based option numbers]}` for a decision
   with `whatIf: true` (a merged play stop uses its `ahead.refs` indices). The bridge guards the generation and
   decision id before and after forwarding `what_if` to the parked engine session. The reply echoes `id` and `revision`
-  and includes `committable`, an optional player-facing `reason`, verified `available` additions,
-  eligible `unverified` additions, `costs`, and `limited` when search or projection reached its budget.
-  During attack planning, `allAttack` maps an option to the largest draft verified for its defender.
+  and includes `committable`, an optional player-facing `reason`, verified `available` pairs,
+  eligible `unverified` pairs, `costs`, and `limited` when search or projection reached its budget.
+  An attack pair for an assigned creature replaces its assignment. During attack planning,
+  `allAttack` maps an addition to the largest draft verified for its defender. If the projection
+  times out while checking a taxed draft, `paymentUnverified` lets the editor submit it for the
+  final payment check with `committable` still false.
   An optional `outcome` has `ifUnblocked`, `players` (damage and signed life/poison deltas),
   `creatures` (id, died, final zone), individual `damage` and `assumptions`.
   The browser debounces edits by 60 ms and drops stale replies. The engine caches up to 32 completed drafts per stop.

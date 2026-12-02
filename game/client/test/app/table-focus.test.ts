@@ -1157,14 +1157,18 @@ describe("the clash, a table layer", () => {
     expect(view().board.combat?.blocks).toEqual([{ blocker: 30, attacker: 41 }]);
   });
 
-  it.each([false, true])("uses Forge additions and the maximum bulk attack (merged=%s)", (merged) => {
+  function guardedAttack(merged: boolean, refs: { card: number; to: string }[]) {
     const env = declaring(1) as Json & { view: Json & { players: Json[] } };
     const own = env.view.players[0]!;
     own.battlefield = [...(own.battlefield as Json[]), creature(31, "Knight", "You")];
-    const refs = [{ card: 30, to: "Atraxa" }, { card: 31, to: "Atraxa" }];
     env.decision = merged
       ? { id: 10, kind: "play", turn: "Combat", whatIf: true, options: ["pass"], refs: [{}], min: 1, max: 1, repeat: false, ahead: { kind: "attack", refs } }
-      : { ...env.decision as Json, whatIf: true, refs };
+      : { ...env.decision as Json, whatIf: true, options: refs.map(({ to }) => to), max: refs.length, refs };
+    return env;
+  }
+
+  it.each([false, true])("uses Forge additions and the maximum bulk attack (merged=%s)", (merged) => {
+    const env = guardedAttack(merged, [{ card: 30, to: "Atraxa" }, { card: 31, to: "Atraxa" }]);
     const preview = { committable: true, available: [1, 2], costs: [], limited: false, allAttack: { 1: [1], 2: [1] } };
     const r = started(env, { "": preview, "1": { ...preview, available: [], allAttack: {} } });
     r.frame((r.now += 10));
@@ -1183,6 +1187,64 @@ describe("the clash, a table layer", () => {
     act({ a: "tap", on: { card: 31 as CardId } });
     act({ a: "tap", on: { seat: seatId("Atraxa") } });
     expect(view().board.combat?.attacks.map((a) => a.attacker)).toEqual([30]);
+  });
+
+  it.each([false, true])("All attack retains original option numbers for sparse additions (merged=%s)", (merged) => {
+    const env = guardedAttack(merged, [{ card: 30, to: "Atraxa" }, { card: 30, to: "Dack" }, { card: 31, to: "Atraxa" }]);
+    const preview = { committable: true, available: [1], costs: [], limited: false };
+    const r = started(env, { "": preview, "1": { ...preview, available: [3] }, "1,3": { ...preview, available: [] } });
+    r.frame((r.now += 10));
+    r.send({ a: "drag", from: { card: 30 as CardId }, onto: { seat: seatId("Atraxa") } });
+    r.frame((r.now += 10));
+    r.frame((r.now += 10));
+    expect(play.present(r.state.play).controls.prompt?.buttons.find((b) => b.id === "everyone")?.enabled).toBe(true);
+    r.send({ a: "press", button: "everyone" });
+    r.frame((r.now += 10));
+    r.send({ a: "tap", on: { seat: seatId("Atraxa") } });
+    r.frame((r.now += 10));
+    expect(play.present(r.state.play).board.combat?.attacks.map((a) => a.attacker)).toEqual([30, 31]);
+  });
+
+  it.each([false, true])("dragging an assigned attacker rechecks the replacement draft (merged=%s)", (merged) => {
+    const env = guardedAttack(merged, [{ card: 30, to: "Atraxa" }, { card: 30, to: "Dack" }]);
+    const preview = { committable: true, available: [1], costs: [], limited: false };
+    const r = started(env, {
+      "": preview, "1": { ...preview, available: [2] },
+      "2": { ...preview, available: [], committable: false, reason: "Dack cannot be attacked by this declaration." },
+    });
+    const view = () => play.present(r.state.play);
+    const attack = () => view().controls.prompt?.buttons.find((b) => b.id === "attack");
+    const drag = (to: string) => {
+      r.send({ a: "drag", from: { card: 30 as CardId }, onto: { seat: seatId(to) } });
+      r.frame((r.now += 10));
+    };
+    r.frame((r.now += 10));
+    drag("Atraxa");
+    r.frame((r.now += 10));
+    expect(attack()?.enabled).toBe(true);
+    drag("Dack");
+    expect(view().board.combat?.attacks).toEqual([{ attacker: 30, defender: { seat: seatId("Dack") } }]);
+    expect(attack()?.enabled).toBe(false);
+    r.frame((r.now += 10));
+    expect(view().controls.prompt?.note).toContain("Dack cannot be attacked by this declaration.");
+    expect(attack()?.enabled).toBe(false);
+  });
+
+  it("a payment timeout still allows an exact check when the player declares", () => {
+    const env = guardedAttack(false, [{ card: 30, to: "Atraxa" }]);
+    const r = started(env, {
+      "": { committable: true, available: [1], costs: [], limited: false },
+      "1": { committable: false, paymentUnverified: true, available: [], limited: true, costs: ["2 mana"],
+        reason: "Payment is unverified. Forge will check it when you declare." },
+    });
+    r.frame((r.now += 10));
+    r.send({ a: "drag", from: { card: 30 as CardId }, onto: { seat: seatId("Atraxa") } });
+    r.frame((r.now += 10));
+    r.frame((r.now += 10));
+    expect(play.present(r.state.play).controls.prompt?.note).toContain("Payment is unverified");
+    r.send({ a: "press", button: "attack" });
+    r.frame((r.now += 10));
+    expect(r.transport.answers.at(-1)?.body).toMatchObject({ answer: [1] });
   });
 
   it("shows the same forecast on a table nameplate and in battle focus", () => {

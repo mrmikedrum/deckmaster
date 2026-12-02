@@ -1,5 +1,6 @@
 import type { BlockDecision } from "../../protocol";
 import { cardOf, inPlay } from "../facts";
+import { canDeclare } from "../state";
 import { shortCard } from "../text";
 import { block as pairBlock, tapBlocker } from "../interactions/pair";
 import { base, btn } from "./kind";
@@ -21,7 +22,7 @@ export const block: Kind<BlockDecision> = {
   },
   buttons(c) {
     const { draft } = c, n = draft.sel.length;
-    const out: Btn[] = [btn("block", n ? `Block (${n})` : "No blocks", () => ({ answer: { answer: [...draft.sel] } }), { tone: "primary", enabled: !c.d.whatIf || c.s.preview?.committable === true })];
+    const out: Btn[] = [btn("block", n ? `Block (${n})` : "No blocks", () => ({ answer: { answer: [...draft.sel] } }), { tone: "primary", enabled: !c.d.whatIf || canDeclare(c.s.preview) })];
     if (n || draft.holding !== null) out.unshift(btn("clear", "Clear", () => ({ draft: { ...draft, sel: [], holding: null } })));
     return out;
   },

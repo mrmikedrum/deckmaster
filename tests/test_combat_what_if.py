@@ -1,11 +1,13 @@
 """Combat draft validation and forecasts through a real Forge table."""
 import json
+import os
 import socket
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 from deckmaster import engine
 from tests.protocol_capture import table_engine
@@ -219,16 +221,74 @@ class CombatWhatIfTest(unittest.TestCase):
             table.advance(lambda _, d, view: d["kind"] == "play" and view["phase"] == "MAIN2")
 
     def test_attack_cap_limits_available_and_bulk_attack(self):
-        with table_engine(), scenario() as table:
+        with table_engine(), scenario(SEATS + ("Dack",)) as table:
             table.setup({"You": ["Fencing Ace", "Elite Vanguard"], "Opponent": ["Silent Arbiter"]})
             who, decision, _, picks = table.attack(["Fencing Ace", "Elite Vanguard"])
             empty = table.draft(who, decision, [])
-            self.assertEqual(empty["available"], picks)
-            self.assertEqual(empty["allAttack"], {str(pick): [picks[0]] for pick in picks})
+            refs = decision["refs"]
+            self.assertEqual(empty["available"], list(range(1, len(refs) + 1)))
+            self.assertEqual(empty["allAttack"], {
+                str(n): [next(i for i, r in enumerate(refs, 1) if r["to"] == ref["to"])]
+                for n, ref in enumerate(refs, 1)
+            })
             one = table.draft(who, decision, [picks[0]])
             self.assertTrue(one["committable"])
-            self.assertEqual(one["available"], [])
+            replacement = refs.index(dict(card=refs[picks[0] - 1]["card"], to="Dack")) + 1
+            self.assertEqual(one["available"], [replacement])
             self.assertEqual(one["unverified"], [])
+            out = table.draft(who, decision, [replacement])["outcome"]
+            self.assertEqual(player(out, "Opponent")["damage"], 0)
+            self.assertEqual(player(out, "Dack")["damage"], 2)
+
+    def test_revealed_library_top_preserves_the_live_attack(self):
+        with table_engine(), scenario() as table:
+            table.setup({"You": ["Vampire Nocturnus"], "Opponent": ["Wind Drake"]})
+            who, _, _ = table.advance(lambda who, d, view: who == "You" and view["turn"] >= 3
+                                      and d["kind"] == "play" and view["phase"] == "MAIN1")
+            table.run(who, "override", args=["create", "Doom Blade", "library"])
+            who, d, view, picks = table.attack(["Vampire Nocturnus"])
+            nocturnus = next(c for c in view["players"][0]["battlefield"] if c["name"] == "Vampire Nocturnus")
+            self.assertEqual((nocturnus["power"], nocturnus["toughness"]), (5, 4))
+            self.assertIn("Flying", nocturnus["keywords"])
+            out = table.draft(who, d, picks)["outcome"]
+            self.assertEqual(player(out, "Opponent")["damage"], 5)
+            table.answer(who, d, picks)
+            who, blocks, _ = table.advance(lambda who, d, _: who == "Opponent" and d["kind"] == "block")
+            out = table.draft(who, blocks, [])["outcome"]
+            self.assertEqual(player(out, "Opponent")["damage"], 5)
+            table.answer(who, blocks, [])
+            _, _, after = table.advance(lambda _, d, view: d["kind"] == "play" and view["phase"] == "MAIN2")
+            opponent = next(p for p in after["players"] if p["name"] == "Opponent")
+            self.assertEqual(opponent["life"], 35)
+
+    def test_forecast_is_withheld_when_a_copied_permanent_differs(self):
+        with table_engine(), scenario() as table:
+            who = table.setup({"You": ["Fencing Ace", "Coram, the Undertaker", "Skullbriar, the Walking Grave"]})
+            table.run(who, "override", args=["counter", "Skullbriar, the Walking Grave", "+1/+1", "+3"])
+            table.run(who, "override", args=["move", "Skullbriar, the Walking Grave", "graveyard"])
+            who, d, view, picks = table.attack(["Fencing Ace"])
+            coram = next(c for c in view["players"][0]["battlefield"] if c["name"] == "Coram, the Undertaker")
+            self.assertEqual(coram["power"], 4)
+            # The copier loses Skullbriar's graveyard counters, changing an unassigned permanent.
+            result = table.draft(who, d, picks)
+            self.assertTrue(result["committable"])
+            self.assertTrue(result["forecastUnavailable"])
+            self.assertNotIn("outcome", result)
+
+    def test_taxed_attack_timeout_leaves_payment_for_the_commit(self):
+        with patch.dict(os.environ, DECKMASTER_TEST_DIAGNOSTICS="true"), table_engine(), scenario() as table:
+            table.setup({"You": ["Fencing Ace", "Plains", "Plains"], "Opponent": ["Propaganda"]})
+            who, d, _, picks = table.attack(["Fencing Ace"])
+            timed_out = table.draft(who, d, picks, forecastMs=0)
+            self.assertTrue(timed_out["limited"])
+            self.assertTrue(timed_out["paymentUnverified"])
+            self.assertFalse(timed_out["committable"])
+            self.assertTrue(timed_out["forecastUnavailable"])
+            self.assertTrue(timed_out["costs"])
+            table.answer(who, d, picks)
+            _, _, after = table.advance(lambda _, d, view: d["kind"] == "play" and view["phase"] == "MAIN2")
+            opponent = next(p for p in after["players"] if p["name"] == "Opponent")
+            self.assertEqual(opponent["life"], 38)
 
     def test_previews_preserve_the_record_shuffle_and_replay(self):
         def line(preview):
@@ -243,6 +303,7 @@ class CombatWhatIfTest(unittest.TestCase):
             for name in ("Fencing Ace", "Fabled Passage"):
                 run("override", args=["create", name])
             attacked = shuffled = False
+            states = []
             record = Path(start["records"])
             for _ in range(30):
                 reply = run("decision")
@@ -250,11 +311,14 @@ class CombatWhatIfTest(unittest.TestCase):
                 if not d:
                     break
                 if not attacked and d["kind"] == "attack":
+                    state = run("test_preview_state", id=d["id"])
+                    states.append(state)
                     if preview:
                         baseline = record.read_bytes()
                         for revision, picks in enumerate(([], [1], [1]), 1):
                             self.assertIn("outcome", run("what_if", id=d["id"], revision=revision, answer=picks))
                         self.assertEqual(record.read_bytes(), baseline)
+                        self.assertEqual(run("test_preview_state", id=d["id"]), state)
                     run("answer", answer=[1])
                     attacked = True
                 elif attacked and not shuffled and d["kind"] == "play":
@@ -263,6 +327,7 @@ class CombatWhatIfTest(unittest.TestCase):
                     run("answer", answer=[pick])
                     shuffled = True
                 elif shuffled and d["kind"] == "play" and d["turn"].startswith("T3"):
+                    states.append(run("test_preview_state", id=d["id"]))
                     fork = run("fork", via="replay")
                     try:
                         self.assertEqual(fork["decision"]["options"], d["options"])
@@ -280,9 +345,9 @@ class CombatWhatIfTest(unittest.TestCase):
             rows = [json.loads(row) for row in Path(closed["records"]).read_text().splitlines()]
             self.assertTrue(any(row.get("t") == "fork" for row in rows))
             # Fork ids are assigned by the server across games.
-            return [row if row.get("t") != "fork" else {k: v for k, v in row.items() if k != "session"} for row in rows]
+            return states, [row if row.get("t") != "fork" else {k: v for k, v in row.items() if k != "session"} for row in rows]
 
-        with table_engine(table=False):
+        with patch.dict(os.environ, DECKMASTER_TEST_DIAGNOSTICS="true"), table_engine(table=False):
             self.assertEqual(line(False), line(True))
 
     def test_double_strike_lifelink_and_poison_are_separate_from_life(self):

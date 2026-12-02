@@ -11,5 +11,5 @@ interface DraftPreview {
     String problem(List<Integer> picks);
 
     /** What the editor may add and what Forge projects from this answer. */
-    Map<String, Object> inspect(List<Integer> picks, long searchNanos);
+    Map<String, Object> inspect(List<Integer> picks, long searchNanos, long forecastNanos);
 }

@@ -230,10 +230,26 @@ public final class Server {
                 if (searchMillis < 0 || searchMillis > 90) {
                     throw new IllegalArgumentException("searchMs must be between 0 and 90");
                 }
-                reply.putAll(session.channel.whatIf(id, picks, searchMillis * 1_000_000));
+                // The isolated integration engine can force the payment-check timeout without relying on wall time.
+                long forecastMillis = testDiagnostics() && request.has("forecastMs")
+                        ? request.get("forecastMs").getAsLong() : 2500;
+                if (forecastMillis < 0 || forecastMillis > 2500) {
+                    throw new IllegalArgumentException("forecastMs must be between 0 and 2500");
+                }
+                reply.putAll(session.channel.whatIf(id, picks, searchMillis * 1_000_000, forecastMillis * 1_000_000));
                 reply.put("id", id);
                 reply.put("revision", request.get("revision").getAsLong());
                 return reply;
+            }
+            case "test_preview_state": {
+                if (!testDiagnostics()) {
+                    throw new IllegalArgumentException("unknown command " + cmd);
+                }
+                synchronized (session.channel.captureGate) {
+                    synchronized (session.channel) {
+                        return session.testPreviewState(request.get("id").getAsLong());
+                    }
+                }
             }
             case "answer": {
                 String by = request.has("by") ? request.get("by").getAsString() : "agent";
@@ -327,6 +343,10 @@ public final class Server {
             default:
                 throw new IllegalArgumentException("unknown command " + cmd);
         }
+    }
+
+    private static boolean testDiagnostics() {
+        return Boolean.parseBoolean(System.getenv("DECKMASTER_TEST_DIAGNOSTICS"));
     }
 
     private Map<String, Object> start(JsonObject request) throws Exception {

@@ -523,6 +523,17 @@ final class Session {
         return fingerprint(false);
     }
 
+    /** Exact state for the isolated integration engine, which has no browser bridge. */
+    Map<String, Object> testPreviewState(long id) {
+        Channel.Parked parked = channel.parked();
+        if (parked == null || parked.id() != id || channel.captureGate.closed) {
+            throw new IllegalStateException("that decision has passed");
+        }
+        var libraries = game.getPlayers().stream().map(player -> player.getCardsIn(ZoneType.Library).stream()
+                .map(card -> List.of(card.getId(), card.getName())).toList()).toList();
+        return Map.of("ok", true, "libraries", libraries, "random", random.testState());
+    }
+
     /** With ids, card ids are included: they are expected to differ, but when nothing else does they can explain a later drift. */
     String fingerprint(boolean ids) {
         StringBuilder text = new StringBuilder(turnLabel()).append('\n');

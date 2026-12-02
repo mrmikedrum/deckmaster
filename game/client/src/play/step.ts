@@ -362,7 +362,7 @@ function onSettled(s: S, e: Extract<Event, { t: "settled" }>): Out {
   const choice = s.choice?.token === e.token && (e.how === "refused" || e.how === "lost") ? null : s.choice;
   const refused = matches && e.how === "refused" && e.reason && s.preview
     && (s.decision?.kind === "attack" || s.decision?.kind === "block");
-  const preview = refused && s.preview ? { ...s.preview, committable: false, reason: e.reason!, outcome: undefined } : s.preview;
+  const preview = refused && s.preview ? { ...s.preview, committable: false, paymentUnverified: false, reason: e.reason!, outcome: undefined } : s.preview;
   const next = { ...s, inflight: matches ? null : s.inflight, choice, intent, after, preview };
   if (!failed && (ownsIntent && s.decision?.kind === "attack" || ownsAfter && s.decision?.kind === "play")) {
     return intended(next) ?? same(next);

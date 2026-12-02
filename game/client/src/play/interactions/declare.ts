@@ -50,9 +50,3 @@ export function aimAt(d: Declaring, refs: readonly AttackRef[], cards: readonly 
   }
   return { sel, missed };
 }
-
-/** "All attack": every creature not yet assigned is picked up, as if each had been tapped. */
-export const everyone = (d: Declaring, refs: readonly AttackRef[]): CardId[] => {
-  const on = assignedOf(d.sel, refs);
-  return attackersOf(refs).filter((id) => !on.has(id));
-};
