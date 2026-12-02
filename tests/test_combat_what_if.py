@@ -418,6 +418,48 @@ class CombatWhatIfTest(unittest.TestCase):
                     self.assertEqual(next(p["life"] for p in after["players"] if p["name"] == "Opponent"),
                                      40 - 2 * len(subset["additions"]))
 
+    def test_dragged_attack_subset_can_be_completed_by_a_mandatory_attacker(self):
+        with table_engine(forecasts=False):
+            for restricted in (True, False):
+                with self.subTest(restricted=restricted), scenario() as table:
+                    who = table.setup({"You": ["Grizzly Bears"] * 12 + ["Juggernaut", "Forest"],
+                                       "Opponent": ["Crawlspace"] if restricted else []})
+                    table.run(who, "override", args=["create", "Giant Growth", "hand"])
+                    for merged in (True, False):
+                        with self.subTest(merged=merged):
+                            who, decision, view = table.advance(lambda w, d, v: w == "You" and v["turn"] >= 3
+                                and (d.get("ahead", {}).get("kind") == "attack" if merged else d["kind"] == "attack"))
+                            refs = decision["ahead"]["refs"] if merged else decision["refs"]
+                            battlefield = view["players"][0]["battlefield"]
+                            bears = {c["id"] for c in battlefield if c["name"] == "Grizzly Bears"}
+                            juggernaut = next(c["id"] for c in battlefield if c["name"] == "Juggernaut")
+                            options = [i for i, r in enumerate(refs, 1) if r["card"] in bears]
+                            required = next(i for i, r in enumerate(refs, 1) if r["card"] == juggernaut)
+                            self.assertEqual(len(options), 12)
+                            first = table.draft(who, decision, [], attackCandidates=options)
+                            second = table.draft(who, decision, [required], attackCandidates=options)
+                            self.assertFalse(first["limited"])
+                            self.assertFalse(second["limited"])
+                            self.assertEqual(first["attackSubset"], second["attackSubset"])
+                            subset = first["attackSubset"]
+                            self.assertEqual(subset["additions"], options[:1] if restricted else options)
+                            if restricted:
+                                self.assertIn("Crawlspace limits", subset["reason"])
+                                self.assertIn("2", subset["reason"])
+                                self.assertIn("Juggernaut must attack", subset["reason"])
+                            incomplete = table.draft(who, decision, subset["additions"])
+                            self.assertFalse(incomplete["committable"])
+                            completed = [*subset["additions"], required]
+                            self.assertTrue(table.draft(who, decision, completed)["committable"])
+                            if merged:
+                                table.answer(who, decision, [1])
+                            else:
+                                table.answer(who, decision, completed)
+                    _, _, after = table.advance(lambda _, d, v: d["kind"] == "play" and v["phase"] == "MAIN2"
+                                                and v["active"] == "You")
+                    self.assertEqual(next(p["life"] for p in after["players"] if p["name"] == "Opponent"),
+                                     40 - 5 - (2 if restricted else 24))
+
     def test_revealed_library_top_preserves_the_live_attack(self):
         with table_engine(), scenario() as table:
             table.setup({"You": ["Vampire Nocturnus"], "Opponent": ["Wind Drake"]})

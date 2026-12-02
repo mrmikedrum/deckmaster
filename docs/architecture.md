@@ -519,7 +519,8 @@ engine to them. The rules:
   An attack pair for an assigned creature replaces its assignment. During attack planning,
   `allAttack` maps an addition to the largest draft verified for its defender.
   A pile drag sends optional `attackCandidates` with the unchanged draft. Forge replies with `attackSubset.additions`,
-  the largest verified subset of those candidates, and a `reason` when the full pile could not be added.
+  the largest subset that can still be completed, and a `reason` when the full pile could not be added. Forge can use
+  attackers outside the pile to prove completion. The reported additions contain only dragged options.
   `paymentUnverified` and `validationUnverified` permit a final live check with `committable` false.
   With experimental forecasts enabled, an optional `outcome` has `ifUnblocked`, `players` (damage and signed life/poison deltas),
   `creatures` (id, died, final zone), individual `damage` and `assumptions`.
