@@ -21,6 +21,7 @@ import type { Recap, SceneReport } from "../scene/stage/types";
 import type { TransportEvent } from "../transport";
 import { answerOutcome, observeAnswer, openAnswer, restartAnswers, settledSince, supersedeAnswer, withdrawAnswer } from "./answers";
 import type { Settled } from "./answers";
+import { battleSetOf } from "./battle";
 import { askCards as catalogAsk, CARD_RETRY_PREFIX, CARDS_WAIT, CARDS_WAIT_MS, cardsReplied, gateDecision, retryFailed, takeCards } from "./catalog";
 import type { Gated } from "./catalog";
 import { cancelDeadline, cancelOwned, dueBy, isLive, setDeadline } from "./deadlines";
@@ -120,10 +121,10 @@ function updated(s: AppState, m: Msg): Step {
 
 /**
  * The focus stack kept in step with what its layers stand for (focus.ts `sync`): play's sheet, the mulligan asked, the
- * stack on the table, a sift's group on the table. Recomputed only when play, the model, the plan or the focus changed.
+ * stack on the table, a sift's group on the table. Recomputed when play, the model, the viewport, the plan or the focus changes.
  */
 function focused(prev: AppState, s: AppState, origin: string | null): AppState {
-  if (s.play === prev.play && s.model === prev.model && s.focus === prev.focus && s.plan === prev.plan) return s;
+  if (s.play === prev.play && s.model === prev.model && s.focus === prev.focus && s.plan === prev.plan && s.viewport === prev.viewport) return s;
   const { controls: c, board } = play.present(s.play);
   const live = c.mayAnswer && s.model !== null;
   const mulligan = live && c.prompt?.style === "overlay" && !c.prompt.busy;
@@ -139,15 +140,22 @@ function focused(prev: AppState, s: AppState, origin: string | null): AppState {
   const planned = s.focus.layers.find((e) => e.layer === "clash" && e.plan);
   const stale = planned && (!sight.key || (!board.combat?.attacks.length && !sight.fighting));
   const expanded = s.focus.layers.find((e) => e.battleSet);
-  const has = (id: string): boolean => id === expanded?.group
-    ? !!expanded.battleSet?.ids.some((card) => s.model?.cards.has(card)) &&
-      isOpen(s.focus, "clash") && sight.key === s.focus.combat?.key && (sight.wanted || !!(planned && !stale))
+  const current = expanded?.battleSet && isOpen(s.focus, "clash") &&
+    sight.key === s.focus.combat?.key && (sight.wanted || (planned && !stale))
+    ? battleSetOf(s, expanded.battleSet) : null;
+  let base = stale ? close(s.focus, "clash") : s.focus;
+  if (expanded?.battleSet && current) {
+    const old = expanded.battleSet;
+    if (old.title !== current.title || old.readOnly !== current.readOnly || old.ids.join(",") !== current.ids.join(","))
+      base = { ...base, layers: base.layers.map((e) => e === expanded ? { ...e, battleSet: current } : e) };
+  }
+  const has = (id: string): boolean => id === expanded?.group ? current !== null
     : (groups?.some((g) => g.id === id) ?? false) || zoneHas(id);
   const pages = (id: string): number => {
-    const focus = id === expanded?.group ? sheetFocusOf(expanded)?.focus : { kind: "pile" as const, group: id };
-    return s.model && s.plan && focus ? sheetOf(s.model, s.plan, focus)?.pages.count ?? 1 : 1;
+    const focus = { kind: "pile" as const, group: id, ...(id === expanded?.group && current ? { battle: current } : {}) };
+    return s.model && s.plan ? sheetOf(s.model, s.plan, focus)?.pages.count ?? 1 : 1;
   };
-  const synced = sync(stale ? close(s.focus, "clash") : s.focus, { sheet: live && c.sheet !== null, mulligan, stack: stackKeyOf(s.model), combat: sight, groups: has, pages }, origin);
+  const synced = sync(base, { sheet: live && c.sheet !== null, mulligan, stack: stackKeyOf(s.model), combat: sight, groups: has, pages }, origin);
   // A seat's spread goes when there is nothing left to show (the seat out of the game, its board emptied): never an
   // empty sheet with the hand away. Its page is kept to the pages it has, as a pile's is.
   const leaning = synced.layers.find((e) => e.layer === "lean");
@@ -649,6 +657,11 @@ function input(s: AppState, m: InputMsg): Step {
     return { state: s.zoom.on === null ? s : { ...s, zoom: { ...s.zoom, on: null } }, effects: [] };
   switch (m.t) {
     case "act":
+      if (top(s.focus)?.battleSet?.readOnly) {
+        // Set controls use their own messages. A table tap puts the set back without reaching the draft beneath.
+        if (m.act.a === "tap" && topKey(s.focus) === s.drawn.top) tx.s = { ...s, focus: close(s.focus, "sift") };
+        return done(tx);
+      }
       toPlay(tx, { t: "act", stamp: m.stamp, stop: m.stop, act: m.act }, at);
       plan(tx, at); // a combat draft changes who is involved
       return done(tx);
@@ -696,10 +709,10 @@ function input(s: AppState, m: InputMsg): Step {
       const at = tableTop(s.focus);
       if (!isOpen(s.focus, "clash") || (at?.layer !== "clash" && at?.layer !== "stack")) return done(tx);
       const seat = s.model?.seats.find((p) => String(p.id) === m.seat)?.id;
-      const ids = m.ids.filter((id) => s.model?.cards.has(id));
-      if (!seat || !ids.length) return done(tx);
+      const battleSet = seat && battleSetOf(s, { seat, key: m.key, page: m.page });
+      if (!battleSet) return done(tx);
       tx.s = { ...s, focus: open(s.focus, entry("sift", {
-        group: `battle:${seat}:${m.key}`, battleSet: { seat, title: m.title, ids, readOnly: s.focus.layers.some((e) => e.layer === "clash" && e.plan) }, restore: tx.origin ?? null,
+        group: `battle:${seat}:${m.key}`, battleSet, restore: tx.origin ?? null,
       })) };
       return done(tx);
     }

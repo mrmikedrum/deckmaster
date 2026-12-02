@@ -346,7 +346,7 @@ test("a combat target on another opponent's page is chosen with the focus open",
   expect((await table.answered(1))[0].answer).toEqual([1]);
 });
 
-test("a blank tap closes a plan’s card set and preserves the attack picks", async ({ table }) => {
+test("plate and blank taps close a plan’s card set without changing the attack picks", async ({ table }) => {
   const s = snapshot("attack");
   const chosen = idOf(s, ATTACKERS[0]);
   const d = withDecision(s, s.decision, (v) => {
@@ -357,8 +357,17 @@ test("a blank tap closes a plan’s card set and preserves the attack picks", as
   });
   await table.open(d);
   await table.tapCard(chosen); await table.tapPlate("ana");
+  await table.tapCard(idOf(s, ATTACKERS[1]));
   await table.press("Plan");
-  await table.page.locator('[data-fk="battle-pile:theirs"]').click();
+  const pile = table.page.locator('[data-fk="battle-pile:theirs"]');
+  await pile.click();
+  await table.step(320);
+  const plate = await table.page.locator('[data-plate="Marath"]').boundingBox();
+  expect(plate).not.toBeNull();
+  await table.tap({ x: plate.x + plate.width / 2, y: plate.y + plate.height / 2 });
+  expect(await table.buttons()).toContain("Attack (1)");
+  await expect(table.page.getByRole("button", { name: "Put back" })).toBeHidden();
+  await pile.click();
   await table.step(320);
   const blank = await table.page.evaluate(() => {
     const cards = [...document.querySelectorAll("[data-set-card]")].map((el) => el.getBoundingClientRect());

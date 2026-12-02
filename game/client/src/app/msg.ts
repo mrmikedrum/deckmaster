@@ -32,7 +32,7 @@ export type InputMsg = (
   /** The player closed the loss notice beside the decision. */
   | { readonly t: "dismissRecap"; readonly stamp: Stamp }
   /** Another page of the sift up: the sift of `group` (the hit group whose pager was pressed). */
-  | { readonly t: "battlePile"; readonly stamp: Stamp; readonly key: string; readonly seat: string; readonly title: string; readonly ids: readonly CardId[] }
+  | { readonly t: "battlePile"; readonly stamp: Stamp; readonly key: string; readonly seat: string; readonly page: string | null }
   | { readonly t: "siftPage"; readonly stamp: Stamp; readonly group: string; readonly delta: number }
   | { readonly t: "newGame"; readonly stamp: Stamp; readonly req: NewGameRequest }
   | { readonly t: "listDecks"; readonly stamp: Stamp }

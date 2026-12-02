@@ -28,6 +28,7 @@ export interface SheetCtx {
   readonly offered: ReadonlySet<CardId>;
   readonly choosing: boolean;
   readonly copyKeys?: ReadonlyMap<CardId, string>;
+  readonly selected?: ReadonlySet<CardId>;
   readonly ordered?: boolean;
 }
 
@@ -42,9 +43,9 @@ export function spreadTier(c: ArrCard): CaptionKind {
   return c.tapped ? "tapped" : "ready";
 }
 
-/** While choosing, what the decision offers comes first (stable otherwise): page 1 holds it. */
-const offeredFirst = (xs: readonly SheetUnit[], ctx: SheetCtx): SheetUnit[] =>
-  ctx.choosing ? [...xs.filter((x) => x.offered), ...xs.filter((x) => !x.offered)] : [...xs];
+/** What the decision offers comes first, keeping relative order. */
+const offeredFirst = (xs: readonly SheetUnit[]): SheetUnit[] =>
+  [...xs.filter((x) => x.offered), ...xs.filter((x) => !x.offered)];
 
 /**
  * A seat's spread (§2.8): every permanent, its tiers each under a caption, in the order the seat's leaf shows them
@@ -77,7 +78,7 @@ export function spreadUnits(cards: readonly ArrCard[], rank: (id: CardId) => num
         units.push({ key: `c${d}`, cards: [d], tapped: a.tapped, tier, cls: rowClassOf([a]), offered: ctx.offered.has(d) });
       }
     }
-    out.push(...offeredFirst(units, ctx));
+    out.push(...(ctx.choosing ? offeredFirst(units) : units));
   }
   return out;
 }
@@ -90,7 +91,8 @@ export function pileUnits(cards: readonly ArrCard[], ctx: SheetCtx): SheetUnit[]
   for (const c of cards) {
     const offered = ctx.offered.has(c.id);
     const choice = offered ? (ctx.copyKeys?.get(c.id) ?? (ctx.choosing ? c.id : "")) : "";
-    const key = JSON.stringify([c.lookKey, c.owner, c.controller, c.attachedTo, c.tapped, offered, choice]);
+    const selected = ctx.selected?.has(c.id) ?? false;
+    const key = JSON.stringify([c.lookKey, c.owner, c.controller, c.attachedTo, c.tapped, offered, choice, selected]);
     const ids = ctx.ordered && previousKey !== key ? undefined : stacks.get(key);
     previousKey = key;
     if (ids) {
@@ -101,5 +103,5 @@ export function pileUnits(cards: readonly ArrCard[], ctx: SheetCtx): SheetUnit[]
     stacks.set(key, members);
     units.push({ key: `c${c.id}`, cards: members, tapped: c.tapped, tier: null, cls: rowClassOf([c]), offered });
   }
-  return offeredFirst(units, ctx);
+  return offeredFirst(units);
 }

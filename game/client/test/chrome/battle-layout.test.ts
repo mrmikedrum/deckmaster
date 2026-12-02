@@ -1,8 +1,7 @@
 // The battle focus's layout (chrome/battle-layout.ts): position says who is doing what, marks keep off the
 // printed cards, nothing of mine moves between a combat's states, and a combat pages by opponent.
 import { describe, expect, it } from "vitest";
-import { fableStateOf } from "../../src/chrome/battle";
-import { fableFights, fablePages, layoutFable } from "../../src/chrome/battle-layout";
+import { fableFights, fablePages, fableStateOf, layoutFable } from "../../src/chrome/battle-layout";
 import type { Box, FableLayout, FablePage, Pt } from "../../src/chrome/battle-layout";
 import type { BattleSide, CombatFighter, CombatFront, CombatPairing, BattleView } from "../../src/chrome/view";
 import type { CardId } from "../../src/protocol";

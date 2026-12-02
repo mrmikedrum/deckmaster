@@ -484,13 +484,15 @@ pairings, blocked verdicts and damage facts into it. Blockers stay lit in their 
 committed creatures stand below the opponent's, whose nameplate turns to their page. The right wing holds the
 stack. Up to seven independent groups per side stand in the open at the standard viewport. The layout keeps the most
 important candidates in each row according to the arrangement engine and opens the remaining cards from a pile.
-The wing and overflow show a top face with a count tag or the board’s copy die. A tap opens the card set.
+The wing and overflow show a top face with a count tag or the board’s copy die. A tap opens the live pile on that
+combat page. Fighters that leave combat keep their places as ghosts in the line and are excluded from the pile.
 A printed face sends its card id through the usual play gesture path.
 
 **The card set** opens a pile from the table, nameplate or battle. The sheet arranger (`arrange/sheet.ts`) places
 the same prints used in the battle focus over the board’s ink wash. The prompt and the declared attackers stay visible.
-The set pages in place. A tap sends the card’s ID or the group of interchangeable copies, with the chooser revision
-when a gesture is waiting.
+The set pages in place, with current options first. Chosen copies use their own print so a tap can take one back.
+A tap sends the card’s ID or the group of interchangeable copies, with the chooser revision when a gesture is
+waiting. In a Plan set, a print opens for reading and a tap outside puts the set back.
 
 **A seat’s spread** (“See X’s board”) lays every permanent under its tier’s caption (Ready, Tapped, Works, Lands or
 Mana), in the order its leaf shows them, with copies stacked and an Aura right after its host. Each card stays at the

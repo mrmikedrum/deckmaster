@@ -5,7 +5,8 @@
 import { describe, expect, it } from "vitest";
 import type { CardId } from "../../src/protocol";
 import { seatId } from "../../src/model";
-import { sheetOf } from "../../src/layout";
+import { designUnit, sheetOf } from "../../src/layout";
+import { fableStateOf, layoutFable } from "../../src/chrome/battle-layout";
 import { bounds } from "../../src/layout/shape";
 import { describe as describeTable } from "../../src/scene/stage";
 import * as play from "../../src/play";
@@ -97,6 +98,18 @@ describe("a tap opens the table's layers", () => {
     const small = started(board({ v: 1 }));
     tap(small, islands(small));
     expect(small.commits.at(-1)!.view.sift).toMatchObject({ title: "Island ×5", pages: 1, range: null });
+  });
+
+  it("puts a playable graveyard card on page one even when it was buried", () => {
+    const graveyard = Array.from({ length: 60 }, (_, i) => ({ ...BOLT, id: 200 + i, name: `Card ${i}` }));
+    const e = board({ v: 1, graveyard });
+    Object.assign(e.decision as Json, { options: ["pass", "Cast Card 59"], refs: [{}, { card: 259, spell: true }] });
+    const r = started(e);
+    myZone(r);
+    const sift = r.commits.at(-1)!.view.sift!;
+    expect(sift.pages).toBeGreaterThan(1);
+    expect(sift.cards[0]?.id).toBe(259);
+    expect(sift.range).not.toContain("choices on");
   });
 
   it("with a sift on top a tap on another pile does not open a second: it is the tap away", () => {
@@ -255,6 +268,38 @@ describe("a chooser for a gesture", () => {
     expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [1] }]);
   });
 
+  it("a reopened multi-pick separates chosen copies and lets a tap take one back", () => {
+    const { r, g } = opened(paying(1, {
+      id: 1, kind: "choose", turn: "T1 main1", prompt: "Choose two lands", repeat: false,
+      options: Array.from({ length: 5 }, () => "Island"), refs: Array.from({ length: 5 }, (_, i) => ({ card: 10 + i })), min: 2, max: 2,
+    }));
+    const prints = () => r.commits.at(-1)!.view.sift!.prints!;
+    const pick = (id: number) => {
+      const sift = r.commits.at(-1)!.view.sift!;
+      const p = prints().find((p) => p.members.includes(id as CardId))!;
+      const chooser = sift.chooser === null ? {} : { chooser: sift.chooser };
+      r.send({ a: "tap", on: p.members.length === 1 ? { card: p.card.id, ...chooser } : { group: `sheet:${p.card.id}`, members: p.members, ...chooser } });
+      r.frame((r.now += 10));
+    };
+    const picked = () => [...play.present(r.state.play).board.marks.cards].filter(([, m]) => m === "selected").map(([id]) => id);
+    pick(10);
+    expect(picked()).toEqual([10]);
+    tap(r, g);
+    expect(prints().find((p) => p.card.mark === "selected")?.members).toEqual([10]);
+    expect(prints().find((p) => p.members.includes(11 as CardId))?.members).toEqual([11, 12, 13]);
+    pick(11);
+    expect(picked()).toEqual([10, 11]);
+    tap(r, g);
+    expect(layers(r)).toEqual([["sift", g.id]]);
+    expect(prints().find((p) => p.card.mark === "selected")?.members).toEqual([10, 11]);
+    pick(10);
+    expect(picked()).toEqual([10]);
+    tap(r, g);
+    pick(10);
+    expect(picked()).toEqual([]);
+    expect(r.transport.answers).toEqual([]);
+  });
+
   it("keeps identical-looking sources with different engine options distinct", () => {
     const fixture = paying(1);
     const decision = fixture["decision"] as { options: string[] };
@@ -368,6 +413,63 @@ describe("the clash, a table layer", () => {
     return e;
   }
   const battle = (r: Rig) => r.commits.at(-1)!.view.battle!;
+  const layoutOf = (r: Rig) => {
+    const view = battle(r);
+    const state = fableStateOf(view, view.sides.map((s) => s.seat), null);
+    const { w: vw, h: vh } = r.state.viewport;
+    return { page: state.page.seat, layout: layoutFable(view, state.page, { vw, vh, u: designUnit(r.state.viewport), plateX: () => null,
+      seals: [...state.tabs.values()].some((t) => t.seal !== null) }) };
+  };
+  const battlePile = (r: Rig, key: string) => layoutOf(r).layout.piles.find((p) => p.key === key);
+  const openBattlePile = (r: Rig, key: string) => {
+    const { page } = layoutOf(r);
+    r.inputs.push({ t: "battlePile", stamp: { at: r.now, commit: r.state.commit }, key, seat: page!, page });
+    r.frame((r.now += 10));
+  };
+  it("keeps an open battle wing in step as a creature dies and a new token arrives", () => {
+    const withWing = (v: number, ids: number[]) => {
+      const e = fight({ v, at: "You", phase: "COMBAT_DAMAGE" });
+      const p = ((e.view as Json).players as Json[])[1]!;
+      p.battlefield = [...(p.battlefield as Json[]), ...ids.map((id) => ({ ...creature(id, `Token ${id}`, "Atraxa"), token: true }))];
+      if (v === 2) p.graveyard = [creature(60, "Token 60", "Atraxa")];
+      return e;
+    };
+    const r = started(withWing(1, [60, 61]));
+    openBattlePile(r, "wing");
+    const shown = () => r.commits.at(-1)!.view.sift?.cards.map((c) => c.id);
+    expect(shown()).toEqual(expect.arrayContaining([60, 61]));
+    r.transport.push(withWing(2, [61, 62]));
+    r.frame((r.now += 400));
+    expect(shown()).toEqual(expect.arrayContaining([61, 62]));
+    expect(shown()).not.toContain(60);
+  });
+
+  it.each(["mixed", "all"] as const)("damage overflow counts only cards it can open (%s departed)", (which) => {
+    const all = Array.from({ length: 14 }, (_, i) => 100 + i);
+    const damage = (v: number, departed: number[]) => {
+      const live = all.filter((id) => !departed.includes(id));
+      const e = fight({ v, at: "You", phase: "COMBAT_DAMAGE", attackers: live });
+      ((e.view as Json).players as Json[])[1]!.battlefield = live.map((id) => ({ ...creature(id, `Token ${id}`, "Atraxa"), token: true }));
+      return e;
+    };
+    const r = started(damage(1, []));
+    const hidden = battlePile(r, "theirs")!.cards.map((c) => c.id);
+    expect(hidden.length).toBeGreaterThan(1);
+    if (which === "all") openBattlePile(r, "theirs");
+    const departed = which === "all" ? hidden : hidden.slice(0, 1);
+    r.transport.push(damage(2, departed));
+    r.frame((r.now += 400));
+    const overflow = battlePile(r, "theirs");
+    if (which === "all") {
+      expect(overflow).toBeUndefined();
+      expect(r.commits.at(-1)!.view.sift).toBeNull();
+    }
+    else {
+      expect(overflow?.cards.some((c) => departed.includes(c.id))).toBe(false);
+      openBattlePile(r, "theirs");
+      expect(r.commits.at(-1)!.view.sift?.prints?.flatMap((p) => p.members)).toEqual(overflow!.cards.map((c) => c.id));
+    }
+  });
   it("keeps the final attacker as a ghost when Forge drops combat during blockers", () => {
     const r = started(fight({ v: 1, at: "You", attackers: [40], blocks: [[30, 40]] }));
     r.transport.push(fight({ v: 2, at: null }));
@@ -383,6 +485,29 @@ describe("the clash, a table layer", () => {
     return e;
   }
   const clash = (r: Rig) => r.state.focus.layers.find((e) => e.layer === "clash");
+
+  it("a plate tap outside a read-only Plan set never assigns the held attacker", () => {
+    const e = declaring(1);
+    const [mine, theirs] = (e.view as { players: Json[] }).players;
+    mine!.battlefield = [...mine!.battlefield as Json[], creature(31, "Sentry", "You")];
+    theirs!.battlefield = [...theirs!.battlefield as Json[], ...Array.from({ length: 10 }, (_, i) => creature(200 + i, `Guard ${i}`, "Atraxa"))];
+    const d = e.decision as { refs: Json[]; options: string[] };
+    d.refs.push({ card: 31, to: "Atraxa" });
+    d.options.push("Sentry at Atraxa");
+    const r = started(e);
+    r.send({ a: "drag", from: { card: 30 as CardId }, onto: { seat: seatId("Atraxa") } });
+    r.frame((r.now += 10));
+    r.send({ a: "tap", on: { card: 31 as CardId } });
+    r.frame((r.now += 10));
+    r.send({ a: "press", button: "plan" });
+    r.frame((r.now += 10));
+    openBattlePile(r, "theirs");
+    expect(r.commits.at(-1)!.view.sift?.readOnly).toBe(true);
+    const plate = groups(r).find((g) => g.id === `plate:${seatId("Atraxa")}`)!;
+    tap(r, plate);
+    expect(play.present(r.state.play).board.combat?.attacks.map((a) => a.attacker)).toEqual([30]);
+    expect(r.commits.at(-1)!.view.sift).toBeNull();
+  });
 
   it("declaring attackers stays on the board: no focus, the picks drawn there", () => {
     const r = started(declaring(1));

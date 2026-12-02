@@ -18,6 +18,8 @@ import { CH } from "./geometry";
 
 /** What a focus sheet shows: one pile (a hit group, or a graveyard or exile by its group id), or one seat's spread. */
 export interface BattleSet {
+  readonly key: string;
+  readonly page: string | null;
   readonly seat: SeatId;
   readonly title: string;
   readonly readOnly: boolean;
@@ -110,7 +112,7 @@ const mid = (cards: readonly CardPlace[]): number => {
 
 /**
  * The sheet a focus shows on `page`: its cards arranged by the engine (sheet.ts), the policy's order (a pile's own; a
- * spread's by tier, as its leaf shows them), offered first while the decision up chooses cards. Null when there is nothing
+ * spread's by tier, as its leaf shows them). A pile leads with the current decision's cards. Null when there is nothing
  * to show (the pile is gone, the seat has no permanents).
  */
 export function sheetOf(model: TableModel, plan: TablePlan, focus: SheetFocus, page = 0): FocusSheet | null {
@@ -146,6 +148,7 @@ function make(model: TableModel, plan: TablePlan, focus: SheetFocus, page: numbe
       offered: plan.decision.pileOffered ?? ctx.offered,
       ordered: pc.zone !== null,
       ...(plan.decision.copyKeys ? { copyKeys: plan.decision.copyKeys } : {}),
+      ...(plan.decision.pileSelected ? { selected: plan.decision.pileSelected } : {}),
     });
   } else {
     const sp = plan.seats.get(focus.seat);

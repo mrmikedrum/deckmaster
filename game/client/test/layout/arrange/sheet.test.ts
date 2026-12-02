@@ -118,9 +118,9 @@ describe("offered first while choosing", () => {
     const target = (id: CardId) => s.targets.find((t) => t.members.includes(id))!;
     expect(target(cards[100]!.id).action).toEqual({ select: cards[100]!.id });
     expect(target(cards[0]!.id).action).toEqual({ inspect: cards[0]!.id });
-    // not choosing (priority's plays are usable, not chosen): the pile's own order, and a tap reads the card
+    // Priority's plays lead the pile too. They retain the regular tap action.
     const rest = sheet(pileUnits(cards, { offered, choosing: false }));
-    expect(rest.places[0]!.top).toBe(cards[0]!.id);
+    expect(rest.places[0]!.top).toBe(cards[100]!.id);
     expect(rest.targets.every((t) => "inspect" in t.action)).toBe(true);
   });
   it("names the pages that hold offered cards past the one shown", () => {

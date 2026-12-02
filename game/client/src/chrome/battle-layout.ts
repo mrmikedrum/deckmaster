@@ -5,6 +5,7 @@
 // Their line and my line frame the marks. While I pick, leave the table's creature rows in reach below my line.
 // Non-blockers and the stack stand in the wing on the right.
 import type { CardId } from "../protocol";
+import type { PlateFight } from "./plates";
 import type { BattleSpell, CombatFighter, CombatFront, CombatPairing, BattleView } from "./view";
 
 export interface Pt {
@@ -453,7 +454,8 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
     // (top first: the top stands in front, lowest, the ones under it showing their heads above)
     return view.stack.map((spell, i) => ({ spell, box: { x: wingX, y: y0 + (n - 1 - i) * step, w, h } }));
   };
-  const pile = (key: string, label: string, cards: readonly CombatFighter[], x: number, y: number, w: number): void => {
+  const pile = (key: string, label: string, fighters: readonly CombatFighter[], x: number, y: number, w: number): void => {
+    const cards = fighters.filter((c) => !c.fallen);
     if (cards.length)
       piles.push({
         key,
@@ -577,4 +579,52 @@ export function fablePages(view: BattleView, fights: readonly FableFight[], seat
         fights: fights.filter((f) => (view.outgoing ? f.seat === seat : view.sourceSeat === seat)),
       }));
   return view.outgoing ? fights.map((f) => ({ fights: [f], seat: f.seat })) : [{ fights, seat: view.sourceSeat }];
+}
+
+/** What a seat's nameplate is in the combat shown: the tab of a fight, the attacker, or out of it. */
+export interface FableState {
+  /** The page on screen. */
+  readonly page: FablePage;
+  readonly tabs: ReadonlyMap<string, PlateFight>;
+}
+
+/** The combat as tabs: the page on screen for the tab asked for, and what every plate says. */
+export function fableStateOf(view: BattleView, seats: readonly string[], tab: string | null): FableState {
+  const fights = fableFights(view);
+  const pages = fablePages(view, fights, seats);
+  // A plan of my attack pages through every opponent, attacked or not: their side is what I am weighing.
+  const paging = view.plan && view.outgoing;
+  const has = (p: FablePage): boolean => p.seat === tab;
+  const page = pages.find(has) ?? pages.find((p) => p.fights.length) ?? pages[0] ?? { fights: [], seat: null };
+  const tabs = new Map<string, PlateFight>();
+  for (const seat of seats)
+    tabs.set(
+      seat,
+      paging && seat !== view.me
+        ? { role: seat === page.seat ? "defender" : "out", shown: seat === page.seat, switchable: seat !== page.seat, seal: null }
+        : { role: seat === view.sourceSeat ? "attacker" : "out", shown: false, switchable: false, seal: null },
+    );
+  for (const f of fights) {
+    const on = page.fights.includes(f);
+    const dealt = view.resolved;
+    tabs.set(f.seat, {
+      role: "defender",
+      shown: on,
+      switchable: !on,
+      // The defending plate holds the total.
+      seal: { n: dealt ? f.dealt : f.unblocked, dealt },
+    });
+  }
+  if (view.targeting || view.stackSeats.size) {
+    for (const p of pages) {
+      if (!p.seat || p.seat === page.seat) continue;
+      const was = tabs.get(p.seat);
+      tabs.set(p.seat, { role: "defender", shown: false, switchable: true, seal: was?.seal ?? null });
+    }
+  }
+  if (page.seat && (view.targeting || view.stackSeats.size)) {
+    const was = tabs.get(page.seat);
+    tabs.set(page.seat, { role: "defender", shown: true, switchable: false, seal: was?.seal ?? null });
+  }
+  return { page, tabs };
 }

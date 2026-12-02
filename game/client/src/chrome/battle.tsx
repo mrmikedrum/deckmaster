@@ -4,65 +4,14 @@
 // by `data-combat-card`, so a tap or a drag on one is the tap or drag on that card, whatever the decision.
 import type { JSX } from "preact";
 import { render } from "preact";
-import { fableFights, fablePages, pileCopies } from "./battle-layout";
+import { pileCopies } from "./battle-layout";
 import type { BattlePile, FableCard, FableLayout, FablePage, FableRoom, Pt, Strike } from "./battle-layout";
 import { MarkDefs, Marks } from "./battle-marks";
 import { CardPrint, Pile } from "./card-print";
 import { Icon } from "./plates";
-import type { PlateFight } from "./plates";
 import type { Send } from "./send";
 import type { BattleView, ChromePorts, CombatFighter } from "./view";
 import "./battle.css";
-
-/** What a seat's nameplate is in the combat shown: the tab of a fight, the attacker, or out of it. */
-export type FableTab = PlateFight;
-
-export interface FableState {
-  /** The page on screen. */
-  readonly page: FablePage;
-  readonly tabs: ReadonlyMap<string, FableTab>;
-}
-
-/** The combat as tabs: the page on screen for the tab asked for, and what every plate says. */
-export function fableStateOf(view: BattleView, seats: readonly string[], tab: string | null): FableState {
-  const fights = fableFights(view);
-  const pages = fablePages(view, fights, seats);
-  // A plan of my attack pages through every opponent, attacked or not: their side is what I am weighing.
-  const paging = view.plan && view.outgoing;
-  const has = (p: FablePage): boolean => p.seat === tab;
-  const page = pages.find(has) ?? pages.find((p) => p.fights.length) ?? pages[0] ?? { fights: [], seat: null };
-  const tabs = new Map<string, FableTab>();
-  for (const seat of seats)
-    tabs.set(
-      seat,
-      paging && seat !== view.me
-        ? { role: seat === page.seat ? "defender" : "out", shown: seat === page.seat, switchable: seat !== page.seat, seal: null }
-        : { role: seat === view.sourceSeat ? "attacker" : "out", shown: false, switchable: false, seal: null },
-    );
-  for (const f of fights) {
-    const on = page.fights.includes(f);
-    const dealt = view.resolved;
-    tabs.set(f.seat, {
-      role: "defender",
-      shown: on,
-      switchable: !on,
-      // The defending plate holds the total.
-      seal: { n: dealt ? f.dealt : f.unblocked, dealt },
-    });
-  }
-  if (view.targeting || view.stackSeats.size) {
-    for (const p of pages) {
-      if (!p.seat || p.seat === page.seat) continue;
-      const was = tabs.get(p.seat);
-      tabs.set(p.seat, { role: "defender", shown: false, switchable: true, seal: was?.seal ?? null });
-    }
-  }
-  if (page.seat && (view.targeting || view.stackSeats.size)) {
-    const was = tabs.get(page.seat);
-    tabs.set(page.seat, { role: "defender", shown: true, switchable: false, seal: was?.seal ?? null });
-  }
-  return { page, tabs };
-}
 
 /** Where a seat's nameplate stands, CSS px: a fight sits under (or over) the plate it belongs to. */
 export type PlateSpots = Readonly<
@@ -152,15 +101,15 @@ export function CombatFable({
 }): JSX.Element | null {
   const { u, vw, vh } = room;
   const flow = layout.flow;
-  const show = (key: string, title: string, cards: readonly CombatFighter[], seat: string | null): void => {
-    if (seat) send({ t: "battlePile", key, seat, title, ids: cards.map((c) => c.id) });
+  const show = (key: string, seat: string | null): void => {
+    if (seat) send({ t: "battlePile", key, seat, page: page.seat });
   };
   const button = ({ key, label, cards, box }: BattlePile) => (
     <Pile key={key} name={cards[0]!.name} image={cards[0]!.image} label={label} count={cards.length}
       die={pileCopies(cards) ? copyDice.get(cards.length) : undefined}
       style={`left:${box.x}px;top:${box.y}px;width:${box.w}px;height:${box.h}px`}
       focusKey={`battle-pile:${key}`}
-      open={() => show(key, label, cards, key === "mine" ? view.me : page.seat)} />
+      open={() => show(key, key === "mine" ? view.me : page.seat)} />
   );
   // One shape per attacker.
   const groups = new Map<string, Strike[]>();
@@ -182,7 +131,7 @@ export function CombatFable({
       {layout.cards.map((c) => (
         <Card key={`c${c.id}`} c={c} die={copyDice.get(c.copies.length)}
           origin={c.role === (view.outgoing ? "attacker" : "blocker") ? boardCard?.(c.id) : undefined}
-          expand={() => show(`copies:${c.id}`, c.fighter.name, c.copies,
+          expand={() => show(`copies:${c.id}`,
             c.role === "attacker" ? (view.outgoing ? view.me : view.sourceSeat) : page.seat)} />
       ))}
       {[...layout.stack].reverse().map(({ spell, box }) => (

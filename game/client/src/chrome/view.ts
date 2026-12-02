@@ -430,7 +430,7 @@ export type Order =
   /** From a nameplate focus: one of that seat's zones, opened in full (its sift). */
   | { readonly t: "zone"; readonly seat: string; readonly zone: OpenedZone }
   /** Another page of the sheet up: `delta` pages on (negative: back). */
-  | { readonly t: "battlePile"; readonly key: string; readonly seat: string; readonly title: string; readonly ids: readonly CardId[] }
+  | { readonly t: "battlePile"; readonly key: string; readonly seat: string; readonly page: string | null }
   | { readonly t: "siftPage"; readonly group: string; readonly delta: number }
   | { readonly t: "newGame"; readonly req: GameRequest };
 

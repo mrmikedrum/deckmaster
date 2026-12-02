@@ -29,9 +29,9 @@ import { Inspector } from "./inspector";
 import { LogSheet, LogStrip, LossSheet } from "./log";
 import { CardSet, Chips, GameButton, HandList, Menu, Mulligan, SheetMarks, SiftBar } from "./layers";
 import { Plates, SeatFocus } from "./plates";
-import { CombatFable, dragCombatPrint, fableStateOf, plateSpots } from "./battle";
+import { CombatFable, dragCombatPrint, plateSpots } from "./battle";
 import type { PlateSpots } from "./battle";
-import { layoutFable } from "./battle-layout";
+import { fableStateOf, layoutFable } from "./battle-layout";
 import { Prompt, WaitingPrompt } from "./prompt";
 import { isOrder } from "./send";
 import type { Send } from "./send";
@@ -404,6 +404,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
         const overlaid = shows.mulligan || view.chips.some((x) => x.layer === "mulligan");
         const bar = prompt && !(prompt.style === "overlay" && overlaid) ? prompt : null;
         const base = topModal !== null; // the fixtures and the prompt sit under any modal layer
+        const readOnlySet = view.sift?.readOnly === true;
         const hold = c.mayAnswer ? (c.prompt?.buttons.find((b) => b.role === "hold") ?? null) : null;
         // Auto-pass's countdown, for the layers that cover the prompt (the hand's list, the inspector).
         const fill = hold && c.prompt?.countdown ? progress(c.prompt.countdown, t) : null;
@@ -467,29 +468,31 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
         render(
           <>
             <div class="l-base" inert={base}>
-              {view.waiting !== null ? <WaitingPrompt text={view.waiting} inset={inset} newGame={view.newGame} send={send} /> : null}
-              {bar ? (
-                <Prompt
-                  prompt={bar}
-                  mayAnswer={c.mayAnswer}
-                  now={t}
-                  send={send}
-                  inset={inset}
-                  newGame={view.newGame}
-                  stackOpen={view.stackOpen}
-                  watch={view.watch}
-                  recap={view.recap}
-                  restore={view.restore}
-                  planning={view.planning}
-                />
-              ) : null}
-              <GameButton send={send} />
-              {view.waiting === null ? <LogStrip view={view.log} width={view.logWidth} onOpen={() => send({ t: "open", layer: "log", card: null })} /> : null}
-              {view.chips.length ? (
-                <div class="l-corner">
-                  <Chips chips={view.chips} send={send} />
-                </div>
-              ) : null}
+              <div inert={readOnlySet} style={{ display: "contents" }}>
+                {view.waiting !== null ? <WaitingPrompt text={view.waiting} inset={inset} newGame={view.newGame} send={send} /> : null}
+                {bar ? (
+                  <Prompt
+                    prompt={bar}
+                    mayAnswer={c.mayAnswer}
+                    now={t}
+                    send={send}
+                    inset={inset}
+                    newGame={view.newGame}
+                    stackOpen={view.stackOpen}
+                    watch={view.watch}
+                    recap={view.recap}
+                    restore={view.restore}
+                    planning={view.planning}
+                  />
+                ) : null}
+                <GameButton send={send} />
+                {view.waiting === null ? <LogStrip view={view.log} width={view.logWidth} onOpen={() => send({ t: "open", layer: "log", card: null })} /> : null}
+                {view.chips.length ? (
+                  <div class="l-corner">
+                    <Chips chips={view.chips} send={send} />
+                  </div>
+                ) : null}
+              </div>
               {view.sift?.prints ? <CardSet key={view.sift.group} view={view.sift} send={send} diceImage={ports.diceImage} boardCard={ports.boardCard} />
                 : view.sift ? <SheetMarks view={view.sift} /> : null}
               {view.sift !== null ? <SiftBar view={view.sift} send={send} /> : null}
@@ -506,7 +509,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
               </div>
             ) : null}
             {view.waiting === null ? (
-              <Plates plates={view.plates} open={view.seatFocus?.seat ?? null} inert={topModal !== null && topModal !== "seat"} send={send}
+              <Plates plates={view.plates} open={view.seatFocus?.seat ?? null} inert={readOnlySet || (topModal !== null && topModal !== "seat")} send={send}
                 fight={battleState?.tabs ?? null}
                 onTab={(seat) => {
                   battleTab = seat;
