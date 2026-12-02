@@ -2,7 +2,6 @@ package deckmaster.engine;
 
 import com.google.common.eventbus.Subscribe;
 import forge.ai.PlayerControllerAi;
-import forge.ai.simulation.GameCopier;
 import forge.game.Game;
 import forge.game.GameEntity;
 import forge.game.card.Card;
@@ -31,8 +30,6 @@ import java.util.Set;
 
 /** Play a declaration through Forge's own turn-based actions on a disposable game. */
 final class CombatForecast {
-    record Result(boolean declared, Map<String, Object> outcome) {}
-
     private final Game game;
     private final Player defender;
     private final List<CombatDraft.Edge> edges;
@@ -52,40 +49,18 @@ final class CombatForecast {
         game.getCardsIn(ZoneType.Battlefield).forEach(card -> publicCards.add(card.getId()));
     }
 
-    static Result play(Game live, Player defender, List<CombatDraft.Edge> draft, boolean ahead, boolean outcome) {
-        Object limit = AITimeoutTracker.arm(System.nanoTime() + 2_000_000_000L, false);
+    static Map<String, Object> onCopy(Game game, Player defender, List<CombatDraft.Edge> draft, boolean ahead) {
         try {
-            // A preview must neither consume the live sequence nor disclose a future live random choice.
-            return SeededRandom.isolated(() -> {
-                // Search trials fork a position whose hidden cards have already been replaced.
-                GameCopier copier = new GameCopier(live).publicOnly(card -> true);
-                Game game = copier.makeCopy();
-                Player seat = defender == null ? null : copier.find(defender);
-                var edges = draft.stream().map(p -> new CombatDraft.Edge(copier.find(p.card()), copier.find(p.to()))).toList();
-                return new CombatForecast(game, seat, edges).run(ahead, outcome);
-            });
+            return new CombatForecast(game, defender, draft).run(ahead);
         } catch (AITimeoutTracker.Expired expired) {
             throw expired;
         } catch (RuntimeException error) {
             System.err.println("Combat forecast unavailable: " + error.getClass().getSimpleName());
-            return new Result(false, null);
-        } finally {
-            AITimeoutTracker.disarm(limit);
+            return null;
         }
     }
 
-    static Result onCopy(Game game, Player defender, List<CombatDraft.Edge> draft, boolean ahead, boolean outcome) {
-        try {
-            return new CombatForecast(game, defender, draft).run(ahead, outcome);
-        } catch (AITimeoutTracker.Expired expired) {
-            throw expired;
-        } catch (RuntimeException error) {
-            System.err.println("Combat forecast unavailable: " + error.getClass().getSimpleName());
-            return new Result(false, null);
-        }
-    }
-
-    private Result run(boolean ahead, boolean outcome) {
+    private Map<String, Object> run(boolean ahead) {
         AITimeoutTracker.check();
         List<Player> players = List.copyOf(game.getPlayers());
         Map<Player, Integer> life = new LinkedHashMap<>();
@@ -142,15 +117,12 @@ final class CombatForecast {
                 ph.devDeclareAttackers();
                 game.getStack().unfreezeStack();
             }
-            if (!outcome) {
-                return new Result(declared, null);
-            }
             ph.devAdvanceToPhaseBeforePriority(PhaseType.COMBAT_DAMAGE, this::checkBoundary);
         } catch (Unavailable stop) {
-            return new Result(declared, null);
+            return null;
         }
         if (hidden || !declared) {
-            return new Result(declared, null);
+            return null;
         }
         var hits = facts.published().hits();
         var playerRows = players.stream().map(p -> Map.of(
@@ -166,7 +138,7 @@ final class CombatForecast {
         }).toList();
         var publicHits = facts.published().damage().stream().filter(hit -> publicCards.contains(hit.get("source"))
                 && publicEntity(hit.get("target")) && publicEntity(hit.get("defender"))).toList();
-        return new Result(true, Map.of(
+        return Map.of(
                 "ifUnblocked", defender == null,
                 "players", playerRows,
                 "creatures", creatures,
@@ -175,7 +147,7 @@ final class CombatForecast {
                         "The forecast ends if an ability goes on the stack.",
                         "Forge pays declaration costs and assigns damage.",
                         defender == null ? "Assumes no blockers." : "Later defenders block only if required, with Forge choosing.",
-                        "Random choices use a separate sample.")));
+                        "Random choices use a separate sample."));
     }
 
     private boolean publicEntity(Object entity) {

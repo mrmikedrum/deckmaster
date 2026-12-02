@@ -69,6 +69,21 @@ class CombatTable:
     def default(d):
         return [1] if d["kind"] == "play" else list(range(1, d["min"] + 1))
 
+    def play_named(self, seat, words, when=lambda view: True, choose=()):
+        def select(_, decision, _view):
+            if decision["kind"] in ("choose", "targets", "mode"):
+                for word in choose:
+                    for index, option in enumerate(decision["options"], 1):
+                        if word.lower() in option.lower():
+                            return [index]
+            return None
+
+        who, decision, _ = self.advance(lambda who, d, view: who == seat and d["kind"] == "play"
+                                        and when(view) and any(words.lower() in o.lower() for o in d["options"]), select)
+        self.answer(who, decision, [next(i for i, o in enumerate(decision["options"], 1)
+                                         if words.lower() in o.lower())])
+        self.advance(lambda _, d, view: d["kind"] == "play" and not view["stack"], select)
+
     def draft(self, who, decision, picks, **kwargs):
         self.revision += 1
         result = self.run(who, "what_if", id=decision["id"], revision=self.revision, answer=picks, **kwargs)
@@ -76,7 +91,8 @@ class CombatTable:
         return result
 
     def setup(self, armies):
-        who, _, _ = self.advance(lambda who, d, view: d["kind"] == "play" and view["phase"] == "MAIN1")
+        who, _, _ = self.advance(lambda who, d, view: who == "You" and d["kind"] == "play"
+                                  and view["phase"] == "MAIN1")
         for seat, cards in armies.items():
             for name in cards:
                 self.run(who, "override", args=["create", name, "battlefield", seat])
@@ -269,10 +285,9 @@ class CombatWhatIfTest(unittest.TestCase):
             table.run(who, "override", args=["move", "Skullbriar, the Walking Grave", "graveyard"])
             who, d, view = table.blocks(["Outland Boar"])
             picks = table.block_pairs(d, view, ("Coram, the Undertaker", "Outland Boar"))
-            self.assertEqual(table.draft(who, d, [])["unverified"], picks)
+            self.assertEqual(table.draft(who, d, [])["available"], picks)
             result = table.draft(who, d, picks)
-            self.assertFalse(result["committable"])
-            self.assertTrue(result["validationUnverified"])
+            self.assertTrue(result["committable"])
             self.assertTrue(result["forecastUnavailable"])
             self.assertNotIn("outcome", result)
             table.answer(who, d, picks)
@@ -330,20 +345,126 @@ class CombatWhatIfTest(unittest.TestCase):
             opponent = next(p for p in after["players"] if p["name"] == "Opponent")
             self.assertEqual(opponent["life"], before - power - 1)  # Benalish Marshal buffs Barrowin.
 
-    def test_taxed_attack_timeout_leaves_payment_for_the_commit(self):
+    def test_taxed_attack_payment_is_verified_independently_of_the_forecast(self):
         with patch.dict(os.environ, DECKMASTER_TEST_DIAGNOSTICS="true"), table_engine(), scenario() as table:
             table.setup({"You": ["Fencing Ace", "Plains", "Plains"], "Opponent": ["Propaganda"]})
             who, d, _, picks = table.attack(["Fencing Ace"])
             timed_out = table.draft(who, d, picks, forecastMs=0)
-            self.assertTrue(timed_out["limited"])
-            self.assertTrue(timed_out["paymentUnverified"])
-            self.assertFalse(timed_out["committable"])
+            self.assertTrue(timed_out["committable"])
             self.assertTrue(timed_out["forecastUnavailable"])
             self.assertTrue(timed_out["costs"])
             table.answer(who, d, picks)
             _, _, after = table.advance(lambda _, d, view: d["kind"] == "play" and view["phase"] == "MAIN2")
             opponent = next(p for p in after["players"] if p["name"] == "Opponent")
             self.assertEqual(opponent["life"], 38)
+
+    def test_unpaid_propaganda_tax_refuses_without_consuming_the_draft(self):
+        for berserk in (False, True):
+            with self.subTest(berserk=berserk), table_engine(), scenario() as table:
+                who = table.setup({"You": ["Fencing Ace"] + (["Forest"] if berserk else []),
+                                   "Opponent": ["Propaganda"]})
+                if berserk:
+                    table.advance(lambda who, d, v: who == "You" and d["kind"] == "play"
+                                  and v["phase"] == "MAIN1" and v["turn"] >= 3)
+                    table.run("You", "override", args=["create", "Berserk", "hand"])
+                    table.play_named("You", "Berserk", choose=("Fencing Ace",))
+                who, d, _, picks = table.attack(["Fencing Ace"])
+                reply = table.draft(who, d, picks)
+                self.assertFalse(reply["committable"])
+                self.assertTrue(reply["costs"])
+                self.assertIn("mana", reply["reason"])
+                path = Path(table.run(who, "decision")["records"])
+                record = path.read_bytes()
+                with self.assertRaisesRegex(engine.EngineError, "mana"):
+                    table.run(who, "answer", id=d["id"], answer=picks)
+                self.assertEqual(table.run(who, "view")["decision"]["id"], d["id"])
+                self.assertEqual(path.read_bytes(), record)
+
+    def test_prismatic_strands_keeps_the_chosen_color_in_the_forecast(self):
+        with table_engine(), scenario() as table:
+            who = table.setup({"You": ["Fencing Ace"] + ["Plains"] * 3})
+            table.run(who, "override", args=["create", "Prismatic Strands", "hand", "You"])
+            table.play_named("You", "Prismatic Strands",
+                             lambda v: v["phase"] == "MAIN1" and v["turn"] >= 3,
+                             choose=("White",))
+            who, d, _, picks = table.attack(["Fencing Ace"])
+            result = table.draft(who, d, picks)
+            self.assertTrue(result["committable"])
+            self.assertEqual(player(result["outcome"], "Opponent")["damage"], 0)
+            table.answer(who, d, picks)
+            _, _, after = table.advance(lambda _, d, v: d["kind"] == "play" and v["phase"] == "MAIN2")
+            self.assertEqual(next(p for p in after["players"] if p["name"] == "Opponent")["life"], 40)
+
+    def test_last_turn_attacks_supply_sentinels_permission_and_okagachi_trigger(self):
+        dragon = "O-Kagachi, Vengeful Kami"
+        with table_engine(), scenario() as table:
+            table.setup({"You": ["Weathered Sentinels", dragon], "Opponent": ["Grizzly Bears"]})
+            who, d, v = table.advance(lambda who, d, _: who == "Opponent" and d["kind"] == "attack")
+            bear = table.cards(v)[("Opponent", "Grizzly Bears")]
+            table.answer(who, d, [d["refs"].index(dict(card=bear, to="You")) + 1])
+            who, d, _, (sentinels, kami) = table.attack(["Weathered Sentinels", dragon])
+            empty = table.draft(who, d, [])
+            self.assertEqual(set(empty["available"]), {sentinels, kami})
+            self.assertTrue(table.draft(who, d, [sentinels])["committable"])
+            forecast = table.draft(who, d, [kami])
+            self.assertTrue(forecast["committable"])
+            self.assertTrue(forecast["forecastUnavailable"])
+            self.assertNotIn("outcome", forecast)
+
+    def test_kiora_checks_loyalty_history_before_forecasting(self):
+        kiora = "Kiora of Salt and Sand"
+        with table_engine(), scenario() as table:
+            who = table.setup({"You": [kiora] + ["Island"] * 3})
+            table.run(who, "override", args=["create", "Jace Beleren", "hand", "You"])
+            table.play_named("You", "Jace Beleren", lambda v: v["phase"] == "MAIN1" and v["turn"] >= 3)
+            table.play_named("You", "Each player draws a card", lambda v: v["phase"] == "MAIN1")
+            who, d, _, picks = table.attack([kiora])
+            result = table.draft(who, d, picks)
+            self.assertTrue(result["committable"])
+            self.assertTrue(result["forecastUnavailable"])
+            self.assertNotIn("outcome", result)
+            table.answer(who, d, picks)
+            _, _, v = table.advance(lambda _, d, v: d["kind"] == "play" and any(
+                "can't be blocked" in s["text"] for s in v["stack"]))
+            self.assertEqual(v["phase"], "COMBAT_DECLARE_ATTACKERS")
+
+    def test_valor_made_real_keeps_the_second_block_available(self):
+        with table_engine(), scenario() as table:
+            who = table.setup({"You": ["Grizzly Bears", "Savannah Lions", "Plains"],
+                               "Opponent": ["Elite Vanguard"]})
+            table.run(who, "override", args=["create", "Valor Made Real", "hand", "You"])
+            table.play_named("You", "Valor Made Real",
+                             lambda v: v["phase"] == "MAIN1" and v["turn"] >= 3,
+                             choose=("Elite Vanguard",))
+            who, d, v = table.blocks(["Grizzly Bears", "Savannah Lions"])
+            first, second = table.block_pairs(d, v, ("Elite Vanguard", "Grizzly Bears"),
+                                             ("Elite Vanguard", "Savannah Lions"))
+            self.assertIn(second, table.draft(who, d, [first])["available"])
+            both = table.draft(who, d, [first, second])
+            self.assertTrue(both["committable"])
+            self.assertTrue(both["forecastUnavailable"])
+            table.answer(who, d, [first, second])
+            _, _, after = table.advance(lambda _, d, v: d["kind"] == "play" and v["phase"] == "MAIN2")
+            self.assertEqual(next(p for p in after["players"] if p["name"] == "Opponent")["life"], 40)
+
+    def test_tangle_angler_prunes_the_illegal_bear_block(self):
+        with table_engine(), scenario() as table:
+            table.setup({"You": ["Grizzly Bears", "Tangle Angler", "Forest"], "Opponent": ["Elite Vanguard"]})
+            table.play_named("You", "Target creature blocks", lambda v: v["phase"] == "MAIN1" and v["turn"] >= 3,
+                             choose=("Elite Vanguard",))
+            who, d, v = table.blocks(["Grizzly Bears", "Tangle Angler"])
+            bear, angler = table.block_pairs(d, v, ("Elite Vanguard", "Grizzly Bears"),
+                                            ("Elite Vanguard", "Tangle Angler"))
+            initial = table.draft(who, d, [])
+            self.assertEqual(initial["available"], [angler])
+            self.assertEqual(initial["unverified"], [])
+            wrong = table.draft(who, d, [bear])
+            self.assertFalse(wrong["committable"])
+            self.assertNotIn("outcome", wrong)
+            with self.assertRaises(engine.EngineError):
+                table.run(who, "answer", id=d["id"], answer=[bear])
+            self.assertEqual(table.run(who, "view")["decision"]["id"], d["id"])
+            self.assertTrue(table.draft(who, d, [angler])["committable"])
 
     def test_previews_preserve_the_record_shuffle_and_replay(self):
         def line(preview):

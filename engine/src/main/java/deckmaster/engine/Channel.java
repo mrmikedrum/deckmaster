@@ -210,10 +210,10 @@ final class Channel {
                     if (cached != null && forecastNanos == 2_500_000_000L) {
                         return cached;
                     }
-                    work = parked.preview().capture();
+                    work = SeededRandom.isolated(() -> parked.preview().capture(picks, searchNanos));
                 }
             }
-            Map<String, Object> result = SeededRandom.isolated(() -> work.inspect(picks, searchNanos, forecastNanos));
+            Map<String, Object> result = SeededRandom.isolated(() -> work.inspect(forecastNanos));
             synchronized (this) {
                 require(id);
                 if (!Boolean.TRUE.equals(result.get("limited"))) {

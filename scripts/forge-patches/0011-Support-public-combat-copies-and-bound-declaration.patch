@@ -5,16 +5,16 @@ Subject: [PATCH] Support public combat copies and bound declaration validation
 
 Goldfish-Upstream: local
 ---
- .../java/forge/ai/simulation/GameCopier.java  | 43 +++++++++++++++--
+ .../java/forge/ai/simulation/GameCopier.java  | 56 +++++++++++++++++--
  .../forge/game/combat/AttackConstraints.java  |  7 +++
- .../java/forge/game/combat/CombatUtil.java    | 47 +++++++++++++++----
- .../java/forge/game/phase/PhaseHandler.java   | 16 +++++++
- .../main/java/forge/game/player/Player.java   |  3 ++
+ .../java/forge/game/combat/CombatUtil.java    | 47 +++++++++++++---
+ .../java/forge/game/phase/PhaseHandler.java   | 16 ++++++
+ .../main/java/forge/game/player/Player.java   |  3 +
  .../forge/game/trigger/TriggerHandler.java    |  4 ++
- 6 files changed, 108 insertions(+), 12 deletions(-)
+ 6 files changed, 118 insertions(+), 15 deletions(-)
 
 diff --git a/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java b/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java
-index 37e370dbaa..67b637b9bb 100644
+index 37e370dbaa..24cb3b415b 100644
 --- a/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java
 +++ b/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java
 @@ -38,6 +38,7 @@ import java.util.Collections;
@@ -63,8 +63,12 @@ index 37e370dbaa..67b637b9bb 100644
              // How do we advance to phase when using restores?
              return snapshot.makeCopy();
          }
-@@ -181,12 +199,19 @@ public class GameCopier {
+@@ -179,14 +197,23 @@ public class GameCopier {
+         final IEntityMap commanderMap = lenientMap(newGame);
+         for (Player origPlayer : playerMap.keySet()) {
              Player newPlayer = playerMap.get(origPlayer);
++            newPlayer.setAttackedPlayersMyLastTurn(origPlayer.getAttackedPlayersMyLastTurn().stream()
++                    .map(playerMap::get).filter(Objects::nonNull).toList());
              origPlayer.copyCommandersToSnapshot(newPlayer, c -> (Card) commanderMap.map(c));
              origPlayer.copyEffectCardsToSnapshot(newPlayer, c -> (Card) commanderMap.map(c));
 +            for (Card dungeon : origPlayer.getCompletedDungeons()) {
@@ -83,7 +87,20 @@ index 37e370dbaa..67b637b9bb 100644
              // what a card holds on to other cards with: an imprint (Chrome Mox's colors), cards exiled with it (cast
              // from exile, returned when it leaves), encoded and chosen cards
              c.addImprintedCards(mapCards(origCard.getImprintedCards(), commanderMap));
-@@ -267,7 +292,7 @@ public class GameCopier {
+@@ -209,6 +236,12 @@ public class GameCopier {
+             // what exiled it decides whether it may be cast from exile later (warp)
+             c.setExiledSA(origCard.getExiledSA());
+             c.setClassLevel(origCard.getClassLevel());
++            if (origCard.hasChosenColor()) {
++                c.setChosenColors(Lists.newArrayList(origCard.getChosenColors()));
++            }
++            if (origCard.hasChosenNumber() && origCard.getChosenNumber().toString().equals(origCard.getView().getChosenNumber())) {
++                c.setChosenNumber(origCard.getChosenNumber());
++            }
+             if (origCard.isPlotted()) {
+                 newGame.getTriggerHandler().setSuppressAllTriggers(true);
+                 c.setPlotted(true); // becoming plotted already triggered in the original game
+@@ -267,7 +300,7 @@ public class GameCopier {
  
          newGame.getAction().checkStaticAbilities(); // abilities statics grant, for the stack's entries to be found
  
@@ -92,7 +109,7 @@ index 37e370dbaa..67b637b9bb 100644
              copyStack(origGame, newGame, gameObjectMap);
          // after the stack: a Saga or dungeon whose last chapter or room is still on it stays
          newGame.getAction().checkStateEffects(true); //ensure state based effects and triggers are updated
-@@ -489,9 +514,9 @@ public class GameCopier {
+@@ -489,9 +522,9 @@ public class GameCopier {
      }
  
      private RegisteredPlayer clonePlayer(RegisteredPlayer p) {
@@ -104,7 +121,7 @@ index 37e370dbaa..67b637b9bb 100644
              // TODO should probably also override them if they're normal AI
              lp = new LobbyPlayerAi(p.getPlayer().getName(), Sets.newHashSet(AIOption.USE_FULL_SIMULATION));
          }
-@@ -529,6 +554,7 @@ public class GameCopier {
+@@ -529,6 +562,7 @@ public class GameCopier {
  
          for (ZoneType zone : ZONES) {
              for (Card card : origGame.getCardsIn(zone)) {
@@ -112,7 +129,16 @@ index 37e370dbaa..67b637b9bb 100644
                  addCard(newGame, zone, card, aiPlayer);
              }
              // TODO CardsAddedThisTurn is now messed up
-@@ -689,6 +715,17 @@ public class GameCopier {
+@@ -674,6 +708,8 @@ public class GameCopier {
+         for (StaticAbility stAb : c.getStaticAbilities()) {
+             newCard.addStaticAbility(stAb.copy(newCard, true));
+         }
++        c.getTriggers().forEach(trigger -> newCard.addTrigger(trigger.copy(newCard, true)));
++        c.getReplacementEffects().forEach(effect -> newCard.addReplacementEffect(effect.copy(newCard, true)));
+         for (SpellAbility sa : c.getSpellAbilities()) {
+             SpellAbility saCopy = sa.copy(newCard, true);
+             if (saCopy != null) {
+@@ -689,6 +725,17 @@ public class GameCopier {
      private void addCard(Game newGame, ZoneType zone, Card c, Player aiPlayer) {
          // an effect owned by a player who left the game works on from another player's command zone
          final Player owner = playerMap.containsKey(c.getOwner()) ? playerMap.get(c.getOwner()) : newGame.getPlayer(c.getOwner().getId());
@@ -130,6 +156,16 @@ index 37e370dbaa..67b637b9bb 100644
          final Card newCard = createCardCopy(newGame, owner, c, aiPlayer);
          cardMap.put(c, newCard);
          if (c.getCurrentRoom() != null) {
+@@ -786,9 +833,6 @@ public class GameCopier {
+             if (c.hasChosenType2()) {
+                 newCard.setChosenType2(c.getChosenType2());
+             }
+-            if (c.hasChosenColor()) {
+-                newCard.setChosenColors(Lists.newArrayList(c.getChosenColors()));
+-            }
+             if (c.hasNamedCard()) {
+                 newCard.setNamedCards(Lists.newArrayList(c.getNamedCards()));
+             }
 diff --git a/forge-game/src/main/java/forge/game/combat/AttackConstraints.java b/forge-game/src/main/java/forge/game/combat/AttackConstraints.java
 index 0f9a2fb72a..4b031b07b1 100644
 --- a/forge-game/src/main/java/forge/game/combat/AttackConstraints.java
