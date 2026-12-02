@@ -6,6 +6,7 @@ import forge.game.GameObject;
 import forge.game.IEntityMap;
 import forge.game.ability.AbilityUtils;
 import forge.game.card.Card;
+import forge.game.combat.AttackConstraints;
 import forge.game.combat.Combat;
 import forge.game.combat.CombatUtil;
 import forge.game.cost.Cost;
@@ -23,7 +24,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 import java.util.stream.IntStream;
 
@@ -93,33 +93,16 @@ final class CombatDraft implements DraftPreview {
         Object budget = AITimeoutTracker.arm(System.nanoTime() + searchNanos, true);
         try {
             Combat scratch = new Combat(live, identity);
-            var constraints = scratch.getAttackConstraints();
-            var legal = constraints.getLegalAttackers();
-            // Forge's validator compares this same optimum with the draft's violation count.
-            Predicate<Combat> legalAttack = combat -> {
-                int violations = constraints.countViolations(combat.getAttackersAndDefenders());
-                return violations >= 0 && violations <= legal.getRight();
-            };
-            List<Integer> preferred = IntStream.range(0, edges.size()).filter(i -> {
-                Edge edge = edges.get(i);
-                return edge.to().equals(legal.getLeft().get(edge.card()));
-            }).boxed().toList();
-            Completion completion = new Completion(legalAttack, preferred);
-            String issue = addDraft(scratch, full);
-            if (issue == null && completion.from(scratch, full)) {
+            AttackCompletion completion = attackCompletion(scratch.getAttackConstraints());
+            if (addDraft(scratch, full) == null && completion.from(scratch)) {
                 return attackSubset(candidates, null, false);
             }
             List<Integer> best = largestAttack(picks, candidates, target, completion::from);
-            if (issue == null) {
-                issue = "This declaration doesn't meet Forge's attack requirements.";
-            }
-            if (best == null) {
-                return attackSubset(List.of(), issue, false);
-            }
-            List<Integer> additions = best.subList(picks.size(), best.size());
-            String cap = attackCapReason(target, full, scratch, legal.getLeft().keySet());
-            return attackSubset(additions, "Only " + additions.size() + " of " + candidates.size()
-                    + " could attack together. " + (cap == null ? issue : cap), false);
+            List<Integer> kept = best == null ? picks : best;
+            List<Integer> additions = kept.subList(picks.size(), kept.size());
+            String issue = nextLargerProblem(kept, candidates, completion);
+            return attackSubset(additions, (additions.isEmpty() ? "" : "Only " + additions.size() + " of "
+                    + candidates.size() + " could attack together. ") + issue, false);
         } catch (AITimeoutTracker.Expired | SearchLimit ignored) {
             return attackSubset(List.of(), "Forge couldn't finish checking that pile. Choose attackers individually.", true);
         } finally {
@@ -127,31 +110,95 @@ final class CombatDraft implements DraftPreview {
         }
     }
 
-    /** Name the source of a Forge-reported cap and direct attack requirements, for the player's explanation. */
-    private String attackCapReason(GameEntity target, List<Integer> full, Combat scratch, Set<Card> legalAttackers) {
-        var constraints = scratch.getAttackConstraints();
-        var caps = constraints.getGlobalRestrictions();
-        long atTarget = full.stream().filter(n -> target.equals(edges.get(n - 1).to())).count();
-        Integer targetCap = caps.getDefenderMax().get(target);
-        boolean targetLimited = targetCap != null && atTarget > targetCap;
-        Integer cap = targetLimited ? targetCap : caps.getMax();
-        if (cap == null || full.size() <= cap) {
-            return null;
+    private String nextLargerProblem(List<Integer> kept, List<Integer> candidates, AttackCompletion completion) {
+        Map<Card, GameEntity> next = new LinkedHashMap<>(live.getAttackersAndDefenders());
+        for (int n : kept) {
+            Edge edge = edges.get(n - 1);
+            next.put(edge.card(), edge.to());
         }
+        Edge extra = candidates.stream().filter(n -> !kept.contains(n)).map(n -> edges.get(n - 1)).findFirst().orElseThrow();
+        next.putIfAbsent(extra.card(), extra.to());
+        var constraints = completion.constraints();
+        var caps = constraints.getGlobalRestrictions();
+        if (caps.isLegal(next) && !completion.legal(next)) {
+            completion.required().forEach(edge -> next.putIfAbsent(edge.card(), edge.to()));
+        }
+        // Forge's attack validator returns a boolean. Read the same cap checks, in Forge's order, on the failed draft.
+        Integer globalCap = StaticAbilityAttackRestrict.globalAttackRestrict(game);
+        boolean globalLimited = globalCap != null && next.size() > globalCap;
+        GameEntity target = globalLimited ? null : next.values().stream().distinct()
+                .filter(defender -> next.values().stream().filter(defender::equals).count()
+                        > caps.getDefenderMax().getOrDefault(defender, Integer.MAX_VALUE)).findFirst().orElse(null);
+        if (!globalLimited && target == null) {
+            return "This declaration doesn't meet Forge's attack requirements.";
+        }
+        int cap = target == null ? globalCap : caps.getDefenderMax().get(target);
         String source = game.getCardsIn(ZoneType.STATIC_ABILITIES_SOURCE_ZONES).stream()
                 .flatMap(card -> card.getStaticAbilities().stream())
                 .filter(ability -> !ability.getHostCard().isFaceDown() && ability.checkConditions(StaticAbilityMode.AttackRestrict)
-                        && ability.hasParam("ValidDefender") == targetLimited
-                        && (!targetLimited || StaticAbilityAttackRestrict.attackRestrict(ability, target))
+                        && ability.hasParam("ValidDefender") == (target != null)
+                        && (target == null || StaticAbilityAttackRestrict.attackRestrict(ability, target))
                         && AbilityUtils.calculateAmount(ability.getHostCard(), ability.getParamOrDefault("MaxAttackers", "1"), ability) == cap)
                 .map(ability -> ability.getHostCard().getName()).findFirst().orElse("Forge");
-        String reason = source + " limits " + (targetLimited ? "attacks on " + target.getName() : "this attack")
+        String reason = source + " limits " + (target == null ? "this attack" : "attacks on " + target.getName())
                 + " to " + cap + (cap == 1 ? " creature." : " creatures.");
-        List<String> required = legalAttackers.stream()
+        List<String> required = completion.required().stream().map(Edge::card)
                 .filter(card -> !card.isFaceDown())
                 .filter(card -> constraints.getRequirements().get(card).getSortedRequirements().stream().anyMatch(r -> r.getRight() > 0))
                 .map(Card::getName).distinct().sorted().toList();
         return required.isEmpty() ? reason : reason + " " + String.join(", ", required) + " must attack if able.";
+    }
+
+    /** Use just the pairings that Forge's own best declaration needs. No alternative targets are searched. */
+    private AttackCompletion attackCompletion(AttackConstraints constraints) {
+        var legal = constraints.getLegalAttackers();
+        Map<Card, GameEntity> witness = new LinkedHashMap<>(legal.getLeft());
+        List<Edge> required = new ArrayList<>();
+        for (Edge edge : edges) {
+            AITimeoutTracker.check();
+            if (!edge.to().equals(witness.get(edge.card()))) {
+                continue;
+            }
+            witness.remove(edge.card());
+            int without = constraints.countViolations(witness);
+            witness.put(edge.card(), edge.to());
+            if (without < 0 || without > legal.getRight()) {
+                required.add(edge);
+            }
+        }
+        return new AttackCompletion(constraints, legal.getRight(), required);
+    }
+
+    private record AttackCompletion(AttackConstraints constraints, int optimum, List<Edge> required) {
+        boolean legal(Map<Card, GameEntity> attacks) {
+            int violations = constraints.countViolations(attacks);
+            return violations >= 0 && violations <= optimum;
+        }
+
+        boolean from(Combat combat) {
+            return complete(new LinkedHashMap<>(combat.getAttackersAndDefenders()), 0);
+        }
+
+        private boolean complete(Map<Card, GameEntity> attacks, int from) {
+            AITimeoutTracker.check();
+            if (!constraints.getGlobalRestrictions().isLegal(attacks)) {
+                return false;
+            }
+            if (legal(attacks)) {
+                return true;
+            }
+            for (int i = from; i < required.size(); i++) {
+                Edge edge = required.get(i);
+                if (attacks.putIfAbsent(edge.card(), edge.to()) == null) {
+                    boolean complete = complete(attacks, i + 1);
+                    attacks.remove(edge.card());
+                    if (complete) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
     }
 
     private static Map<String, Object> attackSubset(List<Integer> additions, String reason, boolean limited) {
@@ -420,7 +467,7 @@ final class CombatDraft implements DraftPreview {
             targets.computeIfAbsent(edges.get(pick - 1).to(), ignored -> new ArrayList<>()).add(pick);
         }
         for (var entry : targets.entrySet()) {
-            List<Integer> best = largestAttack(picks, entry.getValue(), entry.getKey(), (combat, draft) -> validate(combat) == null);
+            List<Integer> best = largestAttack(picks, entry.getValue(), entry.getKey(), combat -> validate(combat) == null);
             if (best != null) {
                 for (int option : entry.getValue()) {
                     result.put(option, best);
@@ -430,7 +477,7 @@ final class CombatDraft implements DraftPreview {
     }
 
     private List<Integer> largestAttack(List<Integer> picks, List<Integer> candidates, GameEntity target,
-                                        BiPredicate<Combat, List<Integer>> accepts) {
+                                        Predicate<Combat> accepts) {
         Combat scratch = new Combat(live, identity);
         if (addDraft(scratch, picks) != null) {
             return null;
@@ -449,10 +496,10 @@ final class CombatDraft implements DraftPreview {
     }
 
     private List<Integer> largest(Combat scratch, List<Integer> picks, List<Integer> options, int from, int left,
-                                  BiPredicate<Combat, List<Integer>> accepts) {
+                                  Predicate<Combat> accepts) {
         AITimeoutTracker.check();
         if (left == 0) {
-            return accepts.test(scratch, picks) ? List.copyOf(picks) : null;
+            return accepts.test(scratch) ? List.copyOf(picks) : null;
         }
         if (picks.size() >= 128) {
             throw new SearchLimit();
@@ -479,24 +526,6 @@ final class CombatDraft implements DraftPreview {
     /** A pair is offered only if we can exhibit a complete legal assignment that includes it. */
     private final class Completion {
         private final Map<BitSet, Boolean> checked = new java.util.HashMap<>();
-        private final Predicate<Combat> valid;
-        private final List<Integer> preferred;
-
-        Completion() {
-            this(combat -> validate(combat) == null, List.of());
-        }
-
-        Completion(Predicate<Combat> valid, List<Integer> preferred) {
-            this.valid = valid;
-            this.preferred = preferred;
-        }
-
-        boolean from(Combat combat, List<Integer> draft) {
-            BitSet chosen = new BitSet(edges.size());
-            draft.forEach(n -> chosen.set(n - 1));
-            return complete(combat, chosen, new ArrayList<>(draft), -1);
-        }
-
         boolean with(Combat combat, BitSet chosen, List<Integer> picks, int option) {
             AITimeoutTracker.check();
             if (picks.size() >= 128) {
@@ -517,14 +546,9 @@ final class CombatDraft implements DraftPreview {
             AITimeoutTracker.check();
             Boolean complete = checked.get(chosen);
             if (complete == null) {
-                complete = valid.test(combat);
+                complete = validate(combat) == null;
                 Integer max = attacking() ? combat.getAttackConstraints().getGlobalRestrictions().getMax() : null;
                 if (!complete && (max == null || combat.getAttackers().size() < max)) {
-                    for (int i : preferred) {
-                        if (!complete && !chosen.get(i) && canAdd(combat, edges.get(i))) {
-                            complete = with(combat, chosen, picks, i);
-                        }
-                    }
                     for (int offset = 1; !complete && offset <= edges.size(); offset++) {
                         int i = (option + offset) % edges.size();
                         if (!chosen.get(i) && canAdd(combat, edges.get(i))) {
