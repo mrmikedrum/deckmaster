@@ -414,13 +414,7 @@ whatIfAttack.options = whatIfAttack.refs.map(() => "attack");
 whatIfAttack.max = whatIfAttack.refs.length;
 const attackPicks = Object.fromEntries([[1089], [1089, 1057], [1089, 1057, 1027]].map((cards) => {
   const picks = cards.map((card) => whatIfAttack.refs.findIndex((r) => r.card === card && r.to === "Marath") + 1);
-  return [picks.join(","), previewReply([], { outcome: {
-    ifUnblocked: true,
-    players: [{ player: "Marath", damage: 2 * cards.length, life: -2 * cards.length, poison: 0 }],
-    damage: cards.map((source) => ({ source, target: "Marath", amount: 2 })),
-    creatures: cards.map((card) => ({ card, died: false, zone: "Battlefield" })),
-    assumptions: ["No new spells or voluntary activations.", "Assumes no blockers."],
-  } })];
+  return [picks.join(","), previewReply([])];
 }));
 const menace = blockDecision([[1041, "You"]]);
 menace.whatIf = true;
@@ -428,8 +422,11 @@ const menacePick = menace.refs.findIndex((r) => r.card === 1057) + 1;
 
 const MOMENTS = {
   "forecast-if-unblocked": {
-    what: "Attack draft, with the damage if unblocked",
-    env: fight({ active: "You", attackers: [], phase: "COMBAT_DECLARE_ATTACKERS", tap: false, decision: whatIfAttack }),
+    what: "Attack draft, with the attackers’ unblocked combat power",
+    env: fight({ active: "You", attackers: [], phase: "COMBAT_DECLARE_ATTACKERS", tap: false, decision: whatIfAttack,
+      edit: (_, __, card) => {
+        for (const id of [1089, 1057, 1027]) card(id).combatPower = 2;
+      } }),
     previews: { "": previewReply(whatIfAttack.refs.map((_, i) => i + 1), {
       allAttack: Object.fromEntries(Object.keys(attackPicks).at(-1).split(",").map((key, _, picks) => [key, picks.map(Number)])),
     }), ...attackPicks },
@@ -439,7 +436,7 @@ const MOMENTS = {
   "forecast-incomplete-menace": {
     what: "One creature assigned to a menace attacker",
     env: fight({ active: "Atraxa", attackers: [[1041, "You"]], decision: menace,
-      edit: (_, __, card) => { card(1041).keywords = ["Menace"]; } }),
+      edit: (_, __, card) => { Object.assign(card(1041), { keywords: ["Menace"], combatPower: 6 }); } }),
     previews: {
       "": previewReply(menace.refs.map((_, i) => i + 1)),
       [menacePick]: previewReply(menace.refs.flatMap((_, i) => i + 1 === menacePick ? [] : [i + 1]),

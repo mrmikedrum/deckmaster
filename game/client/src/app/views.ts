@@ -167,7 +167,7 @@ export function chromeView(s: AppState, scene: SceneReport | null = null, measur
   const sheet = sheetFocusOf(tableTop(f));
   const watch = narrative.watching(n, model, settlingOf(s));
   const table = tableTop(f);
-  const projection = combatProjection(play.combatOutcome(s.play));
+  const projection = combatProjection(model, s.plan?.combat ?? null, play.combatOutcome(s.play));
   const battle = battleOf(s, projection);
   const battleUp = table?.layer === "clash" || (table?.layer === "stack" && isOpen(f, "clash"));
   const participants = table?.layer !== "stack" ? null : new Set(model?.stack.flatMap((item) => [

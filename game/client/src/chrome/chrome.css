@@ -1787,7 +1787,7 @@
     outline-offset: 3px;
   }
 
-  /* Forge's damage forecast hangs clear of the plate so the plate keeps its size. */
+  /* The combat tally hangs clear of the plate so the plate keeps its size. */
   .tally small, .fight-seal small {
     font: 600 calc(11 * var(--u)) var(--ui);
     white-space: nowrap;

@@ -7,11 +7,11 @@ import type { TableModel } from "../model";
 import { combatOutcome, present } from "../play";
 import type { CardId, Decision } from "../protocol";
 import { statInk } from "../theme";
-import { blockedOf, combatDamage, combatProjection } from "./combat";
+import { blockedOf, combatProjection } from "./combat";
 import type { AppState } from "./state";
 
 /** The same fight is read by the chrome's line and by any pile opened from it. */
-export function battleOf(s: AppState, projection = combatProjection(combatOutcome(s.play))): BattleView | null {
+export function battleOf(s: AppState, projection = combatProjection(s.model, s.plan?.combat ?? null, combatOutcome(s.play))): BattleView | null {
   if (!s.model || !s.focus.combat) return null;
   const { board, controls } = present(s.play);
   const planned = s.focus.layers.some((e) => e.layer === "clash" && e.plan)
@@ -76,7 +76,7 @@ export function battleViewOf(
   busy = false,
   /** Opened as a plan (focus.ts): looked at, never acted in. `drafting`: of my own picks, not yet declared. */
   planned: { readonly drafting: boolean; readonly targets: ReadonlySet<CardId> } | null = null,
-  projection = combatProjection(null),
+  projection = combatProjection(model, plan?.combat ?? null),
 ): BattleView | null {
   const damage = model.combat?.damage ?? [];
   const battleKey = `${model.gen}|${model.turn}|${model.combat?.ordinal ?? 0}`;
@@ -130,7 +130,6 @@ export function battleViewOf(
     const attack = { attacker: d.source, defender: d.defender };
     if (involved(attack)) attacks.set(d.source, attack);
   }
-  const dealt = combatDamage(model);
   const seenBlocked = new Set(blockedOf(model));
   const fighter = (id: CardId): CombatFighter | null => {
     const c = model.cards.get(id);
@@ -298,8 +297,8 @@ export function battleViewOf(
     sourceSeat: source ?? null,
     outgoing: source === me,
     resolved: dealing,
-    damageBySeat: dealing ? new Map(model.seats.map((p) => [String(p.id), dealt.get(`s${p.id}`) ?? 0])) : projection.players,
-    ifUnblocked: !dealing && projection.ifUnblocked,
+    tallyBySeat: projection.players,
+    tallyLabel: projection.label,
     fronts: [...fronts.values()],
   };
 }

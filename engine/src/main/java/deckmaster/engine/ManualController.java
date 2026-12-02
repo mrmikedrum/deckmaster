@@ -1290,6 +1290,16 @@ public class ManualController extends PlayerControllerAi {
     }
 
     @Override
+    public boolean payCombatCost(Card card, Cost cost, SpellAbility ability, String prompt) {
+        answering++;
+        try {
+            return super.payCombatCost(card, cost, ability, prompt);
+        } finally {
+            answering--;
+        }
+    }
+
+    @Override
     public void declareAttackers(Player attacker, Combat combat) {
         List<Card> creatures = new ArrayList<>();
         List<GameEntity> defenders = new ArrayList<>();

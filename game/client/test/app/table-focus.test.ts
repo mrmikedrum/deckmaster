@@ -1282,6 +1282,26 @@ describe("the clash, a table layer", () => {
     expect(play.present(moved.state).controls.prompt?.buttons.find((b) => b.id === "attack")?.enabled).toBe(false);
   });
 
+  it("uses Forge’s unblocked combat power on the nameplate and in battle focus", () => {
+    const env = declaring(1);
+    const you = (env.view as { players: { battlefield: Json[] }[] }).players[0]!;
+    const guard = you.battlefield.find((c) => c.id === 30)!;
+    guard.power = 2;
+    guard.combatPower = 4;
+    const r = started(env);
+    r.send({ a: "drag", from: { card: 30 as CardId }, onto: { seat: seatId("Dack") } });
+    r.frame((r.now += 10));
+    const defender = r.commits.at(-1)!.view.plates.find((p) => p.seat === "Dack");
+    expect(defender?.tally).toMatchObject({ figure: "4", label: "power unblocked" });
+    expect(defender?.life).toBe(40);
+    r.send({ a: "press", button: "plan" });
+    r.frame((r.now += 10));
+    const b = battle(r);
+    expect(b.tallyBySeat.get("Dack")).toBe(4);
+    expect(b.tallyLabel).toBe("power unblocked");
+    expect(b.fronts[0]!.pairings[0]!.predicted).toBeNull();
+  });
+
   it("shows the same forecast on a table nameplate and in battle focus", () => {
     const env = declaring(1);
     (env.decision as Json).whatIf = true;
@@ -1302,14 +1322,14 @@ describe("the clash, a table layer", () => {
     expect(r.commits.at(-1)!.view.plates.find((p) => p.seat === "Dack")?.tally).toMatchObject({ figure: "5", label: "damage if unblocked" });
     r.send({ a: "press", button: "plan" });
     r.frame((r.now += 10));
-    expect(battle(r).damageBySeat.get("Dack")).toBe(5);
+    expect(battle(r).tallyBySeat.get("Dack")).toBe(5);
     expect(battle(r).fronts[0]!.pairings[0]!.predicted).toBe(5);
   });
 
   it("comes up when I am attacked; a tap on the shade sets it aside behind a Combat chip; the chip raises it; it goes with the combat", () => {
     const r = started(fight({ v: 1, at: "You" }));
     expect(layers(r)).toEqual([["clash", null]]);
-    expect(battle(r).damageBySeat.size).toBe(0);
+    expect(battle(r).tallyBySeat.size).toBe(0);
     // a tap on a fighter reads it (the inspector over the clash)
     r.send({ a: "tap", on: { card: 40 as CardId } });
     r.frame((r.now += 10));

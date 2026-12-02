@@ -74,8 +74,8 @@ const view = (source: string, fronts: CombatFront[], o: Partial<BattleView> = {}
   targeting: false,
   stackSeats: new Set(),
   resolved: false,
-  damageBySeat: new Map(),
-  ifUnblocked: false,
+  tallyBySeat: new Map(),
+  tallyLabel: "power unblocked",
   fronts,
   stage: "blockers",
   sides: ORDER.map((s) => side(s)),
@@ -126,9 +126,9 @@ describe("the battle focus's layout", () => {
   });
 
   it("shows zero damage dealt instead of expected power", () => {
-    const v = view("Atraxa", [front("You", [pair()])], { resolved: true, stage: "damage", damageBySeat: new Map([["You", 0]]) });
+    const v = view("Atraxa", [front("You", [pair()])], { resolved: true, stage: "damage", tallyLabel: "damage dealt", tallyBySeat: new Map([["You", 0]]) });
     expect(lay(v).strikes[0]?.figure).toMatchObject({ dealt: true, n: 0 });
-    expect(fableStateOf(v, ORDER, null).tabs.get("You")?.seal).toEqual({ dealt: true, n: 0, ifUnblocked: false });
+    expect(fableStateOf(v, ORDER, null).tabs.get("You")?.seal).toEqual({ label: "damage dealt", n: 0 });
   });
 
   it("ends incoming unblocked and possible trample marks before the lower card row", () => {

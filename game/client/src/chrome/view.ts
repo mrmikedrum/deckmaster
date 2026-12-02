@@ -168,12 +168,14 @@ export interface CombatFront {
   readonly pairings: readonly CombatPairing[];
 }
 
+export type CombatTallyLabel = "power unblocked" | "damage dealt" | "damage if unblocked" | "projected damage";
+
 export interface BattleView {
   readonly sourceSeat: string | null;
   readonly outgoing: boolean;
   readonly resolved: boolean;
-  readonly damageBySeat: ReadonlyMap<string, number>;
-  readonly ifUnblocked: boolean;
+  readonly tallyBySeat: ReadonlyMap<string, number>;
+  readonly tallyLabel: CombatTallyLabel;
   readonly fronts: readonly CombatFront[];
   /** The fable focus: this combat's key (its tab is forgotten with it), where the attacker sits among the seats, the
    *  decision of mine it is up for, and my creatures that decision still offers. */

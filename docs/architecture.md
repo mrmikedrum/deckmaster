@@ -361,30 +361,29 @@ with the error. `bench/fidelity.py --forks copy` and `bench/table_fidelity.py` m
 ### Combat what-if
 
 Attacks, blocks, and the beginning-of-combat editor expose a preview on their parked decision. While
-the channel holds the same gate as table teardown, Forge checks pairs, whole drafts, and declaration
-costs using a scratch combat over the live cards and players. Only the live checks can certify a
-draft or prune an option. The bounded search marks eligible pairs unverified when it cannot finish
-or verify payment. Both attack editors use these results for additions, replacements, and bulk attacks.
-Declare repeats the live check before consuming the decision, so a refused draft remains editable.
+the channel holds the same gate as table teardown, Forge checks pairs and whole drafts using a scratch
+combat over the live cards and players. Only the live checks can certify a draft or prune an option.
+The bounded search marks eligible pairs unverified when it cannot finish. Both attack editors use
+these results for additions, replacements, and bulk attacks.
 
-The payment check totals generic mana and fixed life across the declaration. It uses Forge's payment
-permissions and currently verifies unrestricted floating mana and ordinary tap-for-one sources.
-Attackers that will tap are excluded. For other mana sources, the player can float mana before
-declaring. Costs involving other resources or Forge checks that mutate the live state remain
-unverified and produce a refusal. Forge performs verified payments during the live declaration.
+The preview quotes required costs using Forge's `getAttackCost` and `getBlockCost`. Payment stays
+unverified until a live answer. The game thread attempts required costs through Forge's combat
+payment path before recording the answer. A refusal returns the reason and leaves the same decision
+parked for edits. Payments Forge completed before a later refusal stay spent and can be
+reused for the same pair in that combat. Forge's controller chooses how to pay.
 
-A disposable copy contributes only an outcome. It preserves cards Forge makes visible to the
-asking seat, masks other private cards, and uses a separate random sample. The forecast compares
-visible zone cards and their combat characteristics, command effects and chosen values, player
-counters and designations, attack and activation history, completed dungeons, and temporary
-blocking permissions and requirements. It withholds the outcome on a mismatch or at a stack
-boundary. The copy simulates outside the gate. The channel rechecks the decision on return and the
-bridge rechecks the game generation.
+The table and battle focus share one tally. Before the damage step they sum Forge's current
+`Card.getNetCombatDamage()` for unblocked attackers aimed at each player, including assignments
+from the draft. They display it as “N power unblocked.” Forge accounts for effects that assign
+damage using toughness. During damage the tally reports Forge's recorded hits.
 
-Known forecast gaps include the Ring, delegated declarations, delayed triggers, face-down
-permanents, floating mana, and taxed declarations. Activation history and temporary block changes
-are checked for parity and can differ in the copy. Secret choices and remembered hidden cards
-also withhold the forecast. These cases still receive live legality and cost information.
+Forecasts are experimental and off by default. Set `DECKMASTER_COMBAT_FORECASTS=true` when starting
+the engine to enable them. A disposable copy can contribute an outcome after live legality is checked.
+It keeps cards visible to the asking seat, masks private cards, samples its own random sequence,
+and checks the live and copy positions for parity. It withholds the outcome at a known divergence
+or stack boundary. The copy simulates outside the capture gate. The channel and bridge recheck
+decision and game identity on return. Known fidelity gaps are tracked in the
+[roadmap](roadmap.md#forge-owned-game-choices).
 
 ## Tables: agents playing with people
 
@@ -511,12 +510,11 @@ engine to them. The rules:
   with `whatIf: true` (a merged play stop uses its `ahead.refs` indices). The bridge guards the generation and
   decision id before and after forwarding `what_if` to the parked engine session. The reply echoes `id` and `revision`
   and includes `committable`, an optional player-facing `reason`, verified `available` pairs,
-  eligible `unverified` pairs, `costs`, and `limited` when search or projection reached its budget.
+  eligible `unverified` pairs, `costs`, and `limited` when search or experimental projection reached its budget.
   An attack pair for an assigned creature replaces its assignment. During attack planning,
   `allAttack` maps an addition to the largest draft verified for its defender.
   `paymentUnverified` and `validationUnverified` permit a final live check with `committable` false.
-  Forecast availability is independent of the legality and cost response.
-  An optional `outcome` has `ifUnblocked`, `players` (damage and signed life/poison deltas),
+  With experimental forecasts enabled, an optional `outcome` has `ifUnblocked`, `players` (damage and signed life/poison deltas),
   `creatures` (id, died, final zone), individual `damage` and `assumptions`.
   The browser debounces edits by 60 ms and drops stale replies. The engine caches up to 32 completed drafts per stop.
 - **Answer status**: every snapshot carries `answer`, null or `{key, id, attempt, state, error?}` for the last answer

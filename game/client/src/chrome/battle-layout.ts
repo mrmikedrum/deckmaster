@@ -600,14 +600,13 @@ export function fableStateOf(view: BattleView, seats: readonly string[], tab: st
     );
   for (const f of fights) {
     const on = page.fights.includes(f);
-    const dealt = view.resolved;
-    const n = view.damageBySeat.get(f.seat);
+    const n = view.tallyBySeat.get(f.seat);
     tabs.set(f.seat, {
       role: "defender",
       shown: on,
       switchable: !on,
       // The defending plate holds the total.
-      seal: n === undefined ? null : { n, dealt, ifUnblocked: view.ifUnblocked },
+      seal: n === undefined ? null : { n, label: view.tallyLabel },
     });
   }
   if (view.targeting || view.stackSeats.size) {

@@ -9,8 +9,6 @@ import forge.game.combat.Combat;
 import forge.game.combat.CombatUtil;
 import forge.game.cost.Cost;
 import forge.game.player.Player;
-import forge.game.staticability.StaticAbilityMode;
-import forge.game.zone.ZoneType;
 import forge.util.AITimeoutTracker;
 
 import java.util.ArrayList;
@@ -21,11 +19,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 /** An attack or block editor, backed by Forge's pair restrictions and whole-declaration validators. */
 final class CombatDraft implements DraftPreview {
+    private static final boolean FORECASTS = Boolean.parseBoolean(System.getenv("DECKMASTER_COMBAT_FORECASTS"));
+
     record Edge(Card card, GameEntity to) {}
     private record Edit(int add, Integer remove) {}
     private final Combat live;
@@ -53,16 +52,13 @@ final class CombatDraft implements DraftPreview {
         if (issue != null) {
             throw new IllegalArgumentException(issue);
         }
-        if (hasMutatingCost()) {
-            return unverified(picks, "Forge can't verify this attack tax without changing the live game.", false);
-        }
         Map<String, Object> result;
         try {
             result = inspect(picks, searchNanos);
         } catch (AITimeoutTracker.Expired timeout) {
             return unverified(picks, "Forge couldn't finish checking this declaration.", true);
         }
-        if (!Boolean.TRUE.equals(result.get("committable"))) {
+        if (!FORECASTS || !Boolean.TRUE.equals(result.get("committable"))) {
             return deadline -> result;
         }
         return CombatPosition.capture(game, viewer, defender, picks.stream().map(i -> edges.get(i - 1)).toList(), result);
@@ -75,12 +71,6 @@ final class CombatDraft implements DraftPreview {
                 "reason", reason, "available", List.of(), "unverified", available, "costs", List.of(), "limited", limited);
     }
 
-    private boolean hasMutatingCost() {
-        return attacking() && game.getCardsIn(ZoneType.STATIC_ABILITIES_SOURCE_ZONES).stream()
-                .flatMap(card -> card.getStaticAbilities().stream())
-                .anyMatch(s -> s.hasParam("RememberingAttacker") && s.checkConditions(StaticAbilityMode.CantAttackUnless));
-    }
-
     private boolean attacking() {
         return defender == null;
     }
@@ -91,6 +81,9 @@ final class CombatDraft implements DraftPreview {
     }
 
     private boolean canAdd(Combat combat, Edge edge) {
+        if (!edge.card().isInPlay() || (edge.to() instanceof Card target && !target.isInPlay())) {
+            return false;
+        }
         if (!attacking()) {
             return CombatUtil.canBlock((Card) edge.to(), edge.card(), combat);
         }
@@ -155,19 +148,17 @@ final class CombatDraft implements DraftPreview {
         return issue;
     }
 
-    private CombatPayment payment(List<Integer> picks) {
-        var costs = new ArrayList<CombatPayment.Tax>();
-        for (int pick : picks) {
-            AITimeoutTracker.check();
-            Edge edge = edges.get(pick - 1);
-            Cost cost = attacking() ? CombatUtil.getAttackCost(game, edge.card(), edge.to())
-                    : CombatUtil.getBlockCost(game, edge.card(), (Card) edge.to());
-            if (cost != null) {
-                costs.add(new CombatPayment.Tax(edge.card(), edge.to(), cost));
-            }
+    private Cost unpaidCost(Edge edge) {
+        if (live.hasPaidDeclarationCost(edge.card(), edge.to())) {
+            return null;
         }
-        return new CombatPayment(game, costs, attacking() ? picks.stream().map(n -> edges.get(n - 1).card())
-                .filter(c -> !c.attackVigilance()).collect(Collectors.toSet()) : Set.of());
+        Cost cost = attacking() ? CombatUtil.getAttackCost(game, edge.card(), edge.to())
+                : CombatUtil.getBlockCost(game, edge.card(), (Card) edge.to());
+        return cost == null || cost.isFree() ? null : cost;
+    }
+
+    private String quote(Edge edge, Cost cost) {
+        return edge.card().getName() + " → " + edge.to().getName() + " (" + cost + ")";
     }
 
     @Override
@@ -176,15 +167,46 @@ final class CombatDraft implements DraftPreview {
         if (issue != null) {
             return issue;
         }
-        if (hasMutatingCost()) {
-            return "Forge can't verify this attack tax without changing the live game.";
-        }
         Combat scratch = new Combat(live, identity);
         issue = addDraft(scratch, picks);
-        if (issue == null) {
-            issue = validate(scratch);
+        return issue == null ? validate(scratch) : issue;
+    }
+
+    @Override
+    public String pay(List<Integer> picks) {
+        List<Edge> draft = picks.stream().map(i -> edges.get(i - 1)).toList();
+        if (draft.stream().noneMatch(edge -> unpaidCost(edge) != null)) {
+            return null;
         }
-        return issue == null ? payment(picks).check().reason() : issue;
+        List<Card> tapped = new ArrayList<>();
+        apply(live, picks);
+        try {
+            if (attacking()) {
+                // As in Forge's declaration, attackers without vigilance cannot tap for payment.
+                for (Card attacker : live.getAttackers()) {
+                    if (!attacker.isTapped() && !attacker.attackVigilance()) {
+                        attacker.setTapped(true);
+                        tapped.add(attacker);
+                    }
+                }
+            }
+            for (Edge edge : draft) {
+                Cost cost = unpaidCost(edge);
+                if (cost == null) {
+                    continue;
+                }
+                boolean paid = attacking() ? CombatUtil.checkPropagandaEffects(game, edge.card(), live, List.of())
+                        : CombatUtil.payRequiredBlockCosts(game, edge.card(), (Card) edge.to());
+                if (!paid) {
+                    return "Forge couldn't pay " + quote(edge, cost) + ".";
+                }
+                live.markDeclarationCostPaid(edge.card(), edge.to());
+            }
+        } finally {
+            tapped.forEach(card -> card.setTapped(false));
+            draft.forEach(edge -> remove(live, edge));
+        }
+        return problem(picks);
     }
 
     private Map<String, Object> inspect(List<Integer> picks, long searchNanos) {
@@ -193,7 +215,15 @@ final class CombatDraft implements DraftPreview {
         List<Integer> available = new ArrayList<>();
         List<Integer> unverified = new ArrayList<>();
         Map<Integer, List<Integer>> allAttack = new LinkedHashMap<>();
-        CombatPayment payment = payment(picks);
+        List<String> costs = new ArrayList<>();
+        for (int pick : picks) {
+            AITimeoutTracker.check();
+            Edge edge = edges.get(pick - 1);
+            Cost cost = unpaidCost(edge);
+            if (cost != null) {
+                costs.add(quote(edge, cost));
+            }
+        }
         String limitReason = null;
         if (issue == null) {
             issue = validate(scratch);
@@ -235,10 +265,8 @@ final class CombatDraft implements DraftPreview {
                         chosen.clear(edit.remove() - 1);
                         remove(scratch, edges.get(edit.remove() - 1));
                     }
-                    switch (search.with(scratch, chosen, draft, edit.add() - 1)) {
-                        case VERIFIED -> available.add(edit.add());
-                        case UNVERIFIED -> unverified.add(edit.add());
-                        case IMPOSSIBLE -> { }
+                    if (search.with(scratch, chosen, draft, edit.add() - 1)) {
+                        available.add(edit.add());
                     }
                     if (edit.remove() != null) {
                         chosen.set(edit.remove() - 1);
@@ -270,12 +298,9 @@ final class CombatDraft implements DraftPreview {
         }
 
         Map<String, Object> out = new LinkedHashMap<>();
-        if (issue == null) {
-            var check = payment.check();
-            issue = check.reason();
-            if (check.unverified()) {
-                out.put("paymentUnverified", true);
-            }
+        if (issue == null && !costs.isEmpty()) {
+            issue = "Forge will check payment when you declare.";
+            out.put("paymentUnverified", true);
         }
         out.put("committable", issue == null);
         if (issue != null) {
@@ -286,7 +311,7 @@ final class CombatDraft implements DraftPreview {
         if (attacking()) {
             out.put("allAttack", allAttack);
         }
-        out.put("costs", payment.quotes());
+        out.put("costs", costs);
         out.put("limited", limitReason != null);
         if (limitReason != null) {
             out.put("limitReason", limitReason);
@@ -323,8 +348,7 @@ final class CombatDraft implements DraftPreview {
     private List<Integer> largest(Combat scratch, List<Integer> picks, List<Integer> options, int from, int left) {
         AITimeoutTracker.check();
         if (left == 0) {
-            return validate(scratch) == null && payment(picks).check().reason() == null
-                    ? List.copyOf(picks) : null;
+            return validate(scratch) == null ? List.copyOf(picks) : null;
         }
         if (picks.size() >= 128) {
             throw new SearchLimit();
@@ -346,15 +370,13 @@ final class CombatDraft implements DraftPreview {
         return null;
     }
 
-    private enum Proof { IMPOSSIBLE, UNVERIFIED, VERIFIED }
-
     private static final class SearchLimit extends RuntimeException {}
 
     /** A pair is offered only if we can exhibit a complete legal assignment that includes it. */
     private final class Completion {
-        private final Map<BitSet, Proof> checked = new java.util.HashMap<>();
+        private final Map<BitSet, Boolean> checked = new java.util.HashMap<>();
 
-        Proof with(Combat combat, BitSet chosen, List<Integer> picks, int option) {
+        boolean with(Combat combat, BitSet chosen, List<Integer> picks, int option) {
             AITimeoutTracker.check();
             if (picks.size() >= 128) {
                 throw new SearchLimit();
@@ -363,27 +385,21 @@ final class CombatDraft implements DraftPreview {
             add(combat, edge);
             chosen.set(option);
             picks.add(option + 1);
-            Proof proof = checked.get(chosen);
-            if (proof == null) {
-                proof = Proof.IMPOSSIBLE;
-                if (validate(combat) == null) {
-                    proof = payment(picks).check().reason() == null ? Proof.VERIFIED : Proof.UNVERIFIED;
-                }
-                for (int offset = 1; proof != Proof.VERIFIED && offset <= edges.size(); offset++) {
+            Boolean complete = checked.get(chosen);
+            if (complete == null) {
+                complete = validate(combat) == null;
+                for (int offset = 1; !complete && offset <= edges.size(); offset++) {
                     int i = (option + offset) % edges.size();
                     if (!chosen.get(i) && canAdd(combat, edges.get(i))) {
-                        Proof next = with(combat, chosen, picks, i);
-                        if (next.ordinal() > proof.ordinal()) {
-                            proof = next;
-                        }
+                        complete = with(combat, chosen, picks, i);
                     }
                 }
-                checked.put((BitSet) chosen.clone(), proof);
+                checked.put((BitSet) chosen.clone(), complete);
             }
             picks.remove(picks.size() - 1);
             chosen.clear(option);
             remove(combat, edge);
-            return proof;
+            return complete;
         }
     }
 }

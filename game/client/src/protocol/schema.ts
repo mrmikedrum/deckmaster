@@ -59,6 +59,7 @@ export const CardSchema = v.object({
   castCost: v.optional(CastCostSchema),
   power: v.nullish(int, null),
   toughness: v.nullish(int, null),
+  combatPower: v.nullish(int, null),
   loyalty: v.nullish(int, null),
   faceDown: flag,
   sick: flag,

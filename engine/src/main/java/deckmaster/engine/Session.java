@@ -1045,6 +1045,9 @@ final class Session {
         if (card.isCreature()) {
             c.put("power", card.getNetPower());
             c.put("toughness", card.getNetToughness());
+            if (card.isInPlay()) {
+                c.put("combatPower", card.getNetCombatDamage());
+            }
             if (card.isSick()) {
                 c.put("sick", true);
             }
