@@ -1,6 +1,9 @@
+// @vitest-environment happy-dom
 // The battle focus's layout (chrome/battle-layout.ts): position says who is doing what, marks keep off the
 // printed cards, nothing of mine moves between a combat's states, and a combat pages by opponent.
 import { describe, expect, it } from "vitest";
+import { h, render } from "preact";
+import { CombatFable } from "../../src/chrome/battle";
 import { fableFights, fablePages, fableStateOf, layoutFable } from "../../src/chrome/battle-layout";
 import type { Box, FableLayout, FablePage, Pt } from "../../src/chrome/battle-layout";
 import type { BattleSide, CombatFighter, CombatFront, CombatPairing, BattleView } from "../../src/chrome/view";
@@ -306,6 +309,38 @@ describe("the battle focus's layout", () => {
     for (const c of l.cards.filter((x) => x.role === "attacker" || x.role === "blocker"))
       expect(c.box.x + c.box.w).toBeLessThanOrEqual(spell.x);
     expect(spell.x + spell.w).toBeLessThanOrEqual(ROOM.vw);
+  });
+
+  it("a spell aimed at a fighter in the wing draws a thread to its pile", () => {
+    const bear = fighter({ name: "Grizzly Bears" });
+    const v = view("Atraxa", [front("You", [pair()])], {
+      sides: [side("Atraxa", [bear]), side("You")],
+      stack: [{ id: "1", card: 900 as CardId, name: "Giant Growth", image: null, mine: false, spell: true, targets: [{ card: bear.id }] }],
+    });
+    const page = pageOf(v), layout = lay(v);
+    const pile = layout.piles.find((p) => p.key === "wing")!;
+    expect(pile.cards.map((c) => c.id)).toContain(bear.id);
+    const root = document.createElement("div");
+    render(h(CombatFable, { view: v, page, layout, room: ROOM, plates: {}, copyDice: new Map(), boardCard: undefined, send: () => {} }), root);
+    const knot = root.querySelector(".fable-thread .knot");
+    expect(knot?.getAttribute("cx")).toBe(String(pile.box.x + pile.box.w / 2));
+    expect(knot?.getAttribute("cy")).toBe(String(pile.box.y + pile.box.h * 0.42));
+    render(null, root);
+  });
+
+  it("folds a deep stack beside a wing pile while keeping the top item on screen", () => {
+    const v = view("Atraxa", [front("You", [pair()])], {
+      sides: [side("Atraxa", [fighter()]), side("You")],
+      stack: Array.from({ length: 52 }, (_, i) => ({ id: String(i), card: null, name: "Trigger", image: null, mine: false, spell: false, targets: [] })),
+    });
+    const l = lay(v);
+    expect(l.piles.some((p) => p.key === "wing")).toBe(true);
+    expect(l.stack).toHaveLength(52);
+    expect(l.stack[0]!.spell.id).toBe("0");
+    const boxes = l.stack.map(({ box }) => box);
+    expect(boxes[0]!.y + boxes[0]!.h).toBeLessThanOrEqual(ROOM.vh);
+    expect(boxes[0]!.y - boxes[1]!.y).toBeLessThan(12);
+    expect(boxes[0]!.y).toBeGreaterThan(boxes.at(-1)!.y);
   });
 
   it("identical unblocked tokens share a face and a count once the fight is crowded, and all of it fits one screen", () => {

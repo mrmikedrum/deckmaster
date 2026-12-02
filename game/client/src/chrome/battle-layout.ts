@@ -449,8 +449,8 @@ export function layoutFable(view: BattleView, page: FablePage, room: FableRoom):
     const n = view.stack.length;
     const limit = compact ? wingTop + pileW * RATIO + 24 * u : 112 * u;
     const top = Math.max(limit, bottom - h - 80 * u);
-    const step = Math.min(26 * u, Math.max(compact ? 12 * u : 0, (top - limit) / Math.max(n - 1, 1)));
-    const y0 = Math.max(limit, top - (n - 1) * step);
+    const step = Math.min(26 * u, (top - limit) / Math.max(n - 1, 1));
+    const y0 = top - (n - 1) * step;
     // (top first: the top stands in front, lowest, the ones under it showing their heads above)
     return view.stack.map((spell, i) => ({ spell, box: { x: wingX, y: y0 + (n - 1 - i) * step, w, h } }));
   };

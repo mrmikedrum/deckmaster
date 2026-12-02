@@ -5,7 +5,7 @@
 import type { JSX } from "preact";
 import { render } from "preact";
 import { pileCopies } from "./battle-layout";
-import type { BattlePile, FableCard, FableLayout, FablePage, FableRoom, Pt, Strike } from "./battle-layout";
+import type { BattlePile, Box, FableCard, FableLayout, FablePage, FableRoom, Pt, Strike } from "./battle-layout";
 import { MarkDefs, Marks } from "./battle-marks";
 import { CardPrint, Pile } from "./card-print";
 import { Icon } from "./plates";
@@ -114,7 +114,9 @@ export function CombatFable({
   // One shape per attacker.
   const groups = new Map<string, Strike[]>();
   for (const s of layout.strikes) groups.set(s.group, [...(groups.get(s.group) ?? []), s]);
-  const boxOf = new Map(layout.cards.map((c) => [c.id as number, c.box]));
+  const boxOf = new Map<number, Box>();
+  for (const { cards, box } of layout.piles) for (const c of cards) boxOf.set(c.id, box);
+  for (const { copies, box } of layout.cards) for (const c of copies) boxOf.set(c.id, box);
   const centre = (id: number): Pt | null => {
     const b = boxOf.get(id);
     return b ? { x: b.x + b.w / 2, y: b.y + b.h * 0.42 } : null;

@@ -116,15 +116,14 @@ export function resolve(g: Gesture, d: Decision, f: Facts, draft: Draft, reach: 
     if (alone.every((r) => JSON.stringify(r) === JSON.stringify(alone[0]))) continue;
     const meant = at.ids.filter((_, i) => meaningful(alone[i]!, draft));
     if (!meant.length) continue;
-    const print = at.group.startsWith("sheet:");
-    // A board well may take the next free source. Prints distinguish copies already picked and how they were used.
-    const sel = print ? draft.sel : undefined;
+    const spread = at.group.startsWith("sheet:");
+    const sel = spread ? draft.sel : undefined;
     const one = standing(d, f, meant[0]!, sel), name = f.cards[meant[0]!]?.name;
     const twins = meant.every((m) => standing(d, f, m, sel) === one) && at.ids.every((m) => meant.includes(m) || f.cards[m]?.name === name);
     const same = (k: number): boolean => canonical(run({ ...ends, [end]: { ...at, ids: [...at.ids.slice(k), ...at.ids.slice(0, k)] } }), d, f, at.ids) === canonical(run(ends), d, f, at.ids);
     if (!twins || !at.ids.every((_, k) => k === 0 || same(k))) {
-      // A print already belongs to an open set. Only a table group can open another chooser.
-      if (print) return { r: { toast: "These copies need different choices" } };
+      // A spread's stack is already on a sheet and cannot open another chooser.
+      if (spread) return { r: { toast: "These copies need different choices" } };
       const cards = Object.values(ends).flatMap((e) => e.ids);
       return { r: { choose: at.group, pending: { gesture: g, end, group: at.group, members: at.ids, where: Object.fromEntries(cards.map((c) => [c, whereOf(f, c)])) } } };
     }
@@ -146,13 +145,7 @@ export const still = (p: Pending, f: Facts): boolean => Object.entries(p.where).
  * since ("stale": refused), or another card altogether ("other": an ordinary tap).
  */
 export function completed(p: Pending, target: Target, members: readonly CardId[] | undefined): { done: Gesture } | "stale" | "other" {
-  if ("card" in target) {
-    if (members?.includes(target.card)) return { done: withEnd(p.gesture, p.end, p.gesture.a === "tap" ? target : { card: target.card }) };
-    return p.members.includes(target.card) ? "stale" : "other";
-  }
-  if (!("group" in target) || target.chooser !== p.rev) return "other";
-  const first = target.members[0];
-  if (first === undefined || !target.members.every((id) => members?.includes(id))) return "stale";
-  // A drag already asked which one card it meant. A tap uses the same next-copy rule as the board.
-  return { done: withEnd(p.gesture, p.end, p.gesture.a === "tap" ? target : { card: first }) };
+  if (!("card" in target)) return "other";
+  if (members?.includes(target.card)) return { done: withEnd(p.gesture, p.end, { card: target.card }) };
+  return p.members.includes(target.card) ? "stale" : "other";
 }

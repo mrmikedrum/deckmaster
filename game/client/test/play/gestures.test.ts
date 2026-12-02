@@ -336,7 +336,7 @@ const bears = (f: (mine: Wire[], v: Raw) => void) =>
 const bearsAttack = (refs: { card: number; to: string | number }[]) =>
   withDecision(PAY011, { kind: "attack", prompt: "attackers", options: refs.map((r) => `${r.card} -> ${r.to}`), refs, min: 0, max: refs.length }, edit011(() => {}));
 
-it("a set print that cannot resolve reports why without asking for another chooser", () => {
+it("a spread stack that cannot resolve reports why without asking for another chooser", () => {
   const t = new Table();
   t.open(bears((mine) => { card011(mine, 818).owner = "Dack"; }));
   const hits = hitsFor(t.model, [[817, 818]], 2);

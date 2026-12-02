@@ -68,8 +68,8 @@ export type Event =
 /** What a gesture landed on. A group carries its members as drawn: if they changed since, the act is dropped. */
 export type Target =
   /** `chooser`: the card was chosen in the chooser of that revision (`Controls.choosing.rev`): refused once it is gone. */
-  | { readonly card: CardId; readonly chooser?: number; readonly takeBack?: true }
-  | { readonly group: HitGroupId; readonly members: readonly CardId[]; readonly chooser?: number }
+  | { readonly card: CardId; readonly chooser?: number }
+  | { readonly group: HitGroupId; readonly members: readonly CardId[] }
   | { readonly seat: SeatId }
   | { readonly nothing: true };
 

@@ -416,8 +416,7 @@ function bridgeWorking(tx: Tx, at: Ms): void {
 export const settlingOf = (s: AppState): boolean => s.settling || s.changes.sets.some((set) => set.changes.some((c) => c.t === "moved"));
 
 /**
- * Recomputes the plan when its inputs changed and gives play the new hit groups: the plan's, and the stacks of copies on
- * the sheet up (`from`: the state play last heard of, when the focus has just changed).
+ * Recomputes the plan and gives play the new hit groups (`from`: the state play last heard of).
  */
 function plan(tx: Tx, at: Ms, from: AppState = tx.s): void {
   const before = playHits(from);
@@ -430,13 +429,14 @@ function plan(tx: Tx, at: Ms, from: AppState = tx.s): void {
 }
 
 /**
- * What a tap can reach, for play: the plan's groups, and on a sheet up each stack of copies as a group of its own
- * ("sheet:<top>", the scene's pick), so a tap on one resolves as a tap on any table pile does (play's twins rule).
+ * The plan's hit groups plus the copy stacks the scene picks on a seat spread. Card-set prints dispatch a card ID.
  */
 export function playHits(s: AppState): HitGroups | null {
   const p = s.plan;
   if (!p) return null;
-  const on = sheetFocusOf(tableTop(s.focus)), sh = on && s.model ? sheetOf(s.model, p, on.focus, on.page) : null;
+  const on = sheetFocusOf(tableTop(s.focus));
+  if (on?.focus.kind !== "spread" || !s.model) return p.hits;
+  const sh = sheetOf(s.model, p, on.focus, on.page);
   const stacks: HitGroup[] = (sh?.targets ?? []).flatMap((t) =>
     t.members.length > 1 ? [{ id: `sheet:${t.members[0]}`, kind: "pile" as const, seat: sh!.seat, members: [...t.members], quad: t.region, order: 1e6 }] : [],
   );
@@ -673,12 +673,10 @@ function input(s: AppState, m: InputMsg): Step {
           inspect(tx, card);
           return done(tx);
         }
-        const chosen = s.plan.decision.pileSelected?.has(card);
+        // Grouping separates picked and free cards. The print chooses only the member, and play handles its tap.
+        const member = s.plan.decision.pileSelected?.has(card) ? print.cards.at(-1)! : print.cards[0]!;
         const revision = chooser === undefined ? {} : { chooser };
-        const on: play.Target = print.cards.length === 1 ? { card, ...revision }
-          : chosen ? { card: print.cards.at(-1)!, takeBack: true, ...revision }
-          : { group: `sheet:${card}`, members: print.cards, ...revision };
-        act = { a: "tap", on };
+        act = { a: "tap", on: { card: member, ...revision } };
       } else if (layer?.layer === "sift") {
         // A tap outside a set puts it back without reaching play.
         if (act.a === "tap" && topKey(s.focus) === s.drawn.top) tx.s = { ...s, focus: close(s.focus, "sift") };

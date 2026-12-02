@@ -54,6 +54,23 @@ const tapPrint = (r: Rig, id: number): void => {
   r.send({ a: "tap", set: sift.group, on: { card: print.card.id, ...chooser } });
   r.frame((r.now += 10));
 };
+
+/** Compare a print with the direct card action, starting at the same stop and chooser revision. */
+function expectPrintTap(r: Rig, print: number, member: number): void {
+  const chooser = r.commits.at(-1)!.view.sift!.chooser;
+  const direct = play.step(r.state.play, {
+    t: "act", stop: r.state.session.stop, stamp: { at: r.now, commit: r.state.commit },
+    act: { a: "tap", on: { card: member as CardId, ...(chooser === null ? {} : { chooser }) } },
+  });
+  const sent = r.transport.answers.length;
+  tapPrint(r, print);
+  expect(play.present(r.state.play)).toEqual(play.present(direct.state));
+  expect(r.transport.answers.slice(sent).map((a) => a.body)).toEqual(direct.effects.flatMap((e) => e.kind === "send" ? [e.body] : []));
+  const inspected = direct.effects.find((e) => e.kind === "inspect");
+  expect(r.commits.at(-1)!.view.inspector?.card ?? null).toBe(
+    inspected?.kind === "inspect" ? inspected.card : direct.effects.some((e) => e.kind === "unclaimed") ? member : null,
+  );
+}
 /** My graveyard (or exile) opened as the nameplate's focus opens it: it is not on the table. */
 const myZone = (r: Rig, zone: "graveyard" | "exile" = "graveyard"): { id: string; members: readonly CardId[] } => {
   r.inputs.push({ t: "zone", stamp: { at: r.now, commit: r.state.commit }, seat: String(seatId("You")), zone });
@@ -161,7 +178,7 @@ describe("a tap opens the table's layers", () => {
     Object.assign(e.decision as Json, { options: ["Pass", "Cast Lightning Bolt"], refs: [{}, { card: 90, spell: true }] });
     const r = started(e);
     myZone(r);
-    tapPrint(r, 90);
+    expectPrintTap(r, 90, 90);
     r.send({ a: "pick", card: 90 as CardId, option: 2 });
     r.frame((r.now += 10));
     expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [2] }]);
@@ -293,7 +310,7 @@ describe("a chooser for a gesture", () => {
     expect(sift.cards.map((c) => c.label)).toEqual(["Island ×4", "Island, owned by Atraxa"]);
     const copies = sift.prints![0]!;
     expect(copies.members).toHaveLength(4);
-    tapPrint(r, copies.card.id);
+    expectPrintTap(r, copies.card.id, 10);
     expect(choosing(r)).toBeNull();
     r.send({ a: "press", button: "pay" });
     r.frame((r.now += 10));
@@ -308,7 +325,7 @@ describe("a chooser for a gesture", () => {
     const prints = () => r.commits.at(-1)!.view.sift!.prints!;
     const pick = (id: number) => tapPrint(r, id);
     const picked = () => [...play.present(r.state.play).board.marks.cards].filter(([, m]) => m === "selected").map(([id]) => id);
-    pick(10);
+    expectPrintTap(r, 10, 10);
     expect(picked()).toEqual([10]);
     tap(r, g);
     expect(prints().find((p) => p.card.mark === "selected")?.members).toEqual([10]);
@@ -318,7 +335,7 @@ describe("a chooser for a gesture", () => {
     tap(r, g);
     expect(layers(r)).toEqual([["sift", g.id]]);
     expect(prints().find((p) => p.card.mark === "selected")?.members).toEqual([10, 11]);
-    pick(10);
+    expectPrintTap(r, 10, 11);
     expect(picked()).toEqual([10]);
     pick(10);
     expect(picked()).toEqual([]);
@@ -334,7 +351,7 @@ describe("a chooser for a gesture", () => {
     expect(play.present(r.state.play).board.marks.cards.get(14 as CardId)).toBe("selected");
     tap(r, g);
     expect(r.commits.at(-1)!.view.sift?.prints?.find((p) => p.card.id === 10)?.members).toEqual([10, 11, 12, 13]);
-    tapPrint(r, 10);
+    expectPrintTap(r, 10, 10);
     expect(play.present(r.state.play).board.marks.cards.get(10 as CardId)).toBe("selected");
     expect(r.commits.at(-1)!.view.inspector).toBeNull();
     if (r.commits.at(-1)!.view.sift) {
@@ -343,6 +360,29 @@ describe("a chooser for a gesture", () => {
     }
     r.send({ a: "press", button: "done" });
     r.frame((r.now += 10));
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [1] }]);
+  });
+
+  it.each(["targets", "choose"])("%s: a free print at the multi-pick limit behaves like a direct tap", (kind) => {
+    const { r, g } = opened(paying(1, {
+      id: 1, kind, turn: "main", prompt: "Choose two lands", repeat: false,
+      options: Array.from({ length: 5 }, () => "Island"), refs: Array.from({ length: 5 }, (_, i) => ({ card: 10 + i })), min: 2, max: 2,
+    }));
+    tapPrint(r, 14);
+    r.send({ a: "tap", on: { card: 13 as CardId } });
+    r.frame((r.now += 10));
+    tap(r, g);
+    expect(r.commits.at(-1)!.view.sift?.prints?.find((p) => p.card.id === 10)?.members).toEqual([10, 11, 12]);
+    expectPrintTap(r, 10, 10);
+    expect(r.commits.at(-1)!.view.inspector).toBeNull();
+  });
+
+  it.each(["targets", "choose"])("%s: an unselected print sends the same mandatory single pick as a card", (kind) => {
+    const { r } = opened(paying(1, {
+      id: 1, kind, turn: "main", prompt: "Choose one land", repeat: false,
+      options: Array.from({ length: 5 }, () => "Island"), refs: Array.from({ length: 5 }, (_, i) => ({ card: 10 + i })), min: 1, max: 1,
+    }));
+    expectPrintTap(r, 10, 10);
     expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [1] }]);
   });
 
@@ -387,11 +427,9 @@ describe("a chooser for a gesture", () => {
     tap(r, zone);
     const selected = () => r.commits.at(-1)!.view.sift!.prints?.filter((p) => p.card.mark === "selected").map((p) => p.members);
     expect(selected()).toEqual(second === 4 ? [[10], [11]] : [[10, 11]]);
-    tapPrint(r, 11);
-    if (second === 4) {
-      expect(play.present(r.state.play).controls.sheet?.items.map((i) => i.option)).toEqual([3, 4]);
-      act({ a: "press", button: "takeBack" });
-    } else expect(play.present(r.state.play).controls.sheet).toBeNull();
+    expectPrintTap(r, 11, 11);
+    expect(play.present(r.state.play).controls.sheet?.items.map((i) => i.option)).toEqual([3, 4]);
+    act({ a: "press", button: "takeBack" });
     if (r.commits.at(-1)!.view.sift) {
       r.inputs.push({ t: "dismiss", stamp: { at: r.now, commit: r.state.commit } });
       r.frame((r.now += 10));
@@ -432,7 +470,7 @@ describe("a chooser for a gesture", () => {
     const g = groups(r).find((g) => [20, 21, 22, 23].every((id) => g.members.includes(id as CardId)))!;
     tap(r, g);
     expect(r.commits.at(-1)!.view.sift?.prints?.filter((p) => p.card.name === "Grizzly Bears").map((p) => p.members)).toEqual([[20, 22, 23], [21]]);
-    tapPrint(r, 21);
+    expectPrintTap(r, 21, 21);
     expect(r.commits.at(-1)!.view.inspector?.card).toBe(21);
   });
 
@@ -446,10 +484,43 @@ describe("a chooser for a gesture", () => {
     tap(r, g);
     const prints = () => r.commits.at(-1)!.view.sift!.prints!;
     expect(prints().find((p) => p.members.length === 3)?.members).toEqual([20, 22, 23]);
-    tapPrint(r, 20);
+    expectPrintTap(r, 20, 23);
     expect(held()).toEqual([20, 21, 22]);
     if (!r.commits.at(-1)!.view.sift) tap(r, g);
     expect(prints().find((p) => p.members.length === 2 && p.card.mark === "selected")?.members).toEqual([20, 22]);
+  });
+
+  it("block: an unselected print handles the same blocker tap as the card", () => {
+    const e = bears(1, [20, 21, 22]);
+    const players = (e.view as { players: Json[] }).players;
+    players[1]!.battlefield = [{ id: 90, name: "Raider", owner: "Atraxa", controller: "Atraxa", type: "Creature - Soldier", power: 2, toughness: 2 }];
+    e.decision = { id: 1, kind: "block", turn: "combat", prompt: "Blockers", repeat: false,
+      options: Array.from({ length: 3 }, () => "Block Raider"), refs: [20, 21, 22].map((card) => ({ card, blocks: 90 })), min: 0, max: 3 };
+    const r = started(e);
+    const g = groups(r).find((g) => [20, 21, 22].every((id) => g.members.includes(id as CardId)))!;
+    tap(r, g);
+    expect(r.commits.at(-1)!.view.sift?.prints?.find((p) => p.card.id === 20)?.members).toEqual([20, 22]);
+    expectPrintTap(r, 20, 20);
+  });
+
+  it("a print of two picked repeatable mana sources activates the selected member again", () => {
+    const e = bears(1, [20, 21, 22]);
+    const field = (e.view as { players: Json[] }).players[0]!.battlefield as Json[];
+    for (const c of field.slice(0, 3)) c.name = "Workhorse";
+    e.decision = { id: 1, kind: "pay", turn: "main", prompt: "Pay {3}", repeat: true, min: 0, max: 3,
+      options: ["Workhorse (C)", "Workhorse (C)", "Workhorse (C)"], refs: [20, 22, 21].map((card) => ({ card, repeats: true })) };
+    const r = started(e);
+    for (const card of [20, 22] as CardId[]) {
+      r.send({ a: "tap", on: { card } });
+      r.frame((r.now += 10));
+    }
+    const g = groups(r).find((g) => [20, 21, 22].every((id) => g.members.includes(id as CardId)))!;
+    tap(r, g);
+    expect(r.commits.at(-1)!.view.sift?.prints?.find((p) => p.card.id === 20)?.members).toEqual([20, 22]);
+    expectPrintTap(r, 20, 22);
+    r.send({ a: "press", button: "pay" });
+    r.frame((r.now += 10));
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [1, 2, 2] }]);
   });
 
   it("a tap on a card in the chooser, let go after a snapshot removed that card, is refused: nothing attacks", () => {
