@@ -117,7 +117,6 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   const planAt = (): boolean => battleAt()?.hasAttribute("data-battle-plan") ?? false;
   const cardSetAt = (): string | null => ports.ui.querySelector("[data-card-set]:not([inert] *)")?.getAttribute("data-card-set") ?? null;
   const faceAt = (x: number, y: number): HTMLElement | undefined => {
-    if (planAt()) return undefined;
     const scope = battleAt();
     // The later face is painted over the earlier face, including while they move.
     return Array.from(scope?.querySelectorAll<HTMLElement>("[data-combat-card]:not(.fable-drag)") ?? [])
@@ -210,7 +209,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
         return;
       }
       case "dragStart": {
-        if (!g.on || g.on.stop === null || !drawn.combatChoice) return;
+        if (!g.on || planAt() || g.on.stop === null || !drawn.combatChoice) return;
         if (!g.on.face) {
           // A creature of mine dragged while I declare attackers: no card is carried, its arc is guided to the target.
           const cards = g.on.group?.members.filter((card) => drawn.attackers.has(card)) ?? [];
@@ -252,7 +251,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
         endDrag();
         // The drop's target is what is under it now (a seat's nameplate, which is chrome, or the table); its source,
         // stop and commit are the press's.
-        if (g.on?.group) {
+        if (g.on?.group && !planAt()) {
           const { hit, seat } = landing(g.x, g.y);
           if (seat === null && !hit && (planAt() || cardSetAt())) return;
           act({ a: "drag", from: targetOf(g.on.group), onto: seat === null ? targetOf(hit) : { seat } }, g.at, g.on);
@@ -261,7 +260,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
       case "hold": {
         // A long press on a card or pile, or on a seat's page: the zoom's trial composes the camera on it (the app
         // ignores it otherwise).
-        if (!g.on || g.on.cardSet) return;
+        if (!g.on || g.on.cardSet || planAt()) return;
         const seat = g.on.group ? null : seatAt(g.x, g.y);
         const to = g.on.group ? { group: g.on.group.id } : seat !== null ? { seat } : null;
         if (to) ports.emit({ t: "zoom", stamp: { at: g.at, commit: g.on.commit }, to });

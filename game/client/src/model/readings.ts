@@ -20,6 +20,12 @@ export function cardState(m: TableModel, c: Card, seen: ReadonlySet<CardId> = ne
   return JSON.stringify([canon(rest), dressed.sort()]);
 }
 
+/** Card-set identity includes the full decoded card, attachments and roles in the current view. */
+export function cardSetState(m: TableModel, c: Card): string {
+  const view = Object.fromEntries(Object.entries(m.cardViews.get(c.id) ?? c).filter(([key]) => key !== "id"));
+  return JSON.stringify([canon(view), cardState(m, c), m.attachments(c.id), m.cardRelations.get(c.id)]);
+}
+
 /** Plain data with its keys in order, so equal data reads equal. */
 const canon = (v: unknown): unknown =>
   Array.isArray(v) ? v.map(canon) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, canon(x)])) : v;

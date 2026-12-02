@@ -74,7 +74,7 @@ export type Target =
   | { readonly nothing: true };
 
 export type Act =
-  | { readonly a: "tap"; readonly on: Target; readonly set?: string }
+  | { readonly a: "tap"; readonly on: Target }
   | { readonly a: "drag"; readonly from: Target; readonly onto: Target }
   /**
    * A hand card let go in play mode; `dy` is how far it moved (negative is up); `overTable`: let go over the table (on

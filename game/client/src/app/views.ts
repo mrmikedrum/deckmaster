@@ -9,7 +9,7 @@ import type { Card, TableModel } from "../model";
 import * as play from "../play";
 import type { Carried } from "../play";
 import type { FocusTop, HighlightRequest, HighlightTone, MomentView, SceneFrame, SceneReport } from "../scene/stage/types";
-import { focusTopOf, isOpen, sheetFocusOf, tableTop } from "./focus";
+import { focusTopOf, isOpen, readOnlyPlan, sheetFocusOf, tableTop } from "./focus";
 import { feedWidthOf, platesOf, seatFocusOf } from "./seats";
 import { chipViewsOf, handSheetOf, inspectorOf, menuOf, mulliganOf, siftViewOf, stackRowsOf } from "./layers";
 import { sceneHas } from "./moments";
@@ -191,7 +191,7 @@ export function chromeView(s: AppState, scene: SceneReport | null = null, measur
     waiting: model ? null : waitingLine(s),
     layers: f.layers.map((e) => ({ layer: e.layer, restore: e.restore })),
     chips: chipViewsOf(f, model),
-    inspector: model && inspected !== null ? inspectorOf(model, inspected, sheet?.focus.kind === "pile" && sheet.focus.battle?.readOnly ? [] : controls.cardActions.get(inspected) ?? []) : null,
+    inspector: model && inspected !== null ? inspectorOf(model, inspected, readOnlyPlan(table) ? [] : controls.cardActions.get(inspected) ?? []) : null,
     mulligan: model && isOpen(f, "mulligan") ? mulliganOf(model, controls) : null,
     menu: isOpen(f, "menu") ? menuOf(s) : null,
     handSheet: model && isOpen(f, "hand") ? handSheetOf(model, board.marks.hand, n.fresh) : null,

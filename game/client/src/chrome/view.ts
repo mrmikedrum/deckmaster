@@ -308,6 +308,7 @@ export interface CardPrintView {
 
 export interface SetPrint {
   readonly card: CardPrintView;
+  readonly member: CardId;
   readonly box: Box;
   readonly tapped: boolean;
   readonly members: readonly CardId[];

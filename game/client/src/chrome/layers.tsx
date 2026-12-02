@@ -5,7 +5,8 @@
 // sends an act for play or an order for the app.
 import type { JSX } from "preact";
 import { PRINT_LEAN } from "../layout";
-import type { Button, Ms, PromptView } from "../play";
+import type { Act, Button, Ms, PromptView } from "../play";
+import type { CardId } from "../protocol";
 import { CardPrint } from "./card-print";
 import type { ChromePorts } from "./view";
 import { PromptButton } from "./prompt";
@@ -265,12 +266,15 @@ export function SiftBar({ view, send }: { view: SiftView; send: Send }): JSX.Ele
   );
 }
 
+export function setPrintTap(view: SiftView, member: CardId): Extract<Act, { a: "tap" }> {
+  return { a: "tap", on: view.chooser === null ? { card: member } : { card: member, chooser: view.chooser } };
+}
+
 export function CardSet({ view, send, diceImage, boardCard }: { view: SiftView; send: Send; diceImage: ChromePorts["diceImage"]; boardCard: ChromePorts["boardCard"] }): JSX.Element {
   return (
     <section class="card-set" data-card-set={view.group} aria-label={view.title} style={`--set-lean:${PRINT_LEAN}deg`}>
-      {view.prints?.map(({ card, box, tapped, members, damage, label }) => {
+      {view.prints?.map(({ card, box, tapped, members, member, damage, label }) => {
         const count = members.length;
-        const chooser = view.chooser === null ? {} : { chooser: view.chooser };
         const die = count > 1 ? diceImage?.(count) : undefined;
         return (
           <CardPrint key={card.id} card={card} box={box} role="set-print" origin={boardCard?.(card.id)} tapped={tapped}>
@@ -278,7 +282,7 @@ export function CardSet({ view, send, diceImage, boardCard }: { view: SiftView; 
             {count > 1 ? <span class={die ? "copy-die" : "copy-count"} aria-hidden="true">{die ? <img src={die} alt="" /> : `×${count}`}</span> : null}
             {damage ? <span class="hit"><b aria-label={`${damage} combat damage`}>{damage}</b></span> : null}
             <button type="button" class="set-tap" data-set-card={card.id} data-fk={`sift:card:${card.id}`}
-              aria-label={label} onClick={() => send({ a: "tap", set: view.group, on: { card: card.id, ...chooser } })} />
+              aria-label={label} onClick={() => send(setPrintTap(view, member))} />
           </CardPrint>
         );
       })}

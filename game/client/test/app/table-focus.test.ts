@@ -4,7 +4,10 @@
 // longer on the table.
 import { describe, expect, it } from "vitest";
 import type { CardId } from "../../src/protocol";
-import { seatId } from "../../src/model";
+import { viewCardRelations } from "../../src/protocol";
+import { cardSetState, seatId } from "../../src/model";
+import { update } from "../../src/app/update";
+import { setPrintTap } from "../../src/chrome/layers";
 import { designUnit, sheetOf } from "../../src/layout";
 import { fableStateOf, layoutFable } from "../../src/chrome/battle-layout";
 import { bounds } from "../../src/layout/shape";
@@ -47,29 +50,30 @@ const tap = (r: Rig, g: { id: string; members: readonly CardId[] }): void => {
   r.now += 10;
 };
 const layers = (r: Rig) => r.state.focus.layers.map((e) => [e.layer, e.group ?? e.seat ?? null]);
-const tapPrint = (r: Rig, id: number): void => {
+const printTap = (r: Rig, id: number): play.Act => {
   const sift = r.commits.at(-1)!.view.sift!;
   const print = sift.prints!.find((p) => p.members.includes(id as CardId))!;
-  const chooser = sift.chooser === null ? {} : { chooser: sift.chooser };
-  r.send({ a: "tap", set: sift.group, on: { card: print.card.id, ...chooser } });
+  return setPrintTap(sift, print.member);
+};
+const tapPrint = (r: Rig, id: number): void => {
+  r.send(printTap(r, id));
   r.frame((r.now += 10));
 };
 
-/** Compare a print with the direct card action, starting at the same stop and chooser revision. */
+function expectSameTap(r: Rig, print: play.Act, member: CardId, chooser: number | null, stop = r.state.session.stop): void {
+  const msg = { t: "act" as const, stop, stamp: { at: r.now, commit: r.state.commit } };
+  const direct = update(r.state, { ...msg, act: { a: "tap", on: chooser === null ? { card: member } : { card: member, chooser } } });
+  // Replanning allocates fresh geometry closures. Compare all data, including the maps and sets they close over.
+  const data = (x: unknown) => JSON.parse(JSON.stringify(x, (_, value: unknown) =>
+    value instanceof Map ? [...value] : value instanceof Set ? [...value] : value));
+  expect(data(update(r.state, { ...msg, act: print }))).toEqual(data(direct));
+  r.send(print, stop);
+  r.frame((r.now += 10));
+}
+
+/** Compare the whole app and its effects from the same stop, focus and chooser. */
 function expectPrintTap(r: Rig, print: number, member: number): void {
-  const chooser = r.commits.at(-1)!.view.sift!.chooser;
-  const direct = play.step(r.state.play, {
-    t: "act", stop: r.state.session.stop, stamp: { at: r.now, commit: r.state.commit },
-    act: { a: "tap", on: { card: member as CardId, ...(chooser === null ? {} : { chooser }) } },
-  });
-  const sent = r.transport.answers.length;
-  tapPrint(r, print);
-  expect(play.present(r.state.play)).toEqual(play.present(direct.state));
-  expect(r.transport.answers.slice(sent).map((a) => a.body)).toEqual(direct.effects.flatMap((e) => e.kind === "send" ? [e.body] : []));
-  const inspected = direct.effects.find((e) => e.kind === "inspect");
-  expect(r.commits.at(-1)!.view.inspector?.card ?? null).toBe(
-    inspected?.kind === "inspect" ? inspected.card : direct.effects.some((e) => e.kind === "unclaimed") ? member : null,
-  );
+  expectSameTap(r, printTap(r, print), member as CardId, r.commits.at(-1)!.view.sift!.chooser);
 }
 /** My graveyard (or exile) opened as the nameplate's focus opens it: it is not on the table. */
 const myZone = (r: Rig, zone: "graveyard" | "exile" = "graveyard"): { id: string; members: readonly CardId[] } => {
@@ -394,6 +398,34 @@ describe("a chooser for a gesture", () => {
     expect(r.commits.at(-1)!.view.sift!.prints?.map((p) => p.members)).toEqual([[10, 12, 13], [11], [14]]);
   });
 
+  it("a threatened Island stays independently selectable in a pile of response targets", () => {
+    const e = paying(1, {
+      id: 1, kind: "targets", turn: "main", prompt: "Return target land to hand", repeat: false, min: 1, max: 1,
+      options: Array.from({ length: 5 }, () => "Island"), refs: [10, 11, 12, 13, 14].map((card) => ({ card })),
+    });
+    (e.view as Json).stack = [{ ...spell(1), spell: false, text: "Strip Mine", targets: [11] }];
+    const { r } = opened(e);
+    expect(r.commits.at(-1)!.view.sift?.prints?.find((p) => p.card.id === 11)?.members).toEqual([11]);
+    const m = r.state.model!, threatened = m.cards.get(11 as CardId)!;
+    const wire = r.state.session.snap!.view!;
+    const extended = { ...wire.stack[0]!, newPublicProperty: { marker: true } };
+    const cardRelations = viewCardRelations({ ...wire, stack: [extended] });
+    expect(cardSetState({ ...m, cardRelations }, threatened)).not.toBe(cardSetState(m, threatened));
+    expectPrintTap(r, 11, 11);
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [2] }]);
+  });
+
+  it("includes a new decoded card-view property without a layout change", () => {
+    const r = started(board({ v: 1 }));
+    const m = r.state.model!;
+    const ten = m.cards.get(10 as CardId)!, eleven = m.cards.get(11 as CardId)!;
+    expect(cardSetState(m, ten)).toBe(cardSetState(m, eleven));
+    const cardViews = new Map(m.cardViews);
+    const extended = { ...cardViews.get(eleven.id)!, newPublicProperty: { marker: true } };
+    cardViews.set(eleven.id, extended);
+    expect(cardSetState({ ...m, cardViews }, eleven)).not.toBe(cardSetState(m, ten));
+  });
+
   it.each([false, true])("mana menus in different order (%s) retain an actionable print", (reversed) => {
     const e = board({ v: 1, islands: 3 }) as { view: { players: Json[] }; decision: Json };
     (e.view.players[0]!.battlefield as Json[])[2]!.owner = "Atraxa";
@@ -523,20 +555,23 @@ describe("a chooser for a gesture", () => {
     expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [1, 2, 2] }]);
   });
 
-  it("a tap on a card in the chooser, let go after a snapshot removed that card, is refused: nothing attacks", () => {
+  it.each([false, true])("a stale chooser tap after removal (new stop %s) gives the same feedback as a direct tap", (newStop) => {
     const r = started(bears(1));
     const g = groups(r).find((x) => x.members.includes(20 as CardId))!;
     r.send({ a: "drag", from: { group: g.id, members: g.members }, onto: { seat: seatId("Dack") } });
     r.frame((r.now += 10));
     // the tap on Bear 21 goes down in the sift: its stop and chooser are those on screen now
     const c = play.present(r.state.play).controls, stop = c.stop, rev = c.choosing!.rev;
-    // the same decision, Bear 21 gone, arrives before the tap is let go
-    r.transport.push(bears(2, [20]));
+    const captured = printTap(r, 21);
+    // Bear 21 is gone when the tap is let go.
+    const next = bears(2, [20]);
+    if (newStop) (next.decision as Json).id = 2;
+    r.transport.push(next);
     r.frame((r.now += 10));
     r.frame((r.now += 1300));
     expect(choosing(r)).toBeNull();
-    r.send({ a: "tap", on: { card: 21 as CardId, chooser: rev } }, stop);
-    r.frame((r.now += 10));
+    expectSameTap(r, captured, 21 as CardId, rev, stop);
+    expect(r.commits.at(-1)!.view.toast).toBe("That choice has gone: choose again");
     expect(play.present(r.state.play).board.combat).toBeNull();
     // and without the chooser's word, a card no longer on the table is no candidate either
     r.send({ a: "tap", on: { card: 21 as CardId } }, stop);
@@ -706,6 +741,65 @@ describe("the clash, a table layer", () => {
     tap(r, plate);
     expect(play.present(r.state.play).board.combat?.attacks.map((a) => a.attacker)).toEqual([30]);
     expect(r.commits.at(-1)!.view.sift).toBeNull();
+  });
+
+  it("a Plan overflow print and a direct Plan face both inspect without drafting", () => {
+    const e = declaring(1);
+    const theirs = (e.view as { players: Json[] }).players[1]!;
+    theirs.battlefield = Array.from({ length: 12 }, (_, i) => creature(200 + i, `Guard ${i}`, "Atraxa"));
+    const r = started(e);
+    r.send({ a: "drag", from: { card: 30 as CardId }, onto: { seat: seatId("Atraxa") } });
+    r.frame((r.now += 10));
+    r.send({ a: "press", button: "plan" });
+    r.frame((r.now += 10));
+    r.send({ a: "tap", on: { card: 30 as CardId } });
+    r.frame((r.now += 10));
+    expect(r.commits.at(-1)!.view.inspector?.card).toBe(30);
+    r.inputs.push({ t: "dismiss", stamp: { at: r.now, commit: r.state.commit } });
+    r.frame((r.now += 10));
+    openBattlePile(r, "theirs");
+    const card = r.commits.at(-1)!.view.sift!.prints![0]!.member;
+    expectPrintTap(r, card, card);
+    expect(r.commits.at(-1)!.view.inspector?.card).toBe(card);
+    expect(r.transport.answers).toEqual([]);
+  });
+
+  function crowdedBlocks(): Rig {
+    const attackers = Array.from({ length: 12 }, (_, i) => 200 + i);
+    const e = fight({ v: 1, at: "You", attackers });
+    const [mine, theirs] = (e.view as { players: Json[] }).players;
+    mine!.battlefield = attackers.map((_, i) => creature(300 + i, `Guard ${i}`, "You"));
+    theirs!.battlefield = attackers.map((id, i) => creature(id, `Raider ${i}`, "Atraxa"));
+    const refs = attackers.map((blocks, i) => ({ card: 300 + i, blocks }));
+    // The extra choice lets the player hold Guard 0 before choosing an attacker.
+    refs.push({ card: 300, blocks: 211 });
+    e.decision = { id: 7, kind: "block", turn: "combat", prompt: "Blockers", repeat: false, options: refs.map(() => "Block"), refs, min: 0, max: refs.length };
+    return started(e);
+  }
+
+  it("a printed attacker completes a held block just like the direct card tap", () => {
+    const r = crowdedBlocks();
+    r.send({ a: "tap", on: { card: 300 as CardId } });
+    r.frame((r.now += 10));
+    openBattlePile(r, "theirs");
+    expectPrintTap(r, 211, 211);
+    expect(play.present(r.state.play).board.combat?.blocks).toContainEqual({ attacker: 211, blocker: 300 });
+  });
+
+  it("a printed assigned blocker handles its direct card tap", () => {
+    const r = crowdedBlocks();
+    for (let i = 1; i < 12; i++) {
+      r.send({ a: "tap", on: { card: (300 + i) as CardId } });
+      r.frame((r.now += 10));
+    }
+    const overflow = battlePile(r, "mine")!;
+    const card = overflow.cards[0]!.id;
+    expect(play.present(r.state.play).board.combat?.blocks.some((b) => b.blocker === card)).toBe(true);
+    const { page } = layoutOf(r);
+    r.inputs.push({ t: "battlePile", stamp: { at: r.now, commit: r.state.commit }, key: "mine", seat: "You", page });
+    r.frame((r.now += 10));
+    expectPrintTap(r, card, card);
+    expect(play.present(r.state.play).board.combat?.blocks.some((b) => b.blocker === card)).toBe(false);
   });
 
   it("declaring attackers stays on the board: no focus, the picks drawn there", () => {

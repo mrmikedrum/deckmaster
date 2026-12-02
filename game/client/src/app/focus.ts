@@ -41,6 +41,10 @@ export interface FocusEntry {
   readonly plan?: boolean;
 }
 
+/** A Plan and a set opened from it allow inspection only. */
+export const readOnlyPlan = (entry: FocusEntry | null): boolean =>
+  entry?.battleSet?.readOnly === true || (entry?.layer === "clash" && entry.plan === true);
+
 export interface FocusState {
   /** Open layers, bottom first: the last is the top. */
   readonly layers: readonly FocusEntry[];

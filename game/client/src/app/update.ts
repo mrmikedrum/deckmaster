@@ -28,7 +28,7 @@ import { cancelDeadline, cancelOwned, dueBy, isLive, setDeadline } from "./deadl
 import type { Effect } from "./effects";
 import { effectFault, ingestFault, ingestOk, logEntry } from "./faults";
 import { combatSightOf } from "./combat";
-import { close, dismiss, entry, isAside, isOpen, NO_FOCUS_STATE, open, restore, setAside, sheetFocusOf, stackKeyOf, sync, tableTop, top, topKey } from "./focus";
+import { close, dismiss, entry, isAside, isOpen, NO_FOCUS_STATE, open, readOnlyPlan, restore, setAside, sheetFocusOf, stackKeyOf, sync, tableTop, top, topKey } from "./focus";
 import { isDeadlineId } from "./ids";
 import { timeOf } from "./msg";
 import type { InputMsg, Msg } from "./msg";
@@ -657,27 +657,13 @@ function input(s: AppState, m: InputMsg): Step {
     return { state: s.zoom.on === null ? s : { ...s, zoom: { ...s.zoom, on: null } }, effects: [] };
   switch (m.t) {
     case "act": {
-      const layer = top(s.focus);
-      let act = m.act;
-      if (act.a === "tap" && act.set !== undefined) {
-        if (layer?.layer !== "sift" || layer.group !== act.set || !("card" in act.on) || !s.model || !s.plan) return done(tx);
-        const { card, chooser } = act.on;
-        const sheet = sheetFocusOf(layer)!;
-        if ((chooser ?? null) !== sheet.choosing) return done(tx);
-        const print = sheetOf(s.model, s.plan, sheet.focus, sheet.page)?.places.find((p) => p.top === card);
-        if (!print) {
-          notice(tx, "That card has moved: choose again", "info", at);
-          return done(tx);
-        }
-        if (layer.battleSet?.readOnly) {
-          inspect(tx, card);
-          return done(tx);
-        }
-        // Grouping separates picked and free cards. The print chooses only the member, and play handles its tap.
-        const member = s.plan.decision.pileSelected?.has(card) ? print.cards.at(-1)! : print.cards[0]!;
-        const revision = chooser === undefined ? {} : { chooser };
-        act = { a: "tap", on: { card: member, ...revision } };
-      } else if (layer?.layer === "sift") {
+      const layer = top(s.focus), act = m.act;
+      const card = act.a === "tap" && "card" in act.on ? act.on : null;
+      if (card && card.chooser === undefined && m.stop === s.session.stop && readOnlyPlan(layer)) {
+        if (s.model?.cards.has(card.card)) inspect(tx, card.card);
+        return done(tx);
+      }
+      if (!card && layer?.layer === "sift") {
         // A tap outside a set puts it back without reaching play.
         if (act.a === "tap" && topKey(s.focus) === s.drawn.top) tx.s = { ...s, focus: close(s.focus, "sift") };
         return done(tx);

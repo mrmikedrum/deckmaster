@@ -24,8 +24,12 @@ test.describe("attack", () => {
     await expect(spread.locator("[data-set-card]")).toHaveCount(1);
     await expect(spread.locator(".copy-die img")).toHaveAttribute("src", /^data:image\/png;base64,/);
     await table.page.getByRole("button", { name: "Put back" }).click();
-    // a plan is looked at: a tap on a face in it changes nothing, and the board has every pick when I go back
-    await table.page.touchscreen.tap(...Object.values(await table.page.locator(`[data-combat-card="${meloku}"]`).boundingBox().then((r) => ({ x: r.x + r.width / 2, y: r.y + 30 }))));
+    // Plan permits reading the combat face. The board keeps every pick when I go back.
+    const face = await table.page.locator(`[data-combat-card="${meloku}"]`).boundingBox();
+    await table.click({ x: face.x + face.width / 2, y: face.y + 30 });
+    await expect(table.page.locator(".inspector")).toContainText("Meloku");
+    await expect(table.page.locator(".inspector .l-actions")).toHaveCount(0);
+    await table.page.keyboard.press("Escape");
     await table.step(100);
     expect(await table.buttons()).toEqual(["Back to the board", "Attack (1)"]);
     await table.press("Back to the board");

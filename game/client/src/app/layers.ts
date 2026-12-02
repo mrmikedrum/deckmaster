@@ -207,6 +207,7 @@ export function siftViewOf(model: TableModel, plan: TablePlan, focus: SheetFocus
         box: { x, y, w, h },
         tapped: pl.turn === "notch",
         members: pl.cards,
+        member: marks.get(pl.top) === "selected" ? pl.cards.at(-1)! : pl.top,
         damage: sh.damage.get(c.id) ?? 0,
         label: [c.face.name + (pl.cards.length > 1 ? ` ×${pl.cards.length}` : ""), ...asides(model, c)].join(", "),
       };
