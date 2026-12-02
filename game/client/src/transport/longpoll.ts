@@ -135,8 +135,8 @@ export function longPollTransport(opts: LongPollOptions = {}): Transport {
     ack(epoch: number, v: number, ack: Ack) {
       if (feed.ack(epoch, v, ack)) startPoll();
     },
-    ackCombatCosts(gen, through) {
-      shownCombatCosts = `&combatGen=${gen}&combatThrough=${through}`;
+    ackCombatCosts(gen, token, through) {
+      shownCombatCosts = `&combatGen=${gen}&combatToken=${encodeURIComponent(token)}&combatThrough=${through}`;
       cancelPoll();
       startPoll();
     },

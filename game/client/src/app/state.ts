@@ -40,7 +40,7 @@ export interface SessionState {
   readonly snap: Snapshot | null;
   /** Latest declaration notice seen in this game, even when a reconnect interrupts its view. */
   readonly lastUnpaidCombatCost: number;
-  readonly combatCostToast: { readonly through: number; readonly toastId: number } | null;
+  readonly combatCostToast: { readonly through: number; readonly toastId: number; readonly token: string | null } | null;
   /** The pending decision, and the stop play adopted for it (play's `controls.stop`). */
   readonly decision: Decision | null;
   readonly stop: StopId | null;

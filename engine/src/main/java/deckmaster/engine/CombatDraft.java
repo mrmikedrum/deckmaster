@@ -40,8 +40,8 @@ final class CombatDraft implements DraftPreview {
         this.defender = defender;
         this.edges = edges;
         this.viewer = viewer;
-        reasked = defender == null && !live.getAttackers().isEmpty();
         game = live.getAttackingPlayer().getGame();
+        reasked = defender == null && game.getPhaseHandler().isRetryingAttackDeclaration();
         identity = new IEntityMap() {
             @Override public Game getGame() { return game; }
             @Override public GameObject map(GameObject object) { return object; }

@@ -257,6 +257,23 @@ def native_reask_trace(initial, addition, preview=False):
             run("end")
 
 
+def native_empty_reask_trace(preview=False):
+    with table_engine(forecasts=False), scenario(SEATS + ("Dack",)) as table:
+        table.setup({"You": ["Juggernaut"], "Opponent": ["Ghostly Prison"]})
+        who, d, _, picks = table.attack(["Juggernaut"])
+        table.answer(who, d, picks)
+        who, retry, view, _ = table.attack()
+        if preview:
+            report = table.draft(who, retry, [])
+            if not report["validationUnverified"] or "Forge will choose" not in report["reason"]:
+                raise AssertionError(report)
+        shown = view["combat"]["attackers"]
+        table.answer(who, retry, [])
+        _, _, after = table.advance(lambda _, d, v: d["kind"] == "play" and v["phase"] == "MAIN2")
+        return dict(retry=dict(shown=shown, accepted=[], offered=retry["options"]), phase=after["phase"],
+                    life={p["name"]: p["life"] for p in after["players"]})
+
+
 TAX_REASKS = {
     "pass": (["Mogg Flunkies", "Qal Sisma Behemoth"], []),
     "supplement": (["Orcish Conscripts", "Juggernaut", "Qal Sisma Behemoth"], ["Grizzly Bears"]),
@@ -525,6 +542,8 @@ class CombatWhatIfTest(unittest.TestCase):
         for case, (initial, addition) in TAX_REASKS.items():
             with self.subTest(case=case):
                 self.assertEqual(native_reask_trace(initial, addition, preview=True), traces[case])
+        with self.subTest(case="empty"):
+            self.assertEqual(native_empty_reask_trace(preview=True), traces["empty"])
 
     def test_unpaid_blocker_removal_preserves_the_other_defenders_blocks(self):
         with table_engine(forecasts=False), scenario(SEATS + ("Dack",)) as table:
@@ -579,15 +598,37 @@ class CombatWhatIfTest(unittest.TestCase):
                 table.answer(who, d, picks)
                 table.advance(lambda _, d, v: d["kind"] == "play" and v["phase"] == "MAIN2")
 
-            notices = table.run("You", "view")["view"]["unpaidCombatCosts"]
+            view = table.run("You", "view")["view"]
+            token = view["combatCostToken"]
+            notices = view["unpaidCombatCosts"]
             self.assertEqual([notice["id"] for notice in notices], list(range(1, 18)))
             self.assertIn("Fencing Ace", notices[0]["text"])
-            table.run("Opponent", "ack_unpaid_combat_costs", through=17)
+            with self.assertRaisesRegex(engine.EngineError, "different session"):
+                table.run("Opponent", "ack_unpaid_combat_costs", token=token, through=17)
             self.assertEqual(table.run("You", "view")["view"]["unpaidCombatCosts"], notices)
-            table.run("You", "ack_unpaid_combat_costs", through=1)
+            table.run("You", "ack_unpaid_combat_costs", token=token, through=1)
             self.assertEqual(table.run("You", "view")["view"]["unpaidCombatCosts"], notices[1:])
-            table.run("You", "ack_unpaid_combat_costs", through=17)
+            table.run("You", "ack_unpaid_combat_costs", token=token, through=17)
             self.assertNotIn("unpaidCombatCosts", table.run("You", "view")["view"])
+
+    def test_unpaid_combat_retry_flood_is_summarized_and_partial_acks_keep_newer_reports(self):
+        with table_engine(forecasts=False), scenario() as table:
+            table.setup({"You": ["Mogg Flunkies", "Qal Sisma Behemoth"]})
+            who, d, _, picks = table.attack(["Mogg Flunkies", "Qal Sisma Behemoth"])
+            table.answer(who, d, picks)
+            for _ in range(74):
+                who, d, _, picks = table.attack(["Qal Sisma Behemoth"])
+                table.answer(who, d, picks)
+            who, retry, view, _ = table.attack()
+            reports = view["unpaidCombatCosts"]
+            self.assertEqual(len(reports), 32)
+            self.assertEqual(reports[0]["id"], 1)
+            self.assertEqual(reports[-1], {"id": 75, "firstId": 32, "text": "44 more unpaid combat declarations."})
+            table.run(who, "ack_unpaid_combat_costs", token=view["combatCostToken"], through=32)
+            self.assertEqual(table.run(who, "view")["view"]["unpaidCombatCosts"],
+                             [{"id": 75, "firstId": 33, "text": "43 more unpaid combat declarations."}])
+            table.answer(who, retry, [])
+            table.advance(lambda _, d, v: d["kind"] == "play" and v["phase"] == "MAIN2")
 
     def test_forge_keeps_a_vigilant_attacker_that_pays_another_attackers_tax(self):
         with table_engine(forecasts=False), scenario(SEATS + ("Dack",)) as table:

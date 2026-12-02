@@ -33,7 +33,7 @@ export interface ScriptedTransport extends Transport {
   readonly newGames: readonly NewGameRequest[];
   readonly deckRequests: number;
   readonly acks: readonly { readonly v: number; readonly ack: Ack }[];
-  readonly combatCostAcks: readonly { readonly gen: number; readonly through: number }[];
+  readonly combatCostAcks: readonly { readonly gen: number; readonly token: string; readonly through: number }[];
   /** Envelopes pushed and not yet released. */
   readonly backlog: number;
 }
@@ -56,7 +56,7 @@ export function scriptedTransport(opts: ScriptedOptions): ScriptedTransport {
   const answers: SentAnswer[] = [];
   const newGames: NewGameRequest[] = [];
   const acks: { v: number; ack: Ack }[] = [];
-  const combatCostAcks: { gen: number; through: number }[] = [];
+  const combatCostAcks: { gen: number; token: string; through: number }[] = [];
   const cardRequests: (readonly string[])[] = [];
   let unanswered: { epoch: number; names: readonly string[] }[] = [];
   let running = false;
@@ -100,8 +100,8 @@ export function scriptedTransport(opts: ScriptedOptions): ScriptedTransport {
       if (!feed.ack(epoch, v, ack)) return;
       release();
     },
-    ackCombatCosts(gen, through) {
-      combatCostAcks.push({ gen, through });
+    ackCombatCosts(gen, token, through) {
+      combatCostAcks.push({ gen, token, through });
     },
     combatCostAcks,
     answer(token, epoch, body) {

@@ -69,7 +69,16 @@ final class CombatFacts {
         }
     }
 
-    record DeclarationNotice(int id, String text) {}
+    private static final int NOTICE_LIMIT = 32;
+
+    record DeclarationNotice(int id, int firstId, String text) {
+        static DeclarationNotice summary(int firstId, int id) {
+            int count = id - firstId + 1;
+            return new DeclarationNotice(id, firstId, count + " more unpaid combat declaration" + (count == 1 ? "." : "s."));
+        }
+    }
+
+    final String noticeToken = java.util.UUID.randomUUID().toString();
 
     /** What a session snapshot keeps: the combat's key, hits and recent declaration notices. */
     record Saved(String key, int ordinal, Set<Integer> declaredBlocks, Published published,
@@ -93,7 +102,12 @@ final class CombatFacts {
 
     synchronized void reportUnpaidCombatCosts(String text) {
         List<DeclarationNotice> recent = new ArrayList<>(unpaidCombatCosts);
-        recent.add(new DeclarationNotice(++noticeId, text));
+        int id = ++noticeId;
+        if (recent.size() == NOTICE_LIMIT) {
+            recent.set(NOTICE_LIMIT - 1, DeclarationNotice.summary(recent.get(NOTICE_LIMIT - 1).firstId(), id));
+        } else {
+            recent.add(new DeclarationNotice(id, id, text));
+        }
         unpaidCombatCosts = List.copyOf(recent);
     }
 
@@ -101,8 +115,13 @@ final class CombatFacts {
     synchronized void acknowledgeUnpaidCombatCosts(int through) {
         if (through > acknowledgedNotice && through <= noticeId) {
             acknowledgedNotice = through;
-            unpaidCombatCosts = unpaidCombatCosts.stream().filter(notice -> notice.id() > through).toList();
+            unpaidCombatCosts = remainingNotices(unpaidCombatCosts, through);
         }
+    }
+
+    private static List<DeclarationNotice> remainingNotices(List<DeclarationNotice> notices, int through) {
+        return notices.stream().filter(n -> n.id() > through)
+                .map(n -> n.firstId() <= through ? DeclarationNotice.summary(through + 1, n.id()) : n).toList();
     }
 
     /** The latest facts, for the view (any thread). */
@@ -183,7 +202,14 @@ final class CombatFacts {
             known.addAll(instances(game, combat));
         }
         published = saved.published();
-        unpaidCombatCosts = saved.unpaidCombatCosts().stream().filter(n -> n.id() > acknowledgedNotice).toList();
+        // Reissue pending reports with consecutive IDs so a later summary never counts abandoned reports.
+        List<DeclarationNotice> restored = new ArrayList<>();
+        for (DeclarationNotice notice : remainingNotices(saved.unpaidCombatCosts(), acknowledgedNotice)) {
+            int first = noticeId + 1;
+            noticeId += notice.id() - notice.firstId() + 1;
+            restored.add(new DeclarationNotice(noticeId, first, notice.text()));
+        }
+        unpaidCombatCosts = List.copyOf(restored);
     }
 
     /** Every damage instance this turn Forge holds where a combat's could be: on players, on what is on the battlefield,

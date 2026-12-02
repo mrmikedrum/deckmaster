@@ -70,6 +70,7 @@ describe("settling an answer", () => {
     const next = envelope({ v: 2, decision: 2, answer: { id: 1, state: "applied" } });
     next.view = {
       ...(next.view as Record<string, unknown>),
+      combatCostToken: "forge-game",
       unpaidCombatCosts: [{ id: 1, text }],
       log: Array.from({ length: 60 }, (_, i) => ({ i: i + 12, type: "COMBAT", text: "Combat advanced" })),
     };
@@ -92,6 +93,7 @@ describe("settling an answer", () => {
     const first = envelope({ v: 12, decision: 3 });
     first.view = {
       ...(first.view as Record<string, unknown>),
+      combatCostToken: "forge-game",
       unpaidCombatCosts: [{ id: 1, text: "Fencing Ace stayed home." }, { id: 2, text: "Grizzly Bears stayed home." }],
     };
     r.transport.push(first);
@@ -101,10 +103,29 @@ describe("settling an answer", () => {
     expect(r.state.session.lastUnpaidCombatCost).toBe(0);
     r.frame(20);
     expect(toast(r)).toBe("Fencing Ace stayed home.");
-    expect(r.transport.combatCostAcks).toEqual([{ gen: 1, through: 1 }]);
+    expect(r.transport.combatCostAcks).toEqual([{ gen: 1, token: "forge-game", through: 1 }]);
     r.frame(20 + NOTICE_MS);
     expect(toast(r)).toBe("Grizzly Bears stayed home.");
-    expect(r.transport.combatCostAcks).toEqual([{ gen: 1, through: 1 }, { gen: 1, through: 2 }]);
+    expect(r.transport.combatCostAcks).toEqual([{ gen: 1, token: "forge-game", through: 1 }, { gen: 1, token: "forge-game", through: 2 }]);
+  });
+
+  it("shows the first notice of a replacement Forge session with the same bridge generation", () => {
+    const r = rig();
+    r.loop.start();
+    const first = envelope({ v: 12, decision: 3 });
+    const view = first.view as Record<string, unknown>;
+    first.view = { ...view, combatCostToken: "first", unpaidCombatCosts: [{ id: 1, text: "Fencing Ace stayed home." }] };
+    r.transport.push(first);
+    r.frame(10);
+    r.transport.push({
+      ...first, v: 13,
+      view: { ...view, combatCostToken: "second", unpaidCombatCosts: [{ id: 1, text: "Grizzly Bears stayed home." }] },
+    });
+    r.frame(20);
+    expect(toast(r)).toBe("Grizzly Bears stayed home.");
+    expect(r.transport.combatCostAcks).toEqual([
+      { gen: 1, token: "first", through: 1 }, { gen: 1, token: "second", through: 1 },
+    ]);
   });
 
   it("refused: play frees the prompt and says why", () => {

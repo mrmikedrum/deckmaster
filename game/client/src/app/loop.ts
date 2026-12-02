@@ -152,7 +152,7 @@ export function createLoop(initial: AppState, ports: LoopPorts): Loop {
       const combatCost = session.combatCostToast;
       if (combatCost && session.gen !== null && combatCost.through > session.lastUnpaidCombatCost
           && narrative.toasts.at(-1)?.id === combatCost.toastId) {
-        ports.transport.ackCombatCosts(session.gen, combatCost.through);
+        if (combatCost.token !== null) ports.transport.ackCombatCosts(session.gen, combatCost.token, combatCost.through);
         state = { ...state, session: { ...session, lastUnpaidCombatCost: combatCost.through } };
       }
       state = { ...state, faults: renderOk(state.faults) };

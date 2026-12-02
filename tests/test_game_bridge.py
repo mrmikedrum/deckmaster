@@ -584,20 +584,35 @@ class CardImageTest(unittest.TestCase):
 
 
 class AnswerStatusTest(unittest.TestCase):
-    def test_combat_cost_acknowledgement_checks_generation_and_filters_stale_views(self):
-        t = table()
-        reports = [{"id": 1, "text": "Fencing Ace stayed home."}, {"id": 2, "text": "Grizzly Bears stayed home."}]
-        snapshot = dict(t.snapshot, view={"unpaidCombatCosts": reports})
-        t.show(snapshot, t.generation, "s1")
+    def test_combat_cost_acknowledgement_is_scoped_to_a_game_even_after_bridge_restart(self):
+        old, renewed = table(), table()
+        self.assertEqual(old.generation, renewed.generation)
+        self.assertEqual(old.session, renewed.session)
+        old.show(dict(old.snapshot, view={"combatCostToken": "old",
+                                          "unpaidCombatCosts": [{"id": 1, "text": "Fencing Ace stayed home."}]}),
+                 old.generation, "s1")
+        reports = [{"id": 1, "text": "Grizzly Bears stayed home."},
+                   {"id": 4, "firstId": 2, "text": "3 more unpaid combat declarations."}]
+        snapshot = dict(renewed.snapshot, view={"combatCostToken": "new", "unpaidCombatCosts": reports})
+        renewed.show(snapshot, renewed.generation, "s1")
         with mock.patch.object(engine, "request") as request:
-            t.acknowledge_combat_costs(t.generation - 1, 1)
-            t.acknowledge_combat_costs(t.generation, 3)
+            renewed.acknowledge_combat_costs(old.generation, old.snapshot["view"]["combatCostToken"], 1)
+            renewed.acknowledge_combat_costs(renewed.generation - 1, "new", 1)
+            renewed.acknowledge_combat_costs(renewed.generation, "new", 5)
             request.assert_not_called()
-            t.acknowledge_combat_costs(t.generation, 1)
-            request.assert_called_once_with({"cmd": "ack_unpaid_combat_costs", "session": "s1", "through": 1}, start=False)
-            self.assertEqual(t.snapshot["view"]["unpaidCombatCosts"], reports[1:])
-            t.show(snapshot, t.generation, "s1")
-            self.assertEqual(t.snapshot["view"]["unpaidCombatCosts"], reports[1:])
+            self.assertEqual(renewed.snapshot["view"]["unpaidCombatCosts"], reports)
+            renewed.acknowledge_combat_costs(renewed.generation, "new", 2)
+            request.assert_called_once_with({"cmd": "ack_unpaid_combat_costs", "session": "s1", "token": "new",
+                                             "through": 2}, start=False)
+            remaining = [{"id": 4, "firstId": 3, "text": "2 more unpaid combat declarations."}]
+            self.assertEqual(renewed.snapshot["view"]["unpaidCombatCosts"], remaining)
+            renewed.show(snapshot, renewed.generation, "s1")
+            self.assertEqual(renewed.snapshot["view"]["unpaidCombatCosts"], remaining)
+            replacement = dict(snapshot, view={"combatCostToken": "replacement", "unpaidCombatCosts": reports})
+            renewed.show(replacement, renewed.generation, "s1")
+            renewed.acknowledge_combat_costs(renewed.generation, "new", 1)
+            self.assertEqual(renewed.snapshot["view"]["unpaidCombatCosts"], reports)
+            self.assertEqual(request.call_count, 1)
 
     def test_an_accepted_answer_is_working_until_the_engine_returns_then_applied(self):
         t, eng = table(), Engine("block")

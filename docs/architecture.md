@@ -372,8 +372,9 @@ decision parked for edits. Accepted declarations continue through Forge's normal
 which can drop unpaid assignments and proceed with the rest. A re-ask keeps the assignments Forge
 retained. Its preview reports any validation issue, and the answer follows the same continuation as
 main. Forge reports dropped assignments to the declaring seat per declaration. That seat keeps
-unacknowledged reports outside the game log window. The browser polls with an acknowledgement after
-rendering each notice. The decision record and replay use the submitted declaration.
+unacknowledged reports outside the game log window. After 31 individual reports, further reports
+are counted in one summary. The browser acknowledges each rendered notice using a token unique to
+its Forge session. The decision record and replay use the submitted declaration.
 
 The table and battle focus share one tally. Before the damage step they sum Forge's current
 `Card.getNetCombatDamage()` for unblocked attackers aimed at each player, including assignments

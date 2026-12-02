@@ -45,6 +45,22 @@
         "Juggernaut",
         "Grizzly Bears"
       ]
+    },
+    "empty": {
+      "retry": {
+        "shown": [],
+        "accepted": [],
+        "offered": [
+          "Juggernaut 5/3 -> Opponent",
+          "Juggernaut 5/3 -> Dack"
+        ]
+      },
+      "phase": "MAIN2",
+      "life": {
+        "You": 40,
+        "Opponent": 40,
+        "Dack": 35
+      }
     }
   }
 }

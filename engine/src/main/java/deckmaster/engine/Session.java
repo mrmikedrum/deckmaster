@@ -1267,6 +1267,7 @@ final class Session {
         var unpaidCombatCosts = combatFacts.unpaidCombatCosts();
         if (!unpaidCombatCosts.isEmpty()) {
             view.put("unpaidCombatCosts", unpaidCombatCosts);
+            view.put("combatCostToken", combatFacts.noticeToken);
         }
         if (game.isGameOver()) {
             view.put("over", true);

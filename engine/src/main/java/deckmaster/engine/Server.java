@@ -222,6 +222,9 @@ public final class Server {
             case "decision":
                 return progress(session);
             case "ack_unpaid_combat_costs":
+                if (!request.has("token") || !session.combatFacts.noticeToken.equals(request.get("token").getAsString())) {
+                    throw new IllegalArgumentException("that combat notice belongs to a different session");
+                }
                 session.combatFacts.acknowledgeUnpaidCombatCosts(request.get("through").getAsInt());
                 return ok();
             case "what_if": {

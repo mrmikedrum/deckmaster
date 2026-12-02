@@ -66,6 +66,7 @@ class Table:
         self.seats = {}
         self.generation = 0
         self.unpaid_through = 0
+        self.unpaid_token = None
         self.error = None
         self.log = []
         self.pilots = {}
@@ -88,6 +89,7 @@ class Table:
         with self.lock:
             self.generation += 1
             self.unpaid_through = 0
+            self.unpaid_token = None
             self.answers += 1
             self.status = None
             self.session = None
@@ -111,10 +113,18 @@ class Table:
     def _store(self, snap):
         """Hold the lock. A changed snapshot is a new version, and wakes the long polls."""
         view = snap.get("view")
-        if view and self.unpaid_through and "unpaidCombatCosts" in view:
+        if (view and self.unpaid_through and view.get("combatCostToken") == self.unpaid_token
+                and "unpaidCombatCosts" in view):
             view = dict(view)
-            remaining = [notice for notice in view.pop("unpaidCombatCosts")
-                         if notice["id"] > self.unpaid_through]
+            remaining = []
+            for notice in view.pop("unpaidCombatCosts"):
+                if notice["id"] <= self.unpaid_through:
+                    continue
+                if notice.get("firstId", notice["id"]) <= self.unpaid_through:
+                    count = notice["id"] - self.unpaid_through
+                    text = f"{count} more unpaid combat declaration" + ("." if count == 1 else "s.")
+                    notice = dict(notice, firstId=self.unpaid_through + 1, text=text)
+                remaining.append(notice)
             if remaining:
                 view["unpaidCombatCosts"] = remaining
             snap = dict(snap, view=view)
@@ -240,20 +250,24 @@ class Table:
                 time.sleep(retry)
                 retry = min(retry * 2, 5)
 
-    def acknowledge_combat_costs(self, gen, through):
+    def acknowledge_combat_costs(self, gen, token, through):
         with self.lock:
             session = self.session
-            reports = (self.snapshot.get("view") or {}).get("unpaidCombatCosts", [])
-            if (gen != self.generation or session is None or through <= self.unpaid_through
-                    or not any(notice["id"] == through for notice in reports)):
+            view = self.snapshot.get("view") or {}
+            reports = view.get("unpaidCombatCosts", [])
+            if (gen != self.generation or session is None or not token or token != view.get("combatCostToken")
+                    or (token == self.unpaid_token and through <= self.unpaid_through)
+                    or not any(n.get("firstId", n["id"]) <= through <= n["id"] for n in reports)):
                 return
         try:
-            engine.request({"cmd": "ack_unpaid_combat_costs", "session": session, "through": through}, start=False)
+            engine.request({"cmd": "ack_unpaid_combat_costs", "session": session, "token": token, "through": through}, start=False)
         except (engine.EngineError, OSError):
             return  # The next poll repeats the acknowledgement.
         with self.lock:
-            if gen == self.generation and session == self.session:
-                self.unpaid_through = max(self.unpaid_through, through)
+            view = self.snapshot.get("view") or {}
+            if gen == self.generation and session == self.session and token == view.get("combatCostToken"):
+                self.unpaid_through = max(self.unpaid_through, through) if token == self.unpaid_token else through
+                self.unpaid_token = token
                 self._store(self.snapshot)
 
     def what_if(self, body):
@@ -1195,7 +1209,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 gen = through = 0
             if through > 0:
-                TABLE.acknowledge_combat_costs(gen, through)
+                TABLE.acknowledge_combat_costs(gen, q.get("combatToken", [""])[0], through)
             v, snap = TABLE.wait(int(q.get("v", ["0"])[0]))
             return self.send(200, envelope(snap, v, TABLE.error, client_build()))
         if url.path == "/api/diagnostics":

@@ -253,7 +253,7 @@ function offerCombatCostNotice(tx: Tx, at: Ms): void {
   const next = session.snap?.view?.unpaidCombatCosts.find((report) => report.id > session.lastUnpaidCombatCost);
   if (!next) return;
   const toastId = notice(tx, next.text, "warn", at);
-  tx.s = { ...tx.s, session: { ...session, combatCostToast: { through: next.id, toastId } } };
+  tx.s = { ...tx.s, session: { ...session, combatCostToast: { through: next.id, toastId, token: session.snap?.view?.combatCostToken ?? null } } };
 }
 
 /** Steps play and routes what it asks for. `cause` is the act that led here, for its default when play leaves it. */
@@ -598,6 +598,16 @@ function snapshot(s: AppState, m: Extract<TransportEvent, { t: "snapshot" }>): S
   const epoch = Math.max(s.epoch, m.epoch);
   const reset = continuity === "newGame" || continuity === "restart";
   const tx: Tx = { s: retryFailed(reset ? freshGame(s, epoch, at, continuity === "restart") : { ...s, epoch }), fx: [] };
+  const noticeToken = snap.view?.combatCostToken;
+  const oldCombatToast = tx.s.session.combatCostToast;
+  if (noticeToken && oldCombatToast && noticeToken !== oldCombatToast.token) {
+    tx.s = {
+      ...tx.s,
+      session: { ...tx.s.session, lastUnpaidCombatCost: 0, combatCostToast: null },
+      narrative: narrative.expire(tx.s.narrative, oldCombatToast.toastId),
+      deadlines: cancelDeadline(tx.s.deadlines, `app/notice:${oldCombatToast.toastId}`),
+    };
+  }
   const prev = tx.s.model;
   const viewer = playerViewer(snap);
   // The commanders it last saw carry on within a game (a new game or a restart has no model here).
