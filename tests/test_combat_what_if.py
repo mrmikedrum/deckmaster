@@ -398,7 +398,7 @@ class CombatWhatIfTest(unittest.TestCase):
             for restricted in (False, True):
                 with self.subTest(restricted=restricted), scenario() as table:
                     table.setup({"You": ["Grizzly Bears"] * 12 + ["Savannah Lions"],
-                                 "Opponent": ["Silent Arbiter"] if restricted else []})
+                                 "Opponent": ["Silent Arbiter", "Crawlspace"] if restricted else []})
                     who, decision, view, (lion,) = table.attack(["Savannah Lions"])
                     bears = {c["id"] for c in view["players"][0]["battlefield"] if c["name"] == "Grizzly Bears"}
                     candidates = [i for i, ref in enumerate(decision["refs"], 1) if ref["card"] in bears]
@@ -410,6 +410,8 @@ class CombatWhatIfTest(unittest.TestCase):
                         self.assertEqual(len(subset["additions"]), 1)
                         self.assertIn(subset["additions"][0], candidates)
                         self.assertIn("Only 1 of 12", subset["reason"])
+                        self.assertIn("Silent Arbiter limits this attack to 1 creature", subset["reason"])
+                        self.assertNotIn("Crawlspace", subset["reason"])
                     else:
                         self.assertEqual(subset, {"additions": candidates})
                     self.assertEqual(table.draft(who, decision, []), dict(initial, revision=table.revision))
@@ -417,6 +419,78 @@ class CombatWhatIfTest(unittest.TestCase):
                     _, _, after = table.advance(lambda _, d, v: d["kind"] == "play" and v["phase"] == "MAIN2")
                     self.assertEqual(next(p["life"] for p in after["players"] if p["name"] == "Opponent"),
                                      40 - 2 * len(subset["additions"]))
+
+    def test_dragged_attack_subset_can_be_completed_by_a_mandatory_attacker(self):
+        with table_engine(forecasts=False):
+            for restricted in (True, False):
+                with self.subTest(restricted=restricted), scenario() as table:
+                    who = table.setup({"You": ["Grizzly Bears"] * 12 + ["Juggernaut", "Forest"],
+                                       "Opponent": ["Crawlspace"] if restricted else []})
+                    table.run(who, "override", args=["create", "Giant Growth", "hand"])
+                    for merged in (True, False):
+                        with self.subTest(merged=merged):
+                            who, decision, view = table.advance(lambda w, d, v: w == "You" and v["turn"] >= 3
+                                and (d.get("ahead", {}).get("kind") == "attack" if merged else d["kind"] == "attack"))
+                            refs = decision["ahead"]["refs"] if merged else decision["refs"]
+                            battlefield = view["players"][0]["battlefield"]
+                            bears = {c["id"] for c in battlefield if c["name"] == "Grizzly Bears"}
+                            juggernaut = next(c["id"] for c in battlefield if c["name"] == "Juggernaut")
+                            options = [i for i, r in enumerate(refs, 1) if r["card"] in bears]
+                            required = next(i for i, r in enumerate(refs, 1) if r["card"] == juggernaut)
+                            self.assertEqual(len(options), 12)
+                            first = table.draft(who, decision, [], attackCandidates=options)
+                            second = table.draft(who, decision, [required], attackCandidates=options)
+                            self.assertFalse(first["limited"])
+                            self.assertFalse(second["limited"])
+                            self.assertEqual(first["attackSubset"], second["attackSubset"])
+                            subset = first["attackSubset"]
+                            self.assertEqual(subset["additions"], options[:1] if restricted else options)
+                            if restricted:
+                                self.assertIn("Crawlspace limits", subset["reason"])
+                                self.assertIn("2", subset["reason"])
+                                self.assertIn("Juggernaut must attack", subset["reason"])
+                            incomplete = table.draft(who, decision, subset["additions"])
+                            self.assertFalse(incomplete["committable"])
+                            completed = [*subset["additions"], required]
+                            self.assertTrue(table.draft(who, decision, completed)["committable"])
+                            if merged:
+                                table.answer(who, decision, [1])
+                            else:
+                                table.answer(who, decision, completed)
+                    _, _, after = table.advance(lambda _, d, v: d["kind"] == "play" and v["phase"] == "MAIN2"
+                                                and v["active"] == "You")
+                    self.assertEqual(next(p["life"] for p in after["players"] if p["name"] == "Opponent"),
+                                     40 - 5 - (2 if restricted else 24))
+
+    def test_dragged_attack_subset_reserves_the_goaded_attackers_only_defender(self):
+        with table_engine(forecasts=False), scenario(SEATS + ("Dack",)) as table:
+            who = table.setup({"You": ["Grizzly Bears"] * 12 + ["Hill Giant", "Forest"],
+                               "Opponent": ["Crawlspace"], "Dack": ["Island"] * 3})
+            table.run(who, "override", args=["create", "Giant Growth", "hand"])
+            table.run(who, "override", args=["create", "Psychic Impetus", "hand", "Dack"])
+            table.play_named("Dack", "Psychic Impetus", choose=("Hill Giant",))
+            for merged in (True, False):
+                with self.subTest(merged=merged):
+                    who, decision, view = table.advance(lambda w, d, v: w == "You"
+                        and (d.get("ahead", {}).get("kind") == "attack" if merged else d["kind"] == "attack"))
+                    refs = decision["ahead"]["refs"] if merged else decision["refs"]
+                    battlefield = view["players"][0]["battlefield"]
+                    giant = next(c["id"] for c in battlefield if c["name"] == "Hill Giant")
+                    bears = {c["id"] for c in battlefield if c["name"] == "Grizzly Bears"}
+                    self.assertEqual([ref["to"] for ref in refs if ref["card"] == giant], ["Opponent"])
+                    required = next(i for i, ref in enumerate(refs, 1) if ref["card"] == giant)
+                    options = [i for i, ref in enumerate(refs, 1) if ref["card"] in bears and ref["to"] == "Opponent"]
+                    self.assertEqual(len(options), 12)
+                    first = table.draft(who, decision, [], attackCandidates=options, searchMs=45)
+                    second = table.draft(who, decision, [required], attackCandidates=options, searchMs=45)
+                    self.assertFalse(first["limited"], first)
+                    self.assertFalse(second["limited"], second)
+                    self.assertEqual(first["attackSubset"], second["attackSubset"])
+                    self.assertEqual(first["attackSubset"]["additions"], options[:1])
+                    self.assertIn("Crawlspace", first["attackSubset"]["reason"])
+                    self.assertTrue(table.draft(who, decision, [required, options[0]])["committable"])
+                    if merged:
+                        table.answer(who, decision, [1])
 
     def test_revealed_library_top_preserves_the_live_attack(self):
         with table_engine(), scenario() as table:
