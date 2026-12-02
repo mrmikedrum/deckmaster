@@ -40,7 +40,7 @@ KNOWN_OPTIONAL = {
              "attachedTo", "counters", "keywords", "text"},
     "player": {"poison", "monarch", "lost", "commanderDamage", "hand", "handCount"},
     "stack": {"source", "controller", "targets", "modes", "x", "abilityTargets"},
-    "view": {"active", "priority", "combat", "over"},
+    "view": {"active", "priority", "combat", "over", "unpaidCombatCosts"},
     "decision": {"ahead", "details", "refs", "whatIf"},
     "log": {"card"},
     "attacker": {"defender", "defending", "blocked"},

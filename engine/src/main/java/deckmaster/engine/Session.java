@@ -1264,6 +1264,10 @@ final class Session {
             log.add(e);
         }
         view.put("log", log);
+        var unpaidCombatCosts = combatFacts.unpaidCombatCosts();
+        if (!unpaidCombatCosts.isEmpty()) {
+            view.put("unpaidCombatCosts", unpaidCombatCosts);
+        }
         if (game.isGameOver()) {
             view.put("over", true);
         }

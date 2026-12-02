@@ -64,7 +64,8 @@
     "active",
     "combat",
     "over",
-    "priority"
+    "priority",
+    "unpaidCombatCosts"
    ]
   },
   "player": {

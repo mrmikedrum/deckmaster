@@ -179,6 +179,8 @@ export const ViewSchema = v.object({
   /** Top of the stack first. */
   stack: v.array(StackItemSchema),
   combat: v.nullish(CombatSchema, null),
+  /** Recent declarations with unpaid assignments, independent of the game log window. */
+  unpaidCombatCosts: v.optional(v.array(v.object({ id: count, text: v.string() })), () => []),
   /** The last entries of Forge's game log (up to 60), oldest first. */
   log: v.optional(v.array(LogEntrySchema), () => []),
   over: flag,

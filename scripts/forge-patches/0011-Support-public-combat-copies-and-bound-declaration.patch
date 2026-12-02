@@ -9,11 +9,11 @@ Goldfish-Upstream: local
  .../java/forge/game/GameLogEntryType.java     |  3 +-
  .../forge/game/combat/AttackConstraints.java  |  7 +++
  .../java/forge/game/combat/CombatUtil.java    | 47 +++++++++++++---
- .../java/forge/game/phase/PhaseHandler.java   | 25 +++++++++
+ .../java/forge/game/phase/PhaseHandler.java   | 40 +++++++++++++
  .../main/java/forge/game/player/Player.java   |  3 +
  .../StaticAbilityCantAttackBlock.java         | 11 ++--
  .../forge/game/trigger/TriggerHandler.java    |  4 ++
- 8 files changed, 135 insertions(+), 21 deletions(-)
+ 8 files changed, 150 insertions(+), 21 deletions(-)
 
 diff --git a/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java b/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java
 index 37e370dbaa..24cb3b415b 100644
@@ -384,10 +384,10 @@ index 5e50a0f11e..c2dd58ff6d 100644
                  continue;
              }
 diff --git a/forge-game/src/main/java/forge/game/phase/PhaseHandler.java b/forge-game/src/main/java/forge/game/phase/PhaseHandler.java
-index 7abfd388cb..b0f2121153 100644
+index 7abfd388cb..592629913f 100644
 --- a/forge-game/src/main/java/forge/game/phase/PhaseHandler.java
 +++ b/forge-game/src/main/java/forge/game/phase/PhaseHandler.java
-@@ -533,6 +533,10 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+@@ -533,6 +533,22 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
          }
      }
  
@@ -395,29 +395,67 @@ index 7abfd388cb..b0f2121153 100644
 +        return card.isFaceDown() ? "A face-down creature" : card.getName();
 +    }
 +
++    private void reportUnpaidCombatCosts(Map<String, Integer> dropped, String action) {
++        if (dropped.isEmpty()) {
++            return;
++        }
++        String message = dropped.entrySet().stream()
++                .map(entry -> entry.getKey() + (entry.getValue() == 1 ? "" : " (×" + entry.getValue() + ")"))
++                .collect(java.util.stream.Collectors.joining(", "));
++        game.fireEvent(new GameEventAddLog(GameLogEntryType.COMBAT_COST_UNPAID,
++                message + " because " + (dropped.size() == 1 && dropped.values().iterator().next() == 1
++                        ? "its " + action + " cost wasn't paid." : "their " + action + " costs weren't paid.")));
++    }
++
      private void declareAttackersTurnBasedAction() {
          final Player whoDeclares = Objects.requireNonNullElse(playerTurn.getDeclaresAttackers(), playerTurn);
  
-@@ -583,6 +587,8 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+@@ -578,11 +594,13 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+                     possibleExerters.addAll(possibleEnlisters);
+                 }
+ 
++                Map<String, Integer> unpaid = new LinkedHashMap<>();
+                 for (final Card attacker : combat.getAttackers()) {
+                     // TODO currently doesn't refund previous attackers (can really only happen if you cancel paying for a creature with an attack requirement that could be satisfied without a tax)
                      final boolean canAttack = CombatUtil.checkPropagandaEffects(game, attacker, combat, possibleExerters);
  
                      if (!canAttack) {
-+                        game.fireEvent(new GameEventAddLog(GameLogEntryType.COMBAT_COST_UNPAID,
-+                                combatantName(attacker) + " stayed home because its attack cost wasn't paid.", attacker));
++                        unpaid.merge(combatantName(attacker) + " stayed home", 1, Integer::sum);
                          combat.removeFromCombat(attacker);
                          if (untapFromCancel.contains(attacker)) {
                              attacker.setTapped(false);
-@@ -699,6 +705,9 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+@@ -599,6 +617,7 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+                         }
+                     }
+                 }
++                reportUnpaidCombatCosts(unpaid, "attack");
+             } while (!success);
+ 
+             CardCollection tapped = new CardCollection();
+@@ -693,17 +712,22 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+             }
+ 
+             // Handles removing cards like Mogg Flunkies from combat if group block didn't occur
++            Map<String, Integer> unpaid = new LinkedHashMap<>();
+             for (Card blocker : CardLists.filterControlledBy(combat.getAllBlockers(), p)) {
+                 final List<Card> attackers = combat.getAttackersBlockedBy(blocker);
+                 for (Card attacker : attackers) {
                      boolean hasPaid = CombatUtil.payRequiredBlockCosts(game, blocker, attacker);
  
                      if (!hasPaid) {
-+                        game.fireEvent(new GameEventAddLog(GameLogEntryType.COMBAT_COST_UNPAID,
-+                                combatantName(blocker) + " did not block " + combatantName(attacker)
-+                                        + " because its block cost wasn't paid.", blocker));
++                        unpaid.merge(combatantName(blocker) + " did not block " + combatantName(attacker),
++                                1, Integer::sum);
                          combat.removeBlockAssignment(attacker, blocker);
                      }
                  }
-@@ -1284,6 +1293,22 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+             }
+ 
++            reportUnpaidCombatCosts(unpaid, "block");
++
+             // We may need to do multiple iterations removing blockers, since removing one may invalidate
+             // others. The loop below is structured so that if no blockers were removed, no extra passes
+             // are needed.
+@@ -1284,6 +1308,22 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
          return true;
      }
  

@@ -66,9 +66,13 @@ describe("settling an answer", () => {
   it("notices unpaid combat costs once after Forge applies the declaration", () => {
     const r = playing();
     r.reply(0, { t: "queued" });
-    const text = "Fencing Ace stayed home because its attack cost wasn't paid.";
+    const text = "Fencing Ace stayed home, Grizzly Bears stayed home (×63) because their attack costs weren't paid.";
     const next = envelope({ v: 2, decision: 2, answer: { id: 1, state: "applied" } });
-    next.view = { ...(next.view as Record<string, unknown>), log: [{ i: 11, type: "COMBAT_COST_UNPAID", text }] };
+    next.view = {
+      ...(next.view as Record<string, unknown>),
+      unpaidCombatCosts: [{ id: 1, text }],
+      log: Array.from({ length: 60 }, (_, i) => ({ i: i + 12, type: "COMBAT", text: "Combat advanced" })),
+    };
     r.transport.push(next);
     r.frame(30);
     expect(r.state.answer.last?.how).toBe("applied");

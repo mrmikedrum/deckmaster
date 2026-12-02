@@ -2,9 +2,11 @@ package deckmaster.engine;
 
 import forge.game.Game;
 import forge.game.GameEntity;
+import forge.game.GameLogEntryType;
 import forge.game.card.Card;
 import forge.game.combat.Combat;
 import forge.game.event.GameEvent;
+import forge.game.event.GameEventAddLog;
 import forge.game.event.GameEventBlockersDeclared;
 import forge.game.phase.PhaseHandler;
 import forge.game.player.Player;
@@ -69,8 +71,11 @@ final class CombatFacts {
         }
     }
 
-    /** What a session snapshot keeps: the combat's key and its hits. */
-    record Saved(String key, int ordinal, Set<Integer> declaredBlocks, Published published) {
+    record DeclarationNotice(int id, String text) {}
+
+    /** What a session snapshot keeps: the combat's key, hits and recent declaration notices. */
+    record Saved(String key, int ordinal, Set<Integer> declaredBlocks, Published published,
+                 List<DeclarationNotice> unpaidCombatCosts) {
     }
 
     // Game-thread state: the combat's key, the instances not its own or already taken, and its hits.
@@ -80,6 +85,13 @@ final class CombatFacts {
     private final Set<Pair<Integer, Boolean>> known = Collections.newSetFromMap(new IdentityHashMap<>());
     private final List<Hit> hits = new ArrayList<>();
     private volatile Published published = Published.NONE;
+    private static final int NOTICE_LIMIT = 16;
+    private int noticeId;
+    private volatile List<DeclarationNotice> unpaidCombatCosts = List.of();
+
+    List<DeclarationNotice> unpaidCombatCosts() {
+        return unpaidCombatCosts;
+    }
 
     /** The latest facts, for the view (any thread). */
     Published published() {
@@ -89,6 +101,11 @@ final class CombatFacts {
     /** Brings the facts up to date (the game thread, on each event): a new combat starts afresh, its hits are taken as
      *  they land, and the end of combat releases them. */
     synchronized void observe(Game game, GameEvent event) {
+        if (event instanceof GameEventAddLog log && log.type() == GameLogEntryType.COMBAT_COST_UNPAID) {
+            List<DeclarationNotice> recent = new ArrayList<>(unpaidCombatCosts);
+            recent.add(new DeclarationNotice(++noticeId, log.message()));
+            unpaidCombatCosts = List.copyOf(recent.subList(Math.max(0, recent.size() - NOTICE_LIMIT), recent.size()));
+        }
         Combat combat = game == null ? null : game.getCombat();
         if (combat == null) {
             if (!key.isEmpty()) {
@@ -141,7 +158,7 @@ final class CombatFacts {
 
     /** The facts as a session snapshot keeps them (the game is parked: called between events). */
     synchronized Saved save() {
-        return new Saved(key, ordinal, Set.copyOf(declaredBlocks), published);
+        return new Saved(key, ordinal, Set.copyOf(declaredBlocks), published, unpaidCombatCosts);
     }
 
     /** Back to a snapshot's facts in the game just restored: every instance there now is known (its hits are already in
@@ -159,6 +176,7 @@ final class CombatFacts {
             known.addAll(instances(game, combat));
         }
         published = saved.published();
+        unpaidCombatCosts = saved.unpaidCombatCosts();
     }
 
     /** Every damage instance this turn Forge holds where a combat's could be: on players, on what is on the battlefield,

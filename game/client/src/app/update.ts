@@ -8,7 +8,7 @@
 // `working` event. Play never reads the bridge's status itself. Play's state lives for the page: a new game, a restart
 // or teardown reaches it as a snapshot event, never as a reset to `initial`.
 import type { ZoomRequest } from "../scene/stage/types";
-import { diff, logKey, modelOf, playerViewer } from "../model";
+import { diff, modelOf, playerViewer } from "../model";
 import { groupById, pileCards, sheetOf } from "../layout";
 import type { HitGroup, HitGroups } from "../layout";
 import type { ChangeSet, TableModel } from "../model";
@@ -598,14 +598,9 @@ function snapshot(s: AppState, m: Extract<TransportEvent, { t: "snapshot" }>): S
   let changes = tx.s.changes;
   let recaps: readonly Recap[] = [];
   let story = tx.s.narrative;
-  let unpaidCombatCosts: string[] = [];
+  const lastUnpaid = prev?.unpaidCombatCosts.at(-1)?.id ?? 0;
+  const unpaidCombatCosts = cut ? [] : model?.unpaidCombatCosts.filter((declaration) => declaration.id > lastUnpaid) ?? [];
   if (model && !sameView) {
-    if (!cut) {
-      const seen = new Set(story.seen);
-      unpaidCombatCosts = model.log
-        .filter((entry) => entry.type === "COMBAT_COST_UNPAID" && !seen.has(logKey(entry)))
-        .map((entry) => entry.text);
-    }
     const q = queued(changes, prev, model, cut);
     ({ changes, recaps } = q);
     story = narrative.narrate(story, q.set, model); // its notices wait for the scene to play the set
@@ -637,7 +632,7 @@ function snapshot(s: AppState, m: Extract<TransportEvent, { t: "snapshot" }>): S
   const g = gate(tx, model, model ? snap.decision : null, at);
   toPlay(tx, { t: "snapshot", at, model, decision: g.decision, held: g.held, continuity, reconnecting: snap.state === "reconnecting" }, at);
   observe(tx, snap, continuity, m.asked, at);
-  if (unpaidCombatCosts.length) notice(tx, unpaidCombatCosts.join(" "), "warn", at);
+  if (unpaidCombatCosts.length) notice(tx, unpaidCombatCosts.map((declaration) => declaration.text).join(" "), "warn", at);
   // A held card seen on the table notes the change set that brings it: the scene takes it over once it takes that set.
   if (model) tx.s = { ...tx.s, moments: observeModel(tx.s.moments, model, tx.s.changes.seq) };
   // The game is over (or gone): nothing more will bring a held card to the table.

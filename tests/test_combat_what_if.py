@@ -467,19 +467,68 @@ class CombatWhatIfTest(unittest.TestCase):
             you = next(p for p in after["players"] if p["name"] == "You")
             self.assertEqual(sum(c.get("tapped", False) for c in you["battlefield"] if c["name"] == "Plains"), 2)
 
-    def test_unpaid_attacker_is_reported_after_forge_removes_it(self):
+    def test_redeclaring_after_an_unpaid_attacker_starts_withdrawn(self):
         with table_engine(forecasts=False), scenario() as table:
-            table.setup({"You": ["Fencing Ace"], "Opponent": ["Propaganda"]})
-            who, d, _, picks = table.attack(["Fencing Ace"])
-            reply = table.draft(who, d, picks)
-            self.assertTrue(reply["paymentUnverified"])
-            self.assertTrue(reply["costs"])
+            table.setup({"You": ["Mogg Flunkies", "Qal Sisma Behemoth"]})
+            who, d, _, picks = table.attack(["Mogg Flunkies", "Qal Sisma Behemoth"])
+            self.assertTrue(table.draft(who, d, picks)["paymentUnverified"])
             table.answer(who, d, picks)
+
+            who, retry, view, retry_picks = table.attack(["Mogg Flunkies", "Qal Sisma Behemoth"])
+            self.assertNotEqual(retry["id"], d["id"])
+            self.assertEqual(view["combat"]["attackers"], [])
+            empty = table.draft(who, retry, [])
+            self.assertTrue(empty["committable"])
+            self.assertIn(retry_picks[0], empty["available"])
+            self.assertTrue(table.draft(who, retry, retry_picks)["paymentUnverified"])
+            table.answer(who, retry, [])
+
             _, _, after = table.advance(lambda _, d, v: d["kind"] == "play" and v["phase"] == "MAIN2")
             self.assertEqual(next(p for p in after["players"] if p["name"] == "Opponent")["life"], 40)
-            self.assertIn("Fencing Ace stayed home because its attack cost wasn't paid.", [
-                entry["text"] for entry in after["log"] if entry["type"] == "COMBAT_COST_UNPAID"
+            self.assertEqual([entry["text"] for entry in after["unpaidCombatCosts"]],
+                             ["Qal Sisma Behemoth stayed home because its attack cost wasn't paid."])
+
+    def test_unpaid_blocker_removal_preserves_the_other_defenders_blocks(self):
+        with table_engine(forecasts=False), scenario(SEATS + ("Dack",)) as table:
+            table.setup({"You": ["Rumbling Baloth", "Grizzly Bears"],
+                         "Opponent": ["Hill Giant"], "Dack": ["Mogg Flunkies", "Qal Sisma Behemoth"]})
+            who, d, view, (baloth,) = table.attack(["Rumbling Baloth"])
+            bear = table.cards(view)[("You", "Grizzly Bears")]
+            table.answer(who, d, [baloth, d["refs"].index(dict(card=bear, to="Dack")) + 1])
+
+            who, d, view = table.advance(lambda who, d, _: who == "Opponent" and d["kind"] == "block")
+            table.answer(who, d, table.block_pairs(d, view, ("Hill Giant", "Rumbling Baloth")))
+            who, d, view = table.advance(lambda who, d, _: who == "Dack" and d["kind"] == "block")
+            ids = table.cards(view)
+            self.assertEqual(view["combat"]["blockers"], [
+                dict(id=ids[("Opponent", "Hill Giant")], blocking=ids[("You", "Rumbling Baloth")])
             ])
+            picks = [d["refs"].index(dict(card=ids[("Dack", name)], blocks=bear)) + 1
+                     for name in ("Mogg Flunkies", "Qal Sisma Behemoth")]
+            self.assertTrue(table.draft(who, d, picks)["paymentUnverified"])
+            table.answer(who, d, picks)
+
+            _, _, after = table.advance(lambda _, d, v: d["kind"] == "play" and v["phase"] == "MAIN2")
+            self.assertEqual({p["name"]: p["life"] for p in after["players"]}, {"You": 40, "Opponent": 40, "Dack": 38})
+            self.assertEqual([entry["text"] for entry in after["unpaidCombatCosts"]],
+                             ["Qal Sisma Behemoth did not block Grizzly Bears because its block cost wasn't paid."])
+
+    def test_unpaid_attacker_report_includes_every_drop_in_a_large_declaration(self):
+        with table_engine(forecasts=False), scenario() as table:
+            table.setup({"You": ["Fencing Ace"] + ["Grizzly Bears"] * 63, "Opponent": ["Ghostly Prison"]})
+            who, d, _, _ = table.attack()
+            picks = list(range(1, len(d["refs"]) + 1))
+            self.assertEqual(len(picks), 64)
+            reply = table.draft(who, d, picks)
+            self.assertTrue(reply["paymentUnverified"])
+            self.assertEqual(len(reply["costs"]), 64)
+            table.answer(who, d, picks)
+
+            _, _, after = table.advance(lambda _, d, v: d["kind"] == "play" and v["phase"] == "MAIN2")
+            self.assertEqual(next(p for p in after["players"] if p["name"] == "Opponent")["life"], 40)
+            self.assertEqual([entry["text"] for entry in after["unpaidCombatCosts"]],
+                             ["Fencing Ace stayed home, Grizzly Bears stayed home (×63) "
+                              "because their attack costs weren't paid."])
 
     def test_forge_keeps_a_vigilant_attacker_that_pays_another_attackers_tax(self):
         with table_engine(forecasts=False), scenario(SEATS + ("Dack",)) as table:
@@ -508,7 +557,7 @@ class CombatWhatIfTest(unittest.TestCase):
                 _, _, after = table.advance(lambda _, d, v: d["kind"] == "play" and v["phase"] == "MAIN2")
                 opponent = next(p for p in after["players"] if p["name"] == "Opponent")
                 self.assertEqual(opponent["life"], 40 if can_pay else 36)
-                self.assertEqual([e["text"] for e in after["log"] if e["type"] == "COMBAT_COST_UNPAID"],
+                self.assertEqual([e["text"] for e in after.get("unpaidCombatCosts", [])],
                                  [] if can_pay else ["Hipparion did not block Rumbling Baloth because its block cost wasn't paid."])
 
     def test_prismatic_strands_keeps_the_chosen_color_in_the_forecast(self):

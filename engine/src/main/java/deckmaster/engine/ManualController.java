@@ -1291,6 +1291,8 @@ public class ManualController extends PlayerControllerAi {
 
     @Override
     public void declareAttackers(Player attacker, Combat combat) {
+        // Forge can ask again after dropping an unpaid attacker. The next answer replaces the declaration.
+        combat.clearAttackers();
         List<Card> creatures = new ArrayList<>();
         List<GameEntity> defenders = new ArrayList<>();
         List<String> options = new ArrayList<>();
