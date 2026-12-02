@@ -4,6 +4,7 @@ import { contentHash } from "./content-hash";
 import type { Card, Decision, View } from "./decode";
 import type { CardId } from "./schema";
 import { AheadSchema, CardSchema, ViewSchema, decisionShape } from "./schema";
+import type { WhatIf } from "./what-if";
 
 interface Shape {
   readonly type: string;
@@ -181,7 +182,7 @@ function collect() {
   };
 }
 
-const append = (index: ReturnType<typeof collect>, refs: readonly unknown[], shape: Shape | undefined, path: string, picked: readonly number[], labels?: readonly string[], details?: readonly string[] | null): void => {
+const append = (index: ReturnType<typeof collect>, refs: readonly unknown[], shape: Shape | undefined, path: string, picked: readonly number[], offered: ReadonlyMap<number, string>, labels?: readonly string[], details?: readonly string[] | null): void => {
   const rank = new Map<string, number>(), positions = new Map<number, number[]>();
   const encode = encoder(shape);
   picked.forEach((option, position) => {
@@ -196,7 +197,7 @@ const append = (index: ReturnType<typeof collect>, refs: readonly unknown[], sha
     const ordinal = rank.get(key) ?? 0;
     rank.set(key, ordinal + 1);
     // Ref rows are interchangeable across copies. A source's own menu order is part of its row.
-    index.add(path, [...part, "\0", literal([ordinal, labels?.[i], details?.[i], positions.get(i + 1) ?? []])]);
+    index.add(path, [...part, "\0", literal([ordinal, labels?.[i], details?.[i], positions.get(i + 1) ?? [], offered.get(i + 1)])]);
   });
 };
 
@@ -244,22 +245,25 @@ interface CardIdentity {
 /** Card classes under the public references and the ordered option draft.
  *  Normalizing one id at a time can conservatively split reciprocal attachments:
  *  each record still names the other card even when swapping both preserves the model. */
-export function cardIdentity(view: View, decision: Decision | null, picked: readonly number[]): CardIdentity {
-  return classified(viewIndex(view), decision, picked);
+export function cardIdentity(view: View, decision: Decision | null, picked: readonly number[], preview: Pick<WhatIf, "available" | "unverified"> | null): CardIdentity {
+  return classified(viewIndex(view), decision, picked, preview);
 }
 
-function classified(view: ViewIndex, decision: Decision | null, picked: readonly number[]): CardIdentity {
+function classified(view: ViewIndex, decision: Decision | null, picked: readonly number[], preview: Pick<WhatIf, "available" | "unverified"> | null): CardIdentity {
   const { signatures, cards, drafts } = view;
-  const stamp = JSON.stringify([decision, picked]);
+  const stamp = JSON.stringify([decision, picked, preview?.available, preview?.unverified]);
   const cached = drafts.get(stamp);
   if (cached) return cached;
   const index = collect();
   if (decision) {
-    const preview = decision.kind === "play" ? decision.ahead : null;
+    const ahead = decision.kind === "play" ? decision.ahead : null;
     const refs = ("refs" in decision ? decision.refs : null) ?? [];
     const shape = decisionShape(decision.kind);
-    append(index, refs, unwrap(shape?.entries.refs)?.item, "offers", preview ? [] : picked, decision.options, decision.details);
-    if (preview) append(index, preview.refs, AheadSchema.entries.refs.item, "ahead", picked);
+    const offered = new Map<number, string>();
+    for (const option of preview?.available ?? []) offered.set(option, "available");
+    for (const option of preview?.unverified ?? []) offered.set(option, "unverified");
+    append(index, refs, unwrap(shape?.entries.refs)?.item, "offers", ahead ? [] : picked, ahead ? new Map() : offered, decision.options, decision.details);
+    if (ahead) append(index, ahead.refs, AheadSchema.entries.refs.item, "ahead", picked, offered);
   }
   const options = index.finish();
   const classes = new Map<string, { first: CardId; members: CardId[] }>();
@@ -279,7 +283,7 @@ function classified(view: ViewIndex, decision: Decision | null, picked: readonly
   if (drafts.size >= 64) drafts.clear();
   const result: CardIdentity = {
     keys,
-    get undrafted() { return picked.length ? classified(view, decision, []).keys : keys; },
+    get undrafted() { return picked.length ? classified(view, decision, [], preview).keys : keys; },
   };
   drafts.set(stamp, result);
   return result;

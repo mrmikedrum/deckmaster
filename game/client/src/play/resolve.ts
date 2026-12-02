@@ -12,7 +12,7 @@
 // completes with the card chosen. A member "could mean" what its gesture alone would do: send, change the picks, open a
 // sheet or the inspector; one the gesture cannot use (nothing, a toast) is inert.
 import { cardIdentity } from "../protocol";
-import type { CardCopyKeys, CardId, Decision } from "../protocol";
+import type { CardCopyKeys, CardId, Decision, WhatIf } from "../protocol";
 import type { Facts } from "./facts";
 import { attackRefs } from "./intent";
 import type { Reaction } from "./kinds/kind";
@@ -38,7 +38,7 @@ export const withEnd = (g: Gesture, end: Pending["end"], t: Target): Gesture =>
 /** It does something the player would see as meant: sends, changes the picks, opens a sheet, the inspector or a choice. */
 export function meaningful(r: Reaction | null, draft: Draft): boolean {
   if (!r) return false;
-  return r.answer !== undefined || (r.draft !== undefined && JSON.stringify(r.draft) !== JSON.stringify(draft)) || !!r.sheet || r.inspect !== undefined || r.choose !== undefined || !!r.plan;
+  return r.answer !== undefined || r.attackCandidates !== undefined || (r.draft !== undefined && JSON.stringify(r.draft) !== JSON.stringify(draft)) || !!r.sheet || r.inspect !== undefined || r.choose !== undefined || !!r.plan;
 }
 
 const refsOf = (d: Decision): readonly Record<string, unknown>[] => ("refs" in d && Array.isArray(d.refs) ? (d.refs as readonly Record<string, unknown>[]) : []);
@@ -62,6 +62,7 @@ function canonical(r: Reaction | null, d: Decision, keys: CardCopyKeys, ids: rea
   return JSON.stringify({
     ...r,
     answer: r.answer && "answer" in r.answer ? r.answer.answer.map(opt) : r.answer,
+    attackCandidates: r.attackCandidates?.map(pick),
     draft: r.draft && { ...r.draft, sel: r.draft.sel.map(pick), holding: card(r.draft.holding), held: r.draft.held.map(card), ask: r.draft.ask === null ? null : opt(r.draft.ask), then: r.draft.then && { ...r.draft.then, card: card(r.draft.then.card) } },
     sheet,
     inspect: card(r.inspect),
@@ -106,7 +107,7 @@ function shareAttackTarget(d: Decision, draft: Draft, ids: readonly CardId[]): b
  * The gesture's reaction, or a choice: the first end that is a group whose meaning hangs on which member was meant
  * opens that group, and the gesture waits for the card chosen (`pending`). Null: a target is stale.
  */
-export function resolve(g: Gesture, d: Decision, f: Facts, draft: Draft, reach: Reach, act: Act): { readonly r: Reaction | null } | null {
+export function resolve(g: Gesture, d: Decision, f: Facts, draft: Draft, preview: WhatIf | null, reach: Reach, act: Act): { readonly r: Reaction | null } | null {
   const ends: Ends = {};
   for (const end of ENDS[g.a]) {
     const at = reach(targetOf(g, end));
@@ -123,7 +124,7 @@ export function resolve(g: Gesture, d: Decision, f: Facts, draft: Draft, reach: 
     const meant = at.ids.filter((_, i) => meaningful(alone[i]!, draft));
     if (!meant.length) continue;
     const spread = at.group.startsWith("sheet:");
-    identity ??= cardIdentity(f.view, d, draft.sel);
+    identity ??= cardIdentity(f.view, d, draft.sel, preview);
     const movingPile = g.a === "drag" && end === "from" && shareAttackTarget(d, draft, at.ids);
     const keys = movingPile ? identity.undrafted : identity.keys;
     const active = g.a === "tap" ? cyclingMembers(d, draft, meant) : meant;

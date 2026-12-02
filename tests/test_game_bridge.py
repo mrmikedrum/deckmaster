@@ -764,12 +764,13 @@ class GameReplacementTest(unittest.TestCase):
 
         def replaced(req):
             self.assertEqual(req["session"], "s1")
+            self.assertEqual(req["attackCandidates"], [1, 2])
             t.begin()
             show(t, PLAY, gen=2, session="s2")
             return {"ok": True, "outcome": {"old": True}}
 
         with mock.patch.object(engine, "request", replaced):
-            result = t.what_if({"id": PLAY["id"], "gen": 1, "revision": 1, "answer": []})
+            result = t.what_if({"id": PLAY["id"], "gen": 1, "revision": 1, "answer": [], "attackCandidates": [1, 2]})
         self.assertEqual(result, {"ok": False, "error": "that decision has passed"})
 
     def test_the_old_client_sends_no_gen_and_still_answers(self):

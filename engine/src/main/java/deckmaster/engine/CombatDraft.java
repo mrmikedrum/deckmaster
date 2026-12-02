@@ -49,10 +49,14 @@ final class CombatDraft implements DraftPreview {
     }
 
     @Override
-    public Captured capture(List<Integer> picks, long searchNanos) {
+    public Captured capture(List<Integer> picks, List<Integer> attackCandidates, long searchNanos) {
         String issue = shape(picks);
         if (issue != null) {
             throw new IllegalArgumentException(issue);
+        }
+        if (attackCandidates != null) {
+            Map<String, Object> result = inspectAttackSubset(picks, attackCandidates, searchNanos);
+            return deadline -> result;
         }
         if (reasked) {
             return inspectReask(picks);
@@ -67,6 +71,46 @@ final class CombatDraft implements DraftPreview {
             return deadline -> result;
         }
         return CombatPosition.capture(game, viewer, defender, picks.stream().map(i -> edges.get(i - 1)).toList(), result);
+    }
+
+    /** Only the dragged candidates may be added. Check the full group before searching smaller combinations. */
+    private Map<String, Object> inspectAttackSubset(List<Integer> picks, List<Integer> candidates, long searchNanos) {
+        List<Integer> full = new ArrayList<>(picks);
+        full.addAll(candidates);
+        if (!attacking() || candidates.isEmpty() || shape(full) != null) {
+            throw new IllegalArgumentException("Choose distinct attack pairs from this decision.");
+        }
+        GameEntity target = edges.get(candidates.get(0) - 1).to();
+        if (candidates.stream().anyMatch(n -> !target.equals(edges.get(n - 1).to()))) {
+            throw new IllegalArgumentException("Choose attack pairs aimed at one defender.");
+        }
+        Object budget = AITimeoutTracker.arm(System.nanoTime() + searchNanos, true);
+        try {
+            Combat scratch = new Combat(live, identity);
+            String issue = addDraft(scratch, full);
+            if (issue == null) {
+                issue = validate(scratch);
+            }
+            if (issue == null) {
+                return attackSubset(candidates, null, false);
+            }
+            List<Integer> best = largestAttack(picks, candidates, target);
+            if (best == null) {
+                return attackSubset(List.of(), issue, false);
+            }
+            List<Integer> additions = best.subList(picks.size(), best.size());
+            return attackSubset(additions, "Only " + additions.size() + " of " + candidates.size()
+                    + " could attack together. " + issue, false);
+        } catch (AITimeoutTracker.Expired | SearchLimit ignored) {
+            return attackSubset(List.of(), "Forge couldn't finish checking that pile. Choose attackers individually.", true);
+        } finally {
+            AITimeoutTracker.disarm(budget);
+        }
+    }
+
+    private static Map<String, Object> attackSubset(List<Integer> additions, String reason, boolean limited) {
+        var subset = reason == null ? Map.of("additions", additions) : Map.of("additions", additions, "reason", reason);
+        return Map.of("attackSubset", subset, "committable", false, "available", List.of(), "costs", List.of(), "limited", limited);
     }
 
     private Captured unverified(List<Integer> picks, String reason, boolean limited) {
@@ -330,23 +374,31 @@ final class CombatDraft implements DraftPreview {
             targets.computeIfAbsent(edges.get(pick - 1).to(), ignored -> new ArrayList<>()).add(pick);
         }
         for (var entry : targets.entrySet()) {
-            var rules = live.getAttackConstraints().getGlobalRestrictions();
-            long alreadyThere = picks.stream().filter(n -> edges.get(n - 1).to().equals(entry.getKey())).count();
-            int max = Math.min(entry.getValue().size(), Math.min(
-                    Objects.requireNonNullElse(rules.getMax(), Integer.MAX_VALUE) - picks.size(),
-                    rules.getDefenderMax().getOrDefault(entry.getKey(), Integer.MAX_VALUE) - (int) alreadyThere));
-            Combat scratch = new Combat(live, identity);
-            addDraft(scratch, picks);
-            for (int size = max; size > 0; size--) {
-                List<Integer> best = largest(scratch, new ArrayList<>(picks), entry.getValue(), 0, size);
-                if (best != null) {
-                    for (int option : entry.getValue()) {
-                        result.put(option, best);
-                    }
-                    break;
+            List<Integer> best = largestAttack(picks, entry.getValue(), entry.getKey());
+            if (best != null) {
+                for (int option : entry.getValue()) {
+                    result.put(option, best);
                 }
             }
         }
+    }
+
+    private List<Integer> largestAttack(List<Integer> picks, List<Integer> candidates, GameEntity target) {
+        Combat scratch = new Combat(live, identity);
+        if (addDraft(scratch, picks) != null) {
+            return null;
+        }
+        var rules = scratch.getAttackConstraints().getGlobalRestrictions();
+        int max = Math.min(candidates.size(), Math.min(
+                Objects.requireNonNullElse(rules.getMax(), Integer.MAX_VALUE) - scratch.getAttackers().size(),
+                rules.getDefenderMax().getOrDefault(target, Integer.MAX_VALUE) - scratch.getAttackersOf(target).size()));
+        for (int size = max; size > 0; size--) {
+            List<Integer> best = largest(scratch, new ArrayList<>(picks), candidates, 0, size);
+            if (best != null) {
+                return best;
+            }
+        }
+        return null;
     }
 
     private List<Integer> largest(Combat scratch, List<Integer> picks, List<Integer> options, int from, int left) {

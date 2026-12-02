@@ -100,6 +100,10 @@ function apply(s: S, r: Reaction, before: Effect[] = []): Out {
   let next = s;
   const effects = [...before];
   if (r.draft) next = { ...next, draft: r.draft };
+  if (r.attackCandidates) {
+    effects.push(...cancelAuto(next));
+    next = { ...next, attackCandidates: r.attackCandidates, auto: null };
+  }
   if (r.sheet !== undefined) next = { ...next, sheet: r.sheet };
   if (r.chooserClosed !== undefined) next = { ...next, chooserClosed: r.chooserClosed };
   if (r.hold && next.auto) {
@@ -187,6 +191,7 @@ function onSnapshot(s: S, e: Extract<Event, { t: "snapshot" }>): Out {
     stop,
     held,
     draft: d ? kindOf(d).start(d, facts) : EMPTY_DRAFT,
+    attackCandidates: null,
     sheet: null,
     chooserClosed: false,
     pending: null,
@@ -260,7 +265,7 @@ function onAct(was: S, e: Extract<Event, { t: "act" }>): Out {
   if (e.stop !== was.stop) return same(was); // drawn for another stop: the player acts again on what is shown now
   // A gesture waiting for a choice is completed by a tap on a card of its group, as the group is drawn now; any other act
   // lets it go.
-  const s: S = was.pending ? { ...was, pending: null } : was;
+  const s: S = was.pending || was.attackCandidates ? { ...was, pending: null, attackCandidates: null } : was;
   const f = s.facts;
   const defaultable = act.a === "tap" || act.a === "drag" || act.a === "dismiss";
   if (!f) return defaultable ? { state: s, effects: [UNCLAIMED] } : same(s);
@@ -268,9 +273,9 @@ function onAct(was: S, e: Extract<Event, { t: "act" }>): Out {
   const live = !!c && !s.inflight && f.mayAnswer;
   switch (act.a) {
     case "press": {
-      const all = [...(promptOf(s)?.buttons ?? []), ...(sheetOf(s)?.buttons ?? [])];
+      const all = [...(promptOf(was)?.buttons ?? []), ...(sheetOf(was)?.buttons ?? [])];
       const b = all.find((x) => x.id === act.button);
-      return b && b.enabled ? apply(s, b.run()) : same(s);
+      return b && b.enabled ? apply(s, b.run()) : same(was);
     }
     case "tap":
     case "drag": {
@@ -303,7 +308,7 @@ function onAct(was: S, e: Extract<Event, { t: "act" }>): Out {
       const k = kindOf(cc.d);
       const kind = { tap: (at: Reached) => k.tap(cc, at), drag: (from: Reached, onto: Reached) => k.drag(cc, from, onto) };
       // The one rule for a gesture on a group (resolve.ts): it commits only what cannot hang on which card was meant.
-      const out = resolve(g, cc.d, f, cc.draft, reach, kind);
+      const out = resolve(g, cc.d, f, cc.draft, cc.s.preview, reach, kind);
       if (!out) return same(cur);
       const step = out.r ? apply(cur, out.r, before) : { state: cur, effects: [...before, UNCLAIMED] };
       // A card the chooser offers that the gesture cannot use (refused, with a toast): the gesture waits for another.
@@ -387,10 +392,18 @@ function onDeadline(s: S, e: Extract<Event, { t: "deadline" }>): Out {
 
 function reduce(s: S, e: Event): Out {
   switch (e.t) {
-    case "whatIf":
-      return s.stop && s.decision?.whatIf && e.revision === s.previewRev
-        ? same({ ...s, preview: e.result, previewFailed: e.result === null })
-        : same(s);
+    case "whatIf": {
+      if (!s.stop || !s.decision?.whatIf || e.revision !== s.previewRev) return same(s);
+      if (!s.attackCandidates) return same({ ...s, preview: e.result, previewFailed: e.result === null });
+      if (s.inflight || !s.facts?.mayAnswer) return same({ ...s, attackCandidates: null });
+      const subset = e.result?.attackSubset;
+      const sel = subset?.additions.length ? [...s.draft.sel, ...subset.additions] : null;
+      const reason = subset ? subset.reason : "Forge couldn't check that pile. Try again or choose attackers individually.";
+      return {
+        state: { ...s, attackCandidates: null, draft: sel ? { ...s.draft, sel, held: [] } : s.draft },
+        effects: reason ? [{ kind: "toast", text: reason }] : [],
+      };
+    }
     case "snapshot":
       return onSnapshot(s, e);
     case "hits":
@@ -425,9 +438,15 @@ export function step(state: Parameters<typeof open>[0], e: Event): Step {
       || s.draft.sel.some((n, i) => n !== next.draft.sel[i]);
     const retry = e.t === "act" && e.stop === s.stop && e.act.a === "press"
       && e.act.button === "retry-preview" && s.previewFailed;
-    if (!changed && !retry) return { state: seal(next), effects: out.effects };
     const revision = s.previewRev + 1;
     const d = next.decision;
+    if (d?.whatIf && next.attackCandidates && next.attackCandidates !== s.attackCandidates) {
+      out.effects.push({ kind: "whatIf", body: { id: d.id, gen: d.gen, revision, answer: next.draft.sel, attackCandidates: next.attackCandidates } });
+      return { state: seal({ ...next, previewRev: revision }), effects: out.effects };
+    }
+    if (!changed && !retry) {
+      return { state: seal(s.attackCandidates && !next.attackCandidates ? { ...next, previewRev: revision } : next), effects: out.effects };
+    }
     if (d?.whatIf) {
       out.effects.push({ kind: "whatIf", body: { id: d.id, gen: d.gen, revision, answer: next.draft.sel } });
     }

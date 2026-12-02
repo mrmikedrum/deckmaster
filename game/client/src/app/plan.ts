@@ -7,7 +7,7 @@ import type { ChromeMode } from "../layout";
 import { NO_DECISION, planTable, reservations, tableInputOf } from "../layout";
 import type { DecisionFacts } from "../layout";
 import type { TableModel } from "../model";
-import { pickedOptions } from "../play";
+import { combatPreview, pickedOptions } from "../play";
 import { cardIdentity } from "../protocol";
 import type { BoardCues } from "../play";
 import type { CardId, Decision } from "../protocol";
@@ -35,9 +35,9 @@ function pairsKey(cues: BoardCues): string {
   return [...d.attacks.map((a) => `${a.attacker}>${to(a.defender)}`), ...d.blocks.map((b) => `${b.blocker}|${b.attacker}`)].join(",");
 }
 
-function keyOf(model: TableModel, s: AppState, mode: ChromeMode, pairs: string, settling: boolean, d: DecisionFacts, selected: ReadonlySet<CardId>, picks: readonly number[]): string {
+function keyOf(model: TableModel, s: AppState, mode: ChromeMode, pairs: string, settling: boolean, d: DecisionFacts, selected: ReadonlySet<CardId>, picks: readonly number[], previewRevision: number | null): string {
   const { w, h, safe } = s.viewport;
-  return `${model.gen}|${model.rev}|${model.decisionRev}|${w}x${h}|${safe.top},${safe.right},${safe.bottom},${safe.left}|${mode}|${pairs}|${stackHeldOf(s, model) ? "held" : ""}|${blockedOf(model).join(",")}|${s.session.stop ?? ""}|${d.kind ?? ""}:${d.options.join(",")}:${d.draft.join(",")}|${[...selected].join(",")}|${picks.join(",")}|${settling ? "settling" : ""}`;
+  return `${model.gen}|${model.rev}|${model.decisionRev}|${w}x${h}|${safe.top},${safe.right},${safe.bottom},${safe.left}|${mode}|${pairs}|${stackHeldOf(s, model) ? "held" : ""}|${blockedOf(model).join(",")}|${s.session.stop ?? ""}|${d.kind ?? ""}:${d.options.join(",")}:${d.draft.join(",")}|${[...selected].join(",")}|${picks.join(",")}|${previewRevision ?? ""}|${settling ? "settling" : ""}`;
 }
 
 /**
@@ -99,12 +99,13 @@ export function replan(s: AppState, cues: BoardCues, settling = false): Replanne
   const pileSelected = new Set<CardId>();
   if (setOpen) for (const [id, mark] of cues.marks.cards) if (mark === "selected") pileSelected.add(id);
   const picks = pickedOptions(s.play);
-  const key = keyOf(model, s, mode, pairsKey(cues), settling, decision, pileSelected, picks);
+  const preview = combatPreview(s.play);
+  const key = keyOf(model, s, mode, pairsKey(cues), settling, decision, pileSelected, picks, preview?.revision ?? null);
   if (key === s.planKey) return { state: s, error: null };
   try {
     const plan = planTable(
       tableInputOf(model, {
-        copyKeys: cardIdentity(model.view, s.session.decision, picks).keys,
+        copyKeys: cardIdentity(model.view, s.session.decision, picks, preview).keys,
         viewport: { w: s.viewport.w, h: s.viewport.h },
         safe: s.viewport.safe,
         mode,

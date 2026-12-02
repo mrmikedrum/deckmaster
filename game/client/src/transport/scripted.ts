@@ -110,7 +110,8 @@ export function scriptedTransport(opts: ScriptedOptions): ScriptedTransport {
       if (opts.autoReply) emit({ t: "answered", ...base(), epoch, token, outcome: opts.autoReply });
     },
     whatIf(epoch, body) {
-      const recorded = opts.previews?.[body.answer.join(",")];
+      const key = body.attackCandidates ? `${body.answer.join(",")}|${body.attackCandidates.join(",")}` : body.answer.join(",");
+      const recorded = opts.previews?.[key];
       const json = recorded && typeof recorded === "object" ? { ...recorded, ok: true, id: body.id, revision: body.revision } : null;
       emit({ t: "whatIf", ...base(), epoch, revision: body.revision, result: decodeWhatIf(json, body) });
     },

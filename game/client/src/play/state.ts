@@ -75,6 +75,7 @@ export interface S {
   readonly previewRev: number;
   readonly preview: WhatIf | null;
   readonly previewFailed: boolean;
+  readonly attackCandidates: readonly number[] | null;
   /** A sheet the player opened (or play opened for them). */
   readonly sheet: Sheet | null;
   /** A sheet-mode choice's chooser, set aside by the player. */
@@ -121,6 +122,7 @@ export const INITIAL: S = {
   previewRev: 0,
   preview: null,
   previewFailed: false,
+  attackCandidates: null,
   sheet: null,
   chooserClosed: false,
   pending: null,

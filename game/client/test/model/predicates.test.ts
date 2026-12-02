@@ -144,12 +144,12 @@ describe("copy identity on the board", () => {
   ];
   it("copies in the same state share it", () => {
     const m = tableOf({ seats: { You: { battlefield: [base, token(2, "Soldier Token", "You")] } } });
-    const keys = cardIdentity(m.view, m.decision, []).keys;
+    const keys = cardIdentity(m.view, m.decision, [], null).keys;
     expect(keys[1]).toBe(keys[2]);
   });
   it.each(variants)("%s differs", (_, other) => {
     const m = tableOf({ seats: { You: { battlefield: [base, other] } } });
-    const keys = cardIdentity(m.view, m.decision, []).keys;
+    const keys = cardIdentity(m.view, m.decision, [], null).keys;
     expect(keys[1]).not.toBe(keys[2]);
   });
 });

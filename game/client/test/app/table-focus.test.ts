@@ -552,8 +552,8 @@ describe("a chooser for a gesture", () => {
     tap(r, islands(r));
     expect(r.commits.at(-1)!.view.sift?.prints?.map((p) => p.members)).toEqual([[10], [11]]);
     const { view, decision } = r.state.model!;
-    expect(admitsSwap(view, decision, [], 10 as CardId, 11 as CardId)).toBe(true);
-    expect(admitsSwap(view, decision, [2, 3, 1], 10 as CardId, 11 as CardId)).toBe(false);
+    expect(admitsSwap(view, decision, [], null, 10 as CardId, 11 as CardId)).toBe(true);
+    expect(admitsSwap(view, decision, [2, 3, 1], null, 10 as CardId, 11 as CardId)).toBe(false);
     expectPrintTap(r, 10, 10);
     act({ a: "press", button: "pay" });
     expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [2, 3] }]);
@@ -1158,6 +1158,32 @@ describe("the clash, a table layer", () => {
     expect(view().board.combat?.blocks).toEqual([{ blocker: 30, attacker: 41 }]);
   });
 
+  it("splits a blocker with a pruned pair from the eleven other copies", () => {
+    const env = fight({ v: 1, at: "You" });
+    const [mine, theirs] = (env.view as { players: Json[] }).players;
+    const members = Array.from({ length: 12 }, (_, i) => (406 + i) as CardId);
+    mine!.battlefield = members.map((id) => creature(id, "Elite Vanguard", "You"));
+    theirs!.battlefield = [creature(40, "Tangle Angler", "Atraxa"), creature(41, "Grizzly Bears", "Atraxa")];
+    const refs = members.flatMap((card) => [40, 41].map((blocks) => ({ card, blocks })));
+    env.decision = {
+      id: 7, kind: "block", turn: "T1 combat", repeat: false, whatIf: true, options: refs.map(({ blocks }) => `Block ${blocks}`),
+      refs, min: 0, max: refs.length,
+    };
+    const preview = { committable: false, available: refs.flatMap((_, i) => i === 1 ? [] : [i + 1]), unverified: [], costs: [], limited: false };
+    const r = started(env, { "": preview });
+    r.frame((r.now += 10));
+    const { view, decision } = r.state.model!;
+    expect(admitsSwap(view, decision, [], preview, members[0]!, members[1]!)).toBe(false);
+    expect(admitsSwap(view, decision, [], preview, members[1]!, members[2]!)).toBe(true);
+    const copies = groups(r).find((g) => g.members.includes(members[1]!))!;
+    expect(copies.members).toEqual(members.slice(1));
+    expect(groups(r).find((g) => g.members.includes(members[0]!))?.members).toEqual([members[0]]);
+    tap(r, copies);
+    r.send({ a: "tap", on: { card: 41 as CardId } });
+    r.frame((r.now += 10));
+    expect(play.present(r.state.play).board.combat?.blocks).toEqual([{ blocker: members[1], attacker: 41 }]);
+  });
+
   function guardedAttack(merged: boolean, refs: { card: number; to: string }[]) {
     const env = declaring(1) as Json & { view: Json & { players: Json[] } };
     const own = env.view.players[0]!;
@@ -1167,6 +1193,35 @@ describe("the clash, a table layer", () => {
       : { ...env.decision as Json, whatIf: true, options: refs.map(({ to }) => to), max: refs.length, refs };
     return env;
   }
+
+  it.each([false, true].flatMap((merged) => [false, true].map((limited) => ({ merged, limited }))))(
+    "drags only the requested pile and takes Forge’s verified subset (merged=$merged, restricted=$limited)", ({ merged, limited }) => {
+      const members = Array.from({ length: 12 }, (_, i) => (400 + i) as CardId);
+      const refs = [...members, 501].map((card) => ({ card, to: "Atraxa" }));
+      const env = guardedAttack(merged, refs);
+      env.view.players[0]!.battlefield = [...members.map((id) => creature(id, "Grizzly Bears", "You")), creature(501, "Savannah Lions", "You")];
+      const options = members.map((_, i) => i + 1);
+      const additions = limited ? options.slice(0, 1) : options;
+      const reason = limited ? "Only 1 of 12 could attack together." : undefined;
+      const preview = { committable: true, available: [...options, 13], costs: [], limited: false };
+      const r = started(env, {
+        "": preview,
+        [`|${options.join(",")}`]: { ...preview, attackSubset: { additions, reason } },
+        [additions.join(",")]: { ...preview, available: limited ? [] : [13] },
+      });
+      r.frame((r.now += 10));
+      const pile = groups(r).find((g) => g.members.length === members.length && g.members.every((id) => members.includes(id)))!;
+      expect(pile).toBeDefined();
+      r.send({ a: "drag", from: { group: pile.id, members: pile.members }, onto: { seat: seatId("Atraxa") } });
+      r.frame((r.now += 10));
+      expect(play.present(r.state.play).controls.prompt?.note).toContain("Checking the pile with Forge");
+      expect(play.present(r.state.play).board.combat).toBeNull();
+      r.frame((r.now += 10));
+      r.frame((r.now += 10));
+      expect(play.present(r.state.play).board.combat?.attacks.map((a) => a.attacker)).toEqual(additions.map((n) => members[n - 1]));
+      expect(r.state.narrative.toasts.map((toast) => toast.text)).toEqual(reason ? [reason] : []);
+    },
+  );
 
   it.each([false, true])("uses Forge additions and the maximum bulk attack (merged=%s)", (merged) => {
     const env = guardedAttack(merged, [{ card: 30, to: "Atraxa" }, { card: 31, to: "Atraxa" }]);

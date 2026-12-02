@@ -71,7 +71,7 @@ export function tableInputOf(model: TableModel, o: TableInputOptions): TableInpu
   // The near place is the camera's: the perspective's seat, whether or not it is still in the game (out, its board is
   // empty and its plate says so). The other places are the opponents still in the game: one out gives its room back
   // (its plate stays, a chip). With none left the game is over and the table is the near place alone.
-  const copyKeys = o.copyKeys ?? cardIdentity(model.view, model.decision, []).keys;
+  const copyKeys = o.copyKeys ?? cardIdentity(model.view, model.decision, [], null).keys;
   const seats = boards(model, copyKeys).filter((b, i) => i === 0 || !model.seat(b.seat)?.out);
   return {
     viewport: o.viewport,

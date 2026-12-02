@@ -280,9 +280,14 @@ class Table:
         picks, revision = body.get("answer"), body.get("revision")
         if not isinstance(picks, list) or any(type(p) is not int for p in picks) or type(revision) is not int:
             return {"ok": False, "error": "invalid draft"}
+        request = {"cmd": "what_if", "session": session, "id": body["id"], "revision": revision, "answer": picks}
+        if "attackCandidates" in body:
+            candidates = body["attackCandidates"]
+            if not isinstance(candidates, list) or any(type(p) is not int for p in candidates):
+                return {"ok": False, "error": "invalid attack candidates"}
+            request["attackCandidates"] = candidates
         try:
-            result = engine.request({"cmd": "what_if", "session": session, "id": body["id"],
-                                     "revision": revision, "answer": picks})
+            result = engine.request(request)
             with self.lock:
                 pending = self.snapshot.get("decision")
                 if (self.session != session or self.snapshot.get("gen") != body.get("gen")

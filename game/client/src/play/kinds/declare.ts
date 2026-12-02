@@ -65,6 +65,7 @@ function aim(x: Declare, cards: readonly CardId[], to: string | number, keep: re
     const options = atTarget.filter((n) => !assigned.has(x.refs[n - 1]!.card));
     const matches = options.filter((n) => cards.includes(x.refs[n - 1]!.card));
     if (!matches.length) return { toast: "Forge hasn't offered that attack" };
+    if (drag && matches.length > 1) return { attackCandidates: matches };
     if (matches.length > 1 && matches.length === options.length) {
       const largest = x.preview?.allAttack[String(matches[0])];
       if (!largest) return { toast: "Forge couldn't verify a bulk attack. Choose attackers individually." };

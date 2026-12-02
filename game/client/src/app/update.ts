@@ -177,6 +177,7 @@ function route(s: AppState, m: Msg): Step {
     case "whatIf": {
       const tx: Tx = { s, fx: [] };
       toPlay(tx, { t: "whatIf", at: m.at, revision: m.revision, result: m.result }, m.at);
+      plan(tx, m.at, s);
       return done(tx);
     }
     case "answered":

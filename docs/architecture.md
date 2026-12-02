@@ -515,8 +515,11 @@ engine to them. The rules:
   decision id before and after forwarding `what_if` to the parked engine session. The reply echoes `id` and `revision`
   and includes `committable`, an optional player-facing `reason`, verified `available` pairs,
   eligible `unverified` pairs, `costs`, and `limited` when search or experimental projection reached its budget.
+  Copy identity uses each pair's verified or unverified status alongside the ordered draft.
   An attack pair for an assigned creature replaces its assignment. During attack planning,
   `allAttack` maps an addition to the largest draft verified for its defender.
+  A pile drag sends optional `attackCandidates` with the unchanged draft. Forge replies with `attackSubset.additions`,
+  the largest verified subset of those candidates, and a `reason` when the full pile could not be added.
   `paymentUnverified` and `validationUnverified` permit a final live check with `committable` false.
   With experimental forecasts enabled, an optional `outcome` has `ifUnblocked`, `players` (damage and signed life/poison deltas),
   `creatures` (id, died, final zone), individual `damage` and `assumptions`.

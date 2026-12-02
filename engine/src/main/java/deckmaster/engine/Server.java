@@ -230,6 +230,10 @@ public final class Server {
             case "what_if": {
                 List<Integer> picks = new ArrayList<>();
                 request.getAsJsonArray("answer").forEach(e -> picks.add(e.getAsInt()));
+                List<Integer> candidates = request.has("attackCandidates") ? new ArrayList<>() : null;
+                if (candidates != null) {
+                    request.getAsJsonArray("attackCandidates").forEach(e -> candidates.add(e.getAsInt()));
+                }
                 long id = request.get("id").getAsLong();
                 Map<String, Object> reply = ok();
                 long searchMillis = request.has("searchMs") ? request.get("searchMs").getAsLong() : 90;
@@ -242,7 +246,7 @@ public final class Server {
                 if (forecastMillis < 0 || forecastMillis > 2500) {
                     throw new IllegalArgumentException("forecastMs must be between 0 and 2500");
                 }
-                reply.putAll(session.channel.whatIf(id, picks, searchMillis * 1_000_000, forecastMillis * 1_000_000));
+                reply.putAll(session.channel.whatIf(id, picks, candidates, searchMillis * 1_000_000, forecastMillis * 1_000_000));
                 reply.put("id", id);
                 reply.put("revision", request.get("revision").getAsLong());
                 return reply;

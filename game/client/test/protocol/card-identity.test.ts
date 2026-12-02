@@ -37,9 +37,9 @@ const snapshot = (o: {
   return { view: r.value.view!, decision: r.value.decision };
 };
 const copies = ({ view, decision }: ReturnType<typeof snapshot>) => {
-  const keys = cardIdentity(view, decision, []).keys;
+  const keys = cardIdentity(view, decision, [], null).keys;
   const same = keys[10] === keys[11];
-  expect(same).toBe(admitsSwap(view, decision, [], 10 as CardId, 11 as CardId));
+  expect(same).toBe(admitsSwap(view, decision, [], null, 10 as CardId, 11 as CardId));
   return same;
 };
 
@@ -86,12 +86,24 @@ describe("copy identity under a swap of cards 10 and 11", () => {
 
   it("reuses copy keys on a life-only revision, including the option draft", () => {
     const { view, decision } = snapshot();
-    const keys = cardIdentity(view, decision, [1]).keys;
+    const keys = cardIdentity(view, decision, [1], null).keys;
     expect(keys[10]).not.toBe(keys[11]);
-    expect(admitsSwap(view, decision, [1], 10 as CardId, 11 as CardId)).toBe(false);
+    expect(admitsSwap(view, decision, [1], null, 10 as CardId, 11 as CardId)).toBe(false);
     const next = structuredClone(view);
     const [you, ...others] = next.players;
-    expect(cardIdentity({ ...next, players: [{ ...you!, life: 19 }, ...others] }, decision, [1]).keys).toBe(keys);
+    expect(cardIdentity({ ...next, players: [{ ...you!, life: 19 }, ...others] }, decision, [1], null).keys).toBe(keys);
+  });
+
+  it.each([
+    { available: [1, 2], unverified: [], equivalent: true },
+    { available: [], unverified: [2, 1], equivalent: true },
+    { available: [1], unverified: [2], equivalent: false },
+    { available: [1], unverified: [], equivalent: false },
+  ])("uses current option status in the swap oracle ($available, $unverified)", ({ equivalent, ...preview }) => {
+    const { view, decision } = snapshot();
+    const keys = cardIdentity(view, decision, [], preview).keys;
+    expect(keys[10] === keys[11]).toBe(equivalent);
+    expect(admitsSwap(view, decision, [], preview, 10 as CardId, 11 as CardId)).toBe(equivalent);
   });
 
   it("does not rename a stack instance id or an unbranded count", () => {

@@ -22,4 +22,5 @@ export { cardsWanted } from "./needs";
 export type * from "./types";
 
 export const previewRevision = (s: State): number => open(s).previewRev;
-export const combatOutcome = (s: State) => open(s).preview?.outcome ?? null;
+export const combatPreview = (s: State) => open(s).preview;
+export const combatOutcome = (s: State) => combatPreview(s)?.outcome ?? null;

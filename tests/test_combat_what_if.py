@@ -393,6 +393,31 @@ class CombatWhatIfTest(unittest.TestCase):
             self.assertEqual(player(out, "Opponent")["damage"], 0)
             self.assertEqual(player(out, "Dack")["damage"], 2)
 
+    def test_dragged_attack_subset_excludes_other_attackers_and_uses_forge_limits(self):
+        with table_engine(forecasts=False):
+            for restricted in (False, True):
+                with self.subTest(restricted=restricted), scenario() as table:
+                    table.setup({"You": ["Grizzly Bears"] * 12 + ["Savannah Lions"],
+                                 "Opponent": ["Silent Arbiter"] if restricted else []})
+                    who, decision, view, (lion,) = table.attack(["Savannah Lions"])
+                    bears = {c["id"] for c in view["players"][0]["battlefield"] if c["name"] == "Grizzly Bears"}
+                    candidates = [i for i, ref in enumerate(decision["refs"], 1) if ref["card"] in bears]
+                    self.assertEqual(len(candidates), 12)
+                    initial = table.draft(who, decision, [])
+                    self.assertIn(lion, initial["available"])
+                    subset = table.draft(who, decision, [], attackCandidates=candidates)["attackSubset"]
+                    if restricted:
+                        self.assertEqual(len(subset["additions"]), 1)
+                        self.assertIn(subset["additions"][0], candidates)
+                        self.assertIn("Only 1 of 12", subset["reason"])
+                    else:
+                        self.assertEqual(subset, {"additions": candidates})
+                    self.assertEqual(table.draft(who, decision, []), dict(initial, revision=table.revision))
+                    table.answer(who, decision, subset["additions"])
+                    _, _, after = table.advance(lambda _, d, v: d["kind"] == "play" and v["phase"] == "MAIN2")
+                    self.assertEqual(next(p["life"] for p in after["players"] if p["name"] == "Opponent"),
+                                     40 - 2 * len(subset["additions"]))
+
     def test_revealed_library_top_preserves_the_live_attack(self):
         with table_engine(), scenario() as table:
             table.setup({"You": ["Vampire Nocturnus"], "Opponent": ["Wind Drake"]})

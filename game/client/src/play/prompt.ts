@@ -76,12 +76,13 @@ export function promptOf(s: S): PromptOf | null {
     hint: words.hint ?? null,
     note: [
       words.note,
+      s.attackCandidates ? "Checking the pile with Forge…" : null,
       s.previewFailed ? "Combat validation is unavailable" : s.preview?.reason,
       s.preview?.unverified.length ? "Unverified pairs are available. Forge checks the full declaration." : null,
       ...(s.preview?.costs ?? []),
     ].filter(Boolean).join(" · ") || null,
     context: context(c.d, f) || null, // the chrome shows the stack summary in its place while the stack layer is up
-    buttons: bs,
+    buttons: s.attackCandidates ? bs.map((b) => b.id === "attack" ? { ...b, enabled: false } : b) : bs,
     countdown: s.auto ? { from: s.auto.from, ms: s.auto.ms } : null,
   };
 }
