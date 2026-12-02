@@ -9,6 +9,21 @@ import type { Role } from "./predicates";
 import { roleOf } from "./predicates";
 import type { StackItem, TableModel } from "./table";
 
+/** A card's state, its identity aside, including the state of what is attached to it. */
+export function cardState(m: TableModel, c: Card, seen: ReadonlySet<CardId> = new Set()): string {
+  const rest = Object.fromEntries(Object.entries(c).filter(([k]) => k !== "id" && k !== "attachedTo"));
+  const inner = new Set([...seen, c.id]);
+  const dressed = m.attachments(c.id).flatMap((a) => {
+    const x = m.cards.get(a);
+    return x && !inner.has(a) ? [cardState(m, x, inner)] : [];
+  });
+  return JSON.stringify([canon(rest), dressed.sort()]);
+}
+
+/** Plain data with its keys in order, so equal data reads equal. */
+const canon = (v: unknown): unknown =>
+  Array.isArray(v) ? v.map(canon) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, canon(x)])) : v;
+
 export function stackValues(item: Pick<StackItem, "x" | "modes">): string[] {
   return [...(item.x === null ? [] : [`X = ${item.x}`]), ...item.modes.filter(Boolean)];
 }

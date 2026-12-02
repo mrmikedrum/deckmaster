@@ -13,11 +13,11 @@ export interface Picked {
 
 /** live.js `toggle`: a tap on the table takes an option back, adds it, or (one wanted) swaps it. */
 export function toggle(sel: readonly number[], o: number, d: Bounds): Picked {
-  let next: number[];
+  let next: readonly number[];
   if (sel.includes(o)) next = sel.filter((x) => x !== o);
   else if (sel.length < d.max) next = [...sel, o];
   else if (d.max === 1) next = [o];
-  else next = [...sel];
+  else next = sel;
   return { sel: next, done: d.max === 1 && d.min === 1 && next.length === 1 && !d.repeat };
 }
 

@@ -3,7 +3,8 @@
 // Both are arranged from the committed plan and the model, so a sheet's page never replans the table (the first one opened changes the chrome's mode, which does, moving nothing); the stack as the
 // focus is the plan's own `stackUp`. Pure.
 import type { TableModel } from "../model";
-import { arrCard } from "./arrange/card";
+import { cardState } from "../model";
+import { arrCardOf } from "./arrange/card";
 import type { ArrCard, CardPlace } from "./arrange/contract";
 import { pileUnits, spreadUnits } from "./arrange/policies/sheet";
 import { S_TABLE } from "./arrange/scale";
@@ -133,9 +134,11 @@ function make(model: TableModel, plan: TablePlan, focus: SheetFocus, page: numbe
     if ("card" in d.target) damage.set(d.target.card, (damage.get(d.target.card) ?? 0) + d.amount);
   }
   const card = (id: CardId, zone: boolean): ArrCard | null => {
-    const c = arrCard(model, id);
-    if (!c || focus.kind === "spread") return c;
-    return { ...c, tapped: !zone && c.tapped, lookKey: `${c.lookKey}|${damage.get(id) ?? 0}` };
+    const source = model.cards.get(id);
+    if (!source) return null;
+    const c = arrCardOf(source);
+    if (focus.kind === "spread") return c;
+    return { ...c, tapped: !zone && c.tapped, lookKey: JSON.stringify([cardState(model, source), damage.get(id) ?? 0]) };
   };
   let seat: SeatId | null, zone: PileCards["zone"] = null, id: string, units;
   if (focus.kind === "pile") {

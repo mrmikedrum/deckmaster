@@ -325,6 +325,27 @@ describe("a chooser for a gesture", () => {
     expect(r.transport.answers).toEqual([]);
   });
 
+  it.each(["targets", "choose"])("a collapsed print replaces an optional %s pick", (kind) => {
+    const { r, g } = opened(paying(1, {
+      id: 1, kind, turn: "T1 main1", prompt: kind === "targets" ? "Target up to one land" : "Sacrifice up to one land", repeat: false,
+      options: Array.from({ length: 5 }, () => "Island"), refs: Array.from({ length: 5 }, (_, i) => ({ card: 10 + i })), min: 0, max: 1,
+    }));
+    tapPrint(r, 14);
+    expect(play.present(r.state.play).board.marks.cards.get(14 as CardId)).toBe("selected");
+    tap(r, g);
+    expect(r.commits.at(-1)!.view.sift?.prints?.find((p) => p.card.id === 10)?.members).toEqual([10, 11, 12, 13]);
+    tapPrint(r, 10);
+    expect(play.present(r.state.play).board.marks.cards.get(10 as CardId)).toBe("selected");
+    expect(r.commits.at(-1)!.view.inspector).toBeNull();
+    if (r.commits.at(-1)!.view.sift) {
+      r.inputs.push({ t: "dismiss", stamp: { at: r.now, commit: r.state.commit } });
+      r.frame((r.now += 10));
+    }
+    r.send({ a: "press", button: "done" });
+    r.frame((r.now += 10));
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [1] }]);
+  });
+
   it("keeps identical-looking sources with different engine options distinct", () => {
     const fixture = paying(1);
     const decision = fixture["decision"] as { options: string[] };
@@ -401,6 +422,19 @@ describe("a chooser for a gesture", () => {
     e.decision = { id: 1, kind: "attack", turn: "T1 main1", prompt: "attackers", repeat: false, options: refs.map(() => "attack"), refs, min: 0, max: refs.length };
     return e;
   }
+
+  it("keeps a summoning-sick copy inspectable on its own in a pass-only stop", () => {
+    const e = bears(1, [20, 21, 22, 23]);
+    e.decision = board({ v: 1 }).decision;
+    const field = (e.view as { players: Json[] }).players[0]!.battlefield as Json[];
+    Object.assign(field[1]!, { owner: "You", sick: true });
+    const r = started(e);
+    const g = groups(r).find((g) => [20, 21, 22, 23].every((id) => g.members.includes(id as CardId)))!;
+    tap(r, g);
+    expect(r.commits.at(-1)!.view.sift?.prints?.filter((p) => p.card.name === "Grizzly Bears").map((p) => p.members)).toEqual([[20, 22, 23], [21]]);
+    tapPrint(r, 21);
+    expect(r.commits.at(-1)!.view.inspector?.card).toBe(21);
+  });
 
   it("a selected print puts down one of several held attackers and counts down", () => {
     const r = started(bears(1, [20, 21, 22, 23]));
