@@ -147,7 +147,16 @@ export function createLoop(initial: AppState, ports: LoopPorts): Loop {
     if (report.fault !== null) {
       state = { ...state, faults: report.terminal ? terminalFault(state.faults, report.fault) : renderFault(state.faults, report.fault, now) };
       ports.log?.report(logEntry(state, "error", "render", report.fault));
-    } else state = { ...state, faults: renderOk(state.faults) };
+    } else {
+      const { session, narrative } = state;
+      const combatCost = session.combatCostToast;
+      if (combatCost && session.gen !== null && combatCost.through > session.lastUnpaidCombatCost
+          && narrative.toasts.at(-1)?.id === combatCost.toastId) {
+        ports.transport.ackCombatCosts(session.gen, combatCost.through);
+        state = { ...state, session: { ...session, lastUnpaidCombatCost: combatCost.through } };
+      }
+      state = { ...state, faults: renderOk(state.faults) };
+    }
     if (sceneNews(state, report)) reports.push({ t: "scene", at: now, report });
     state = committed(state, report, now);
     try {

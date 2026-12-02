@@ -221,6 +221,9 @@ public final class Server {
         switch (cmd) {
             case "decision":
                 return progress(session);
+            case "ack_unpaid_combat_costs":
+                session.combatFacts.acknowledgeUnpaidCombatCosts(request.get("through").getAsInt());
+                return ok();
             case "what_if": {
                 List<Integer> picks = new ArrayList<>();
                 request.getAsJsonArray("answer").forEach(e -> picks.add(e.getAsInt()));

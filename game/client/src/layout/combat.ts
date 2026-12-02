@@ -25,12 +25,14 @@ export function engineCombat(model: TableModel): CombatPairs | null {
 }
 
 /**
- * The combat to show: a draft over the engine's (live.js `prepare`'s G.combat). An attack draft is the attacks picked so
- * far; a block draft adds its own pairs to those already declared by other seats.
+ * The combat to show: a draft over the engine's. An attack draft adds to the retained declaration or changes
+ * a creature's defender. A block draft adds its pairs to those already declared by other seats.
  */
 export function mergeCombat(engine: CombatPairs | null, draft: CombatPairs | null): CombatPairs | null {
   if (!draft) return engine && (engine.attacks.length || engine.blocks.length) ? engine : null;
-  const attacks = draft.attacks.length ? draft.attacks : (engine?.attacks ?? []);
+  const assignments = new Map((engine?.attacks ?? []).map((a) => [a.attacker, a]));
+  for (const a of draft.attacks) assignments.set(a.attacker, a);
+  const attacks = [...assignments.values()];
   const pairs = new Map((draft.attacks.length ? [] : engine?.blocks ?? []).map((b) => [`${b.blocker}|${b.attacker}`, b]));
   for (const b of draft.blocks) pairs.set(`${b.blocker}|${b.attacker}`, b);
   const blocks = [...pairs.values()];

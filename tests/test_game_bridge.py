@@ -584,6 +584,21 @@ class CardImageTest(unittest.TestCase):
 
 
 class AnswerStatusTest(unittest.TestCase):
+    def test_combat_cost_acknowledgement_checks_generation_and_filters_stale_views(self):
+        t = table()
+        reports = [{"id": 1, "text": "Fencing Ace stayed home."}, {"id": 2, "text": "Grizzly Bears stayed home."}]
+        snapshot = dict(t.snapshot, view={"unpaidCombatCosts": reports})
+        t.show(snapshot, t.generation, "s1")
+        with mock.patch.object(engine, "request") as request:
+            t.acknowledge_combat_costs(t.generation - 1, 1)
+            t.acknowledge_combat_costs(t.generation, 3)
+            request.assert_not_called()
+            t.acknowledge_combat_costs(t.generation, 1)
+            request.assert_called_once_with({"cmd": "ack_unpaid_combat_costs", "session": "s1", "through": 1}, start=False)
+            self.assertEqual(t.snapshot["view"]["unpaidCombatCosts"], reports[1:])
+            t.show(snapshot, t.generation, "s1")
+            self.assertEqual(t.snapshot["view"]["unpaidCombatCosts"], reports[1:])
+
     def test_an_accepted_answer_is_working_until_the_engine_returns_then_applied(self):
         t, eng = table(), Engine("block")
         with mock.patch.object(engine, "request", eng.request):

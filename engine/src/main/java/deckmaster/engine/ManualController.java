@@ -1291,8 +1291,6 @@ public class ManualController extends PlayerControllerAi {
 
     @Override
     public void declareAttackers(Player attacker, Combat combat) {
-        // Forge can ask again after dropping an unpaid attacker. The next answer replaces the declaration.
-        combat.clearAttackers();
         List<Card> creatures = new ArrayList<>();
         List<GameEntity> defenders = new ArrayList<>();
         List<String> options = new ArrayList<>();
@@ -1329,7 +1327,13 @@ public class ManualController extends PlayerControllerAi {
             return out;
         }, null, draft);
         if (!declared[0]) {
-            draft.apply(combat, picks);
+            List<Card> chosen = draft.apply(combat, picks);
+            if (draft.reasked() && !CombatUtil.validateAttackers(combat)) {
+                // Match the native continuation on main when the retained attack still needs repair.
+                chosen.forEach(combat::removeFromCombat);
+                session.recorder.write("attack", "failed", "breaks an attack requirement", "by", "ai");
+                super.declareAttackers(attacker, combat);
+            }
         }
         trace("attackers picks=" + picks + " ai=" + declared[0] + " declared=" + combat.getAttackers());
     }

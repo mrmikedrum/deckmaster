@@ -211,6 +211,58 @@ def native_tax_trace(preview=False):
                     record=record(live_end["records"]), replay_record=record(fork_end["records"]))
 
 
+def native_reask_trace(initial, addition, preview=False):
+    """Run a paid-attack retry against either main or this branch."""
+    with table_engine(table=False, forecasts=False):
+        start = engine.request(dict(cmd="start", commanders=["Marath, Will of the Wild"],
+                                    main=[[50, "Forest"], [49, "Island"]], opponents=1, seed=121, turns=4))
+
+        def run(cmd, **kwargs):
+            return engine.request(dict(cmd=cmd, session=start["session"], **kwargs))
+
+        run("answer", answer=[1])
+        for card in dict.fromkeys(initial + addition):
+            run("override", args=["create", card])
+        declared = False
+        retry = None
+        try:
+            for _ in range(30):
+                d = run("decision")["decision"]
+                view = run("view")["view"]
+                if d["kind"] == "attack":
+                    self_cards = next(p["battlefield"] for p in view["players"] if p["name"] == view["me"])
+                    names = {c["id"]: c["name"] for c in self_cards}
+                    picks = [next(i for i, ref in enumerate(d["refs"], 1) if names[ref["card"]] == name)
+                             for name in (addition if declared else initial)]
+                    if declared:
+                        if retry is not None:
+                            raise AssertionError("the retry did not resolve the combat")
+                        retry = dict(shown=sorted(names[a["id"]] for a in view["combat"]["attackers"]),
+                                     accepted=[d["options"][i - 1] for i in picks], offered=d["options"])
+                        if preview:
+                            report = run("what_if", id=d["id"], revision=1, answer=picks)
+                            if addition and not report["committable"]:
+                                raise AssertionError(report)
+                            if not addition and (not report["validationUnverified"] or "Forge will choose" not in report["reason"]):
+                                raise AssertionError(report)
+                    run("answer", id=d["id"], answer=picks)
+                    declared = True
+                elif retry is not None and d["kind"] == "play" and view["phase"] == "MAIN2":
+                    return dict(retry=retry, phase=view["phase"], life={p["name"]: p["life"] for p in view["players"]},
+                                tapped=[c["name"] for c in view["players"][0]["battlefield"] if c.get("tapped")])
+                else:
+                    run("answer", answer=CombatTable.default(d))
+            raise AssertionError("the game did not return to priority after redeclaring")
+        finally:
+            run("end")
+
+
+TAX_REASKS = {
+    "pass": (["Mogg Flunkies", "Qal Sisma Behemoth"], []),
+    "supplement": (["Orcish Conscripts", "Juggernaut", "Qal Sisma Behemoth"], ["Grizzly Bears"]),
+}
+
+
 @unittest.skipUnless(engine.FORGE_BUILD.exists(), "requires installed Forge")
 class CombatWhatIfTest(unittest.TestCase):
     def test_palace_guard_blocks_two_and_masako_allows_tapped_blocker(self):
@@ -467,26 +519,12 @@ class CombatWhatIfTest(unittest.TestCase):
             you = next(p for p in after["players"] if p["name"] == "You")
             self.assertEqual(sum(c.get("tapped", False) for c in you["battlefield"] if c["name"] == "Plains"), 2)
 
-    def test_redeclaring_after_an_unpaid_attacker_starts_withdrawn(self):
-        with table_engine(forecasts=False), scenario() as table:
-            table.setup({"You": ["Mogg Flunkies", "Qal Sisma Behemoth"]})
-            who, d, _, picks = table.attack(["Mogg Flunkies", "Qal Sisma Behemoth"])
-            self.assertTrue(table.draft(who, d, picks)["paymentUnverified"])
-            table.answer(who, d, picks)
-
-            who, retry, view, retry_picks = table.attack(["Mogg Flunkies", "Qal Sisma Behemoth"])
-            self.assertNotEqual(retry["id"], d["id"])
-            self.assertEqual(view["combat"]["attackers"], [])
-            empty = table.draft(who, retry, [])
-            self.assertTrue(empty["committable"])
-            self.assertIn(retry_picks[0], empty["available"])
-            self.assertTrue(table.draft(who, retry, retry_picks)["paymentUnverified"])
-            table.answer(who, retry, [])
-
-            _, _, after = table.advance(lambda _, d, v: d["kind"] == "play" and v["phase"] == "MAIN2")
-            self.assertEqual(next(p for p in after["players"] if p["name"] == "Opponent")["life"], 40)
-            self.assertEqual([entry["text"] for entry in after["unpaidCombatCosts"]],
-                             ["Qal Sisma Behemoth stayed home because its attack cost wasn't paid."])
+    def test_reasked_attacks_match_mains_retained_combat_and_outcome(self):
+        expected = Path(__file__).parent / "fixtures" / "combat-reask-main.json"
+        traces = json.loads(expected.read_text())["traces"]
+        for case, (initial, addition) in TAX_REASKS.items():
+            with self.subTest(case=case):
+                self.assertEqual(native_reask_trace(initial, addition, preview=True), traces[case])
 
     def test_unpaid_blocker_removal_preserves_the_other_defenders_blocks(self):
         with table_engine(forecasts=False), scenario(SEATS + ("Dack",)) as table:
@@ -510,25 +548,46 @@ class CombatWhatIfTest(unittest.TestCase):
 
             _, _, after = table.advance(lambda _, d, v: d["kind"] == "play" and v["phase"] == "MAIN2")
             self.assertEqual({p["name"]: p["life"] for p in after["players"]}, {"You": 40, "Opponent": 40, "Dack": 38})
-            self.assertEqual([entry["text"] for entry in after["unpaidCombatCosts"]],
+            self.assertEqual([entry["text"] for entry in table.run("Dack", "view")["view"]["unpaidCombatCosts"]],
                              ["Qal Sisma Behemoth did not block Grizzly Bears because its block cost wasn't paid."])
 
-    def test_unpaid_attacker_report_includes_every_drop_in_a_large_declaration(self):
-        with table_engine(forecasts=False), scenario() as table:
+    def test_unpaid_attacker_reports_all_drops_to_the_declarer_only(self):
+        with table_engine(forecasts=False), scenario(SEATS + ("Dack",)) as table:
             table.setup({"You": ["Fencing Ace"] + ["Grizzly Bears"] * 63, "Opponent": ["Ghostly Prison"]})
             who, d, _, _ = table.attack()
-            picks = list(range(1, len(d["refs"]) + 1))
+            picks = [i for i, ref in enumerate(d["refs"], 1) if ref["to"] == "Opponent"]
             self.assertEqual(len(picks), 64)
             reply = table.draft(who, d, picks)
             self.assertTrue(reply["paymentUnverified"])
             self.assertEqual(len(reply["costs"]), 64)
             table.answer(who, d, picks)
 
-            _, _, after = table.advance(lambda _, d, v: d["kind"] == "play" and v["phase"] == "MAIN2")
-            self.assertEqual(next(p for p in after["players"] if p["name"] == "Opponent")["life"], 40)
-            self.assertEqual([entry["text"] for entry in after["unpaidCombatCosts"]],
-                             ["Fencing Ace stayed home, Grizzly Bears stayed home (×63) "
-                              "because their attack costs weren't paid."])
+            table.advance(lambda _, d, v: d["kind"] == "play" and v["phase"] == "MAIN2")
+            message = ("Fencing Ace stayed home, Grizzly Bears stayed home (×63) "
+                       "because their attack costs weren't paid.")
+            self.assertEqual([entry["text"] for entry in table.run("You", "view")["view"]["unpaidCombatCosts"]], [message])
+            for other in ("Opponent", "Dack"):
+                view = table.run(other, "view")["view"]
+                self.assertNotIn("unpaidCombatCosts", view)
+                self.assertIn(message, [entry["text"] for entry in view["log"]])
+
+    def test_unpaid_combat_costs_are_kept_until_the_declarer_acknowledges_them(self):
+        with table_engine(forecasts=False), scenario() as table:
+            table.setup({"You": ["Fencing Ace", "Grizzly Bears"], "Opponent": ["Ghostly Prison"]})
+            for i in range(17):
+                who, d, _, picks = table.attack(["Fencing Ace" if i == 0 else "Grizzly Bears"])
+                table.answer(who, d, picks)
+                table.advance(lambda _, d, v: d["kind"] == "play" and v["phase"] == "MAIN2")
+
+            notices = table.run("You", "view")["view"]["unpaidCombatCosts"]
+            self.assertEqual([notice["id"] for notice in notices], list(range(1, 18)))
+            self.assertIn("Fencing Ace", notices[0]["text"])
+            table.run("Opponent", "ack_unpaid_combat_costs", through=17)
+            self.assertEqual(table.run("You", "view")["view"]["unpaidCombatCosts"], notices)
+            table.run("You", "ack_unpaid_combat_costs", through=1)
+            self.assertEqual(table.run("You", "view")["view"]["unpaidCombatCosts"], notices[1:])
+            table.run("You", "ack_unpaid_combat_costs", through=17)
+            self.assertNotIn("unpaidCombatCosts", table.run("You", "view")["view"])
 
     def test_forge_keeps_a_vigilant_attacker_that_pays_another_attackers_tax(self):
         with table_engine(forecasts=False), scenario(SEATS + ("Dack",)) as table:
@@ -557,7 +616,7 @@ class CombatWhatIfTest(unittest.TestCase):
                 _, _, after = table.advance(lambda _, d, v: d["kind"] == "play" and v["phase"] == "MAIN2")
                 opponent = next(p for p in after["players"] if p["name"] == "Opponent")
                 self.assertEqual(opponent["life"], 40 if can_pay else 36)
-                self.assertEqual([e["text"] for e in after.get("unpaidCombatCosts", [])],
+                self.assertEqual([e["text"] for e in table.run("Opponent", "view")["view"].get("unpaidCombatCosts", [])],
                                  [] if can_pay else ["Hipparion did not block Rumbling Baloth because its block cost wasn't paid."])
 
     def test_prismatic_strands_keeps_the_chosen_color_in_the_forecast(self):

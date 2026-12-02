@@ -86,6 +86,27 @@ describe("settling an answer", () => {
     expect(r.state.narrative.toasts.map((notice) => notice.text)).toEqual([text]);
   });
 
+  it("shows pending combat notices on reload and acknowledges each only after rendering", () => {
+    const r = rig();
+    r.loop.start();
+    const first = envelope({ v: 12, decision: 3 });
+    first.view = {
+      ...(first.view as Record<string, unknown>),
+      unpaidCombatCosts: [{ id: 1, text: "Fencing Ace stayed home." }, { id: 2, text: "Grizzly Bears stayed home." }],
+    };
+    r.transport.push(first);
+    r.renderer.throwNext = "render interrupted";
+    r.frame(10);
+    expect(r.transport.combatCostAcks).toEqual([]);
+    expect(r.state.session.lastUnpaidCombatCost).toBe(0);
+    r.frame(20);
+    expect(toast(r)).toBe("Fencing Ace stayed home.");
+    expect(r.transport.combatCostAcks).toEqual([{ gen: 1, through: 1 }]);
+    r.frame(20 + NOTICE_MS);
+    expect(toast(r)).toBe("Grizzly Bears stayed home.");
+    expect(r.transport.combatCostAcks).toEqual([{ gen: 1, through: 1 }, { gen: 1, through: 2 }]);
+  });
+
   it("refused: play frees the prompt and says why", () => {
     const r = playing();
     r.reply(0, { t: "refused", reason: "not your priority" });

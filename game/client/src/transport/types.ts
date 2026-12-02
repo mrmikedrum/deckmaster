@@ -59,6 +59,8 @@ export interface Transport {
   stop(): void;
   /** Ends the snapshot at `v` (the one it delivered last): the next is released only after this. */
   ack(epoch: number, v: number, ack: Ack): void;
+  /** Confirm the last combat-cost notice shown by the renderer. */
+  ackCombatCosts(gen: number, through: number): void;
   /** POSTs an answer; its outcome arrives as `answered`. Never resent. */
   answer(token: AnswerToken, epoch: number, body: AnswerRequest): void;
   /** POSTs /api/new; the reply arrives as `started`. */

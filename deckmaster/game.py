@@ -65,6 +65,7 @@ class Table:
         self.session = None  # the engine session whose view the snapshot shows: where its decision is answered
         self.seats = {}
         self.generation = 0
+        self.unpaid_through = 0
         self.error = None
         self.log = []
         self.pilots = {}
@@ -86,6 +87,7 @@ class Table:
         """A new game: its gen, published as starting; whatever the last game's answer and watcher do now is ignored."""
         with self.lock:
             self.generation += 1
+            self.unpaid_through = 0
             self.answers += 1
             self.status = None
             self.session = None
@@ -108,6 +110,14 @@ class Table:
 
     def _store(self, snap):
         """Hold the lock. A changed snapshot is a new version, and wakes the long polls."""
+        view = snap.get("view")
+        if view and self.unpaid_through and "unpaidCombatCosts" in view:
+            view = dict(view)
+            remaining = [notice for notice in view.pop("unpaidCombatCosts")
+                         if notice["id"] > self.unpaid_through]
+            if remaining:
+                view["unpaidCombatCosts"] = remaining
+            snap = dict(snap, view=view)
         if snap != self.snapshot:
             self.snapshot = snap
             self.version += 1
@@ -229,6 +239,22 @@ class Table:
                         self._store({"state": "reconnecting", "gen": gen, "error": self.error, "answer": self.status})
                 time.sleep(retry)
                 retry = min(retry * 2, 5)
+
+    def acknowledge_combat_costs(self, gen, through):
+        with self.lock:
+            session = self.session
+            reports = (self.snapshot.get("view") or {}).get("unpaidCombatCosts", [])
+            if (gen != self.generation or session is None or through <= self.unpaid_through
+                    or not any(notice["id"] == through for notice in reports)):
+                return
+        try:
+            engine.request({"cmd": "ack_unpaid_combat_costs", "session": session, "through": through}, start=False)
+        except (engine.EngineError, OSError):
+            return  # The next poll repeats the acknowledgement.
+        with self.lock:
+            if gen == self.generation and session == self.session:
+                self.unpaid_through = max(self.unpaid_through, through)
+                self._store(self.snapshot)
 
     def what_if(self, body):
         """Preview only the decision published to this browser generation."""
@@ -1163,6 +1189,13 @@ class Handler(BaseHTTPRequestHandler):
         if url.path.startswith(("/next/api/", "/next/cache/")):
             url = url._replace(path=url.path[len("/next"):])
         if url.path == "/api/view":
+            try:
+                gen = int(q.get("combatGen", ["0"])[0])
+                through = int(q.get("combatThrough", ["0"])[0])
+            except ValueError:
+                gen = through = 0
+            if through > 0:
+                TABLE.acknowledge_combat_costs(gen, through)
             v, snap = TABLE.wait(int(q.get("v", ["0"])[0]))
             return self.send(200, envelope(snap, v, TABLE.error, client_build()))
         if url.path == "/api/diagnostics":

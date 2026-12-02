@@ -2,11 +2,9 @@ package deckmaster.engine;
 
 import forge.game.Game;
 import forge.game.GameEntity;
-import forge.game.GameLogEntryType;
 import forge.game.card.Card;
 import forge.game.combat.Combat;
 import forge.game.event.GameEvent;
-import forge.game.event.GameEventAddLog;
 import forge.game.event.GameEventBlockersDeclared;
 import forge.game.phase.PhaseHandler;
 import forge.game.player.Player;
@@ -85,12 +83,26 @@ final class CombatFacts {
     private final Set<Pair<Integer, Boolean>> known = Collections.newSetFromMap(new IdentityHashMap<>());
     private final List<Hit> hits = new ArrayList<>();
     private volatile Published published = Published.NONE;
-    private static final int NOTICE_LIMIT = 16;
     private int noticeId;
+    private int acknowledgedNotice;
     private volatile List<DeclarationNotice> unpaidCombatCosts = List.of();
 
     List<DeclarationNotice> unpaidCombatCosts() {
         return unpaidCombatCosts;
+    }
+
+    synchronized void reportUnpaidCombatCosts(String text) {
+        List<DeclarationNotice> recent = new ArrayList<>(unpaidCombatCosts);
+        recent.add(new DeclarationNotice(++noticeId, text));
+        unpaidCombatCosts = List.copyOf(recent);
+    }
+
+    /** Acknowledgements are seat-specific and survive rewinds. */
+    synchronized void acknowledgeUnpaidCombatCosts(int through) {
+        if (through > acknowledgedNotice && through <= noticeId) {
+            acknowledgedNotice = through;
+            unpaidCombatCosts = unpaidCombatCosts.stream().filter(notice -> notice.id() > through).toList();
+        }
     }
 
     /** The latest facts, for the view (any thread). */
@@ -101,11 +113,6 @@ final class CombatFacts {
     /** Brings the facts up to date (the game thread, on each event): a new combat starts afresh, its hits are taken as
      *  they land, and the end of combat releases them. */
     synchronized void observe(Game game, GameEvent event) {
-        if (event instanceof GameEventAddLog log && log.type() == GameLogEntryType.COMBAT_COST_UNPAID) {
-            List<DeclarationNotice> recent = new ArrayList<>(unpaidCombatCosts);
-            recent.add(new DeclarationNotice(++noticeId, log.message()));
-            unpaidCombatCosts = List.copyOf(recent.subList(Math.max(0, recent.size() - NOTICE_LIMIT), recent.size()));
-        }
         Combat combat = game == null ? null : game.getCombat();
         if (combat == null) {
             if (!key.isEmpty()) {
@@ -176,7 +183,7 @@ final class CombatFacts {
             known.addAll(instances(game, combat));
         }
         published = saved.published();
-        unpaidCombatCosts = saved.unpaidCombatCosts();
+        unpaidCombatCosts = saved.unpaidCombatCosts().stream().filter(n -> n.id() > acknowledgedNotice).toList();
     }
 
     /** Every damage instance this turn Forge holds where a combat's could be: on players, on what is on the battlefield,

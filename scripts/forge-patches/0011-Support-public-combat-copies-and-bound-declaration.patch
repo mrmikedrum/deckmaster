@@ -9,11 +9,12 @@ Goldfish-Upstream: local
  .../java/forge/game/GameLogEntryType.java     |  3 +-
  .../forge/game/combat/AttackConstraints.java  |  7 +++
  .../java/forge/game/combat/CombatUtil.java    | 47 +++++++++++++---
- .../java/forge/game/phase/PhaseHandler.java   | 40 +++++++++++++
+ .../forge/game/event/GameEventAddLog.java     |  8 ++-
+ .../java/forge/game/phase/PhaseHandler.java   | 41 ++++++++++++++
  .../main/java/forge/game/player/Player.java   |  3 +
  .../StaticAbilityCantAttackBlock.java         | 11 ++--
  .../forge/game/trigger/TriggerHandler.java    |  4 ++
- 8 files changed, 150 insertions(+), 21 deletions(-)
+ 9 files changed, 158 insertions(+), 22 deletions(-)
 
 diff --git a/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java b/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java
 index 37e370dbaa..24cb3b415b 100644
@@ -383,11 +384,31 @@ index 5e50a0f11e..c2dd58ff6d 100644
              if (getBlockCost(blocker.getGame(), blocker, attacker) != null) {
                  continue;
              }
+diff --git a/forge-game/src/main/java/forge/game/event/GameEventAddLog.java b/forge-game/src/main/java/forge/game/event/GameEventAddLog.java
+index 262b62beb2..751d0546df 100644
+--- a/forge-game/src/main/java/forge/game/event/GameEventAddLog.java
++++ b/forge-game/src/main/java/forge/game/event/GameEventAddLog.java
+@@ -3,8 +3,14 @@ package forge.game.event;
+ import forge.game.GameLogEntryType;
+ import forge.game.card.Card;
+ import forge.game.card.CardView;
++import forge.game.player.PlayerView;
+ 
+-public record GameEventAddLog(GameLogEntryType type, String message, CardView sourceCard) implements GameEvent {
++public record GameEventAddLog(GameLogEntryType type, String message, CardView sourceCard,
++                              PlayerView noticeFor) implements GameEvent {
++
++    public GameEventAddLog(GameLogEntryType type, String message, CardView sourceCard) {
++        this(type, message, sourceCard, null);
++    }
+ 
+     public GameEventAddLog(GameLogEntryType type, String message) {
+         this(type, message, (CardView) null);
 diff --git a/forge-game/src/main/java/forge/game/phase/PhaseHandler.java b/forge-game/src/main/java/forge/game/phase/PhaseHandler.java
-index 7abfd388cb..592629913f 100644
+index 7abfd388cb..9962cf1587 100644
 --- a/forge-game/src/main/java/forge/game/phase/PhaseHandler.java
 +++ b/forge-game/src/main/java/forge/game/phase/PhaseHandler.java
-@@ -533,6 +533,22 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+@@ -533,6 +533,23 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
          }
      }
  
@@ -395,7 +416,7 @@ index 7abfd388cb..592629913f 100644
 +        return card.isFaceDown() ? "A face-down creature" : card.getName();
 +    }
 +
-+    private void reportUnpaidCombatCosts(Map<String, Integer> dropped, String action) {
++    private void reportUnpaidCombatCosts(Map<String, Integer> dropped, String action, Player declarer) {
 +        if (dropped.isEmpty()) {
 +            return;
 +        }
@@ -404,13 +425,14 @@ index 7abfd388cb..592629913f 100644
 +                .collect(java.util.stream.Collectors.joining(", "));
 +        game.fireEvent(new GameEventAddLog(GameLogEntryType.COMBAT_COST_UNPAID,
 +                message + " because " + (dropped.size() == 1 && dropped.values().iterator().next() == 1
-+                        ? "its " + action + " cost wasn't paid." : "their " + action + " costs weren't paid.")));
++                        ? "its " + action + " cost wasn't paid." : "their " + action + " costs weren't paid."),
++                null, declarer.getView()));
 +    }
 +
      private void declareAttackersTurnBasedAction() {
          final Player whoDeclares = Objects.requireNonNullElse(playerTurn.getDeclaresAttackers(), playerTurn);
  
-@@ -578,11 +594,13 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+@@ -578,11 +595,13 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
                      possibleExerters.addAll(possibleEnlisters);
                  }
  
@@ -424,15 +446,15 @@ index 7abfd388cb..592629913f 100644
                          combat.removeFromCombat(attacker);
                          if (untapFromCancel.contains(attacker)) {
                              attacker.setTapped(false);
-@@ -599,6 +617,7 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+@@ -599,6 +618,7 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
                          }
                      }
                  }
-+                reportUnpaidCombatCosts(unpaid, "attack");
++                reportUnpaidCombatCosts(unpaid, "attack", whoDeclares);
              } while (!success);
  
              CardCollection tapped = new CardCollection();
-@@ -693,17 +712,22 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+@@ -693,17 +713,22 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
              }
  
              // Handles removing cards like Mogg Flunkies from combat if group block didn't occur
@@ -450,12 +472,12 @@ index 7abfd388cb..592629913f 100644
                  }
              }
  
-+            reportUnpaidCombatCosts(unpaid, "block");
++            reportUnpaidCombatCosts(unpaid, "block", whoDeclaresBlockers);
 +
              // We may need to do multiple iterations removing blockers, since removing one may invalidate
              // others. The loop below is structured so that if no blockers were removed, no extra passes
              // are needed.
-@@ -1284,6 +1308,22 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+@@ -1284,6 +1309,22 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
          return true;
      }
  

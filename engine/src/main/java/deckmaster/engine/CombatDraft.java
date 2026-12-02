@@ -33,12 +33,14 @@ final class CombatDraft implements DraftPreview {
     private final Game game;
     private final IEntityMap identity;
     private final Player viewer;
+    private final boolean reasked;
 
     CombatDraft(Combat live, Player defender, List<Edge> edges, Player viewer) {
         this.live = live;
         this.defender = defender;
         this.edges = edges;
         this.viewer = viewer;
+        reasked = defender == null && !live.getAttackers().isEmpty();
         game = live.getAttackingPlayer().getGame();
         identity = new IEntityMap() {
             @Override public Game getGame() { return game; }
@@ -51,6 +53,9 @@ final class CombatDraft implements DraftPreview {
         String issue = shape(picks);
         if (issue != null) {
             throw new IllegalArgumentException(issue);
+        }
+        if (reasked) {
+            return inspectReask(picks);
         }
         Map<String, Object> result;
         try {
@@ -111,10 +116,49 @@ final class CombatDraft implements DraftPreview {
         }
     }
 
-    void apply(Combat combat, List<Integer> picks) {
+    List<Card> apply(Combat combat, List<Integer> picks) {
+        Set<Card> chosen = new java.util.LinkedHashSet<>();
         for (int pick : picks) {
-            add(combat, edges.get(pick - 1));
+            Edge edge = edges.get(pick - 1);
+            if (chosen.add(edge.card()) || !attacking()) {
+                add(combat, edge);
+            }
         }
+        return List.copyOf(chosen);
+    }
+
+    boolean reasked() {
+        return reasked;
+    }
+
+    private Captured inspectReask(List<Integer> picks) {
+        Combat scratch = new Combat(live, identity);
+        apply(scratch, picks);
+        List<String> costs = new ArrayList<>();
+        scratch.getAttackersAndDefenders().forEach((card, target) -> {
+            Edge edge = new Edge(card, target);
+            Cost cost = requiredCost(edge);
+            if (cost != null) {
+                costs.add(quote(edge, cost));
+            }
+        });
+        String issue = validate(scratch);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("committable", issue == null && costs.isEmpty());
+        result.put("available", List.of());
+        // A retry keeps the live attackers and can accept an answer that Forge's controller finishes.
+        result.put("unverified", IntStream.rangeClosed(1, edges.size())
+                .filter(n -> !picks.contains(n)).boxed().toList());
+        result.put("costs", costs);
+        result.put("limited", false);
+        if (issue != null) {
+            result.put("validationUnverified", true);
+            result.put("reason", issue + " If you submit this draft, Forge will choose a legal attack.");
+        } else if (!costs.isEmpty()) {
+            result.put("paymentUnverified", true);
+            result.put("reason", "Forge will check payment when you declare.");
+        }
+        return deadline -> result;
     }
 
     private String addDraft(Combat combat, List<Integer> picks) {
@@ -161,7 +205,7 @@ final class CombatDraft implements DraftPreview {
     @Override
     public String problem(List<Integer> picks) {
         String issue = shape(picks);
-        if (issue != null) {
+        if (issue != null || reasked) {
             return issue;
         }
         Combat scratch = new Combat(live, identity);

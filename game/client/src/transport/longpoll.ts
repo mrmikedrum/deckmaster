@@ -35,6 +35,7 @@ export function longPollTransport(opts: LongPollOptions = {}): Transport {
   let retry: Cancel | null = null;
   let failures = 0;
   let link: boolean | null = null;
+  let shownCombatCosts = "";
 
   const emit = (r: number, e: TransportEvent): void => {
     if (r === run && running) out.push(e);
@@ -59,7 +60,7 @@ export function longPollTransport(opts: LongPollOptions = {}): Transport {
     const asked = now();
     const watchdog = after(watchdogMs, () => ctrl.abort());
     poll = { id, ctrl, watchdog };
-    request(fetch, `api/view?v=${feed.next()}`, { signal: ctrl.signal })
+    request(fetch, `api/view?v=${feed.next()}${shownCombatCosts}`, { signal: ctrl.signal })
       .then((reply) => {
         if (reply.status !== 200 || reply.json === undefined) throw new Error(`HTTP ${reply.status}`);
         return reply.json;
@@ -72,6 +73,7 @@ export function longPollTransport(opts: LongPollOptions = {}): Transport {
           failures = 0;
           setLink(true);
           const { event, then } = feed.receive(json, asked, now());
+          if (event.t === "snapshot" && (event.continuity === "newGame" || event.continuity === "restart")) shownCombatCosts = "";
           emit(r, event);
           if (then === "poll") startPoll();
           else if (then === "backoff") wait();
@@ -110,6 +112,7 @@ export function longPollTransport(opts: LongPollOptions = {}): Transport {
   const stop = (): void => {
     run += 1;
     running = false;
+    shownCombatCosts = "";
     cancelPoll();
     cancelPreview?.();
     cancelPreview = null;
@@ -131,6 +134,11 @@ export function longPollTransport(opts: LongPollOptions = {}): Transport {
     stop,
     ack(epoch: number, v: number, ack: Ack) {
       if (feed.ack(epoch, v, ack)) startPoll();
+    },
+    ackCombatCosts(gen, through) {
+      shownCombatCosts = `&combatGen=${gen}&combatThrough=${through}`;
+      cancelPoll();
+      startPoll();
     },
     answer(token: AnswerToken, epoch: number, body: AnswerRequest) {
       note(epoch);

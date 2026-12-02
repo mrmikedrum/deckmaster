@@ -369,10 +369,11 @@ these results for additions, replacements, and bulk attacks.
 The preview quotes required costs using Forge's `getAttackCost` and `getBlockCost` and marks them
 unverified. Forge validates the declaration before payment. A validation refusal keeps the same
 decision parked for edits. Accepted declarations continue through Forge's normal payment flow,
-which can drop unpaid assignments and proceed with the rest. A second request for attackers starts
-with a fresh declaration. Forge reports dropped assignments per declaration. The view carries
-recent reports separately from the game log window so all drops in a declaration reach the client.
-The decision record and replay use the submitted declaration.
+which can drop unpaid assignments and proceed with the rest. A re-ask keeps the assignments Forge
+retained. Its preview reports any validation issue, and the answer follows the same continuation as
+main. Forge reports dropped assignments to the declaring seat per declaration. That seat keeps
+unacknowledged reports outside the game log window. The browser polls with an acknowledgement after
+rendering each notice. The decision record and replay use the submitted declaration.
 
 The table and battle focus share one tally. Before the damage step they sum Forge's current
 `Card.getNetCombatDamage()` for unblocked attackers aimed at each player, including assignments
