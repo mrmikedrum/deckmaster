@@ -36,14 +36,15 @@ function canonical(value: unknown, input: Shape | undefined, swap: Swap): unknow
   return value;
 }
 
-function options(refs: readonly unknown[] | null | undefined, item: Shape | undefined, picked: readonly number[], swap: Swap, labels?: readonly string[], details?: readonly string[] | null): readonly string[] {
+function options(refs: readonly unknown[] | null | undefined, item: Shape | undefined, picked: readonly number[], swap: Swap, labels?: readonly string[], details?: readonly string[] | null): readonly [readonly string[], readonly (string | undefined)[]] {
   const rank = new Map<string, number>();
-  return (refs ?? []).map((ref, i) => {
+  const rows = (refs ?? []).map((ref, i) => {
     const signature = JSON.stringify(canonical(ref, item, (x) => x));
     const ordinal = rank.get(signature) ?? 0;
     rank.set(signature, ordinal + 1);
-    return JSON.stringify([canonical(ref, item, swap), ordinal, labels?.[i], details?.[i], picked.filter((n) => n === i + 1).length]);
-  }).sort();
+    return JSON.stringify([canonical(ref, item, swap), ordinal, labels?.[i], details?.[i]]);
+  });
+  return [[...rows].sort(), picked.map((option) => rows[option - 1])];
 }
 
 export function admitsSwap(view: View, decision: Decision | null, picked: readonly number[], a: CardId, b: CardId): boolean {

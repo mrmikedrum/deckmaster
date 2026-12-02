@@ -16,6 +16,7 @@ import { describe as describeTable } from "../../src/scene/stage";
 import * as play from "../../src/play";
 import { envelope, rig } from "./rig";
 import type { Rig } from "./rig";
+import { admitsSwap } from "../protocol/copy-swap-oracle";
 
 type Json = Record<string, unknown>;
 const island = (id: number): Json => ({ id, name: "Island", owner: "You", controller: "You", type: "Basic Land - Island" });
@@ -377,10 +378,11 @@ describe("a chooser for a gesture", () => {
     expect(picked()).toEqual([10, 11]);
     tap(r, g);
     expect(layers(r)).toEqual([["sift", g.id]]);
-    expect(prints().find((p) => p.card.mark === "selected")?.members).toEqual([10, 11]);
-    expectPrintTap(r, 10, 11);
+    expect(prints().filter((p) => p.card.mark === "selected").map((p) => p.members)).toEqual([[10], [11]]);
+    expectPrintTap(r, 11, 11);
     expect(picked()).toEqual([10]);
-    pick(10);
+    tap(r, g);
+    expectPrintTap(r, 10, 10);
     expect(picked()).toEqual([]);
     expect(r.transport.answers).toEqual([]);
   });
@@ -482,7 +484,7 @@ describe("a chooser for a gesture", () => {
     );
   });
 
-  it.each([3, 4])("drafted mana ability %i determines whether selected sources share a print", (second) => {
+  it.each([3, 4])("selected sources keep separate prints after drafting mana ability %i", (second) => {
     const e = board({ v: 1, islands: 2 }) as { view: { players: Json[] }; decision: Json };
     // Basic lands form a well in this small viewport. Forge's refs supply the two abilities for each copy.
     e.view.players[0]!.battlefield = [10, 11, 12].map((id) => ({ ...island(id), owner: id === 12 ? "Atraxa" : "You" }));
@@ -500,7 +502,7 @@ describe("a chooser for a gesture", () => {
     const zone = groups(r).find((g) => g.members.includes(10 as CardId) && g.members.includes(11 as CardId))!;
     tap(r, zone);
     const selected = () => r.commits.at(-1)!.view.sift!.prints?.filter((p) => p.card.mark === "selected").map((p) => p.members);
-    expect(selected()).toEqual(second === 4 ? [[10], [11]] : [[10, 11]]);
+    expect(selected()).toEqual([[10], [11]]);
     expectPrintTap(r, 11, 11);
     expect(play.present(r.state.play).controls.sheet?.items.map((i) => i.option)).toEqual([3, 4]);
     act({ a: "press", button: "takeBack" });
@@ -531,6 +533,29 @@ describe("a chooser for a gesture", () => {
     act({ a: "press", button: "takeBack" });
     act({ a: "press", button: "pay" });
     expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [1] }]);
+  });
+
+  it("keeps Islands drafted on opposite sides of a Signet separately actionable", () => {
+    const e = board({ v: 1, islands: 2 });
+    const players = (e.view as { players: Json[] }).players;
+    (players[0]!.battlefield as Json[]).push({ ...island(12), name: "Azorius Signet", type: "Artifact" });
+    e.decision = {
+      id: 1, kind: "pay", turn: "main", prompt: "Pay {3}", repeat: false, min: 0, max: 3,
+      options: ["Island (U)", "Island (U)", "Azorius Signet (WU)"],
+      refs: [10, 11, 12].map((card) => ({ card })),
+    };
+    const r = started(e);
+    const act = (a: play.Act) => { r.send(a); r.frame((r.now += 10)); };
+    for (const card of [11, 12, 10] as CardId[]) act({ a: "tap", on: { card } });
+
+    tap(r, islands(r));
+    expect(r.commits.at(-1)!.view.sift?.prints?.map((p) => p.members)).toEqual([[10], [11]]);
+    const { view, decision } = r.state.model!;
+    expect(admitsSwap(view, decision, [], 10 as CardId, 11 as CardId)).toBe(true);
+    expect(admitsSwap(view, decision, [2, 3, 1], 10 as CardId, 11 as CardId)).toBe(false);
+    expectPrintTap(r, 10, 10);
+    act({ a: "press", button: "pay" });
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [2, 3] }]);
   });
 
   it("a new decision closes it, and the gesture goes with it", () => {
@@ -598,7 +623,7 @@ describe("a chooser for a gesture", () => {
     expectPrintTap(r, 20, 20);
   });
 
-  it("a print of two picked repeatable mana sources activates the selected member again", () => {
+  it("a print of a picked repeatable mana source activates that source again", () => {
     const e = bears(1, [20, 21, 22]);
     const field = (e.view as { players: Json[] }).players[0]!.battlefield as Json[];
     for (const c of field.slice(0, 3)) c.name = "Workhorse";
@@ -611,8 +636,8 @@ describe("a chooser for a gesture", () => {
     }
     const g = groups(r).find((g) => [20, 21, 22].every((id) => g.members.includes(id as CardId)))!;
     tap(r, g);
-    expect(r.commits.at(-1)!.view.sift?.prints?.find((p) => p.card.id === 20)?.members).toEqual([20, 22]);
-    expectPrintTap(r, 20, 22);
+    expect(r.commits.at(-1)!.view.sift?.prints?.filter((p) => p.card.mark === "selected").map((p) => p.members)).toEqual([[20], [22]]);
+    expectPrintTap(r, 22, 22);
     r.send({ a: "press", button: "pay" });
     r.frame((r.now += 10));
     expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [1, 2, 2] }]);

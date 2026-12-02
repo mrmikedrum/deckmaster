@@ -182,9 +182,13 @@ function collect() {
 }
 
 const append = (index: ReturnType<typeof collect>, refs: readonly unknown[], shape: Shape | undefined, path: string, picked: readonly number[], labels?: readonly string[], details?: readonly string[] | null): void => {
-  const rank = new Map<string, number>(), counts = new Map<number, number>();
+  const rank = new Map<string, number>(), positions = new Map<number, number[]>();
   const encode = encoder(shape);
-  for (const option of picked) counts.set(option, (counts.get(option) ?? 0) + 1);
+  picked.forEach((option, position) => {
+    const prior = positions.get(option);
+    if (prior) prior.push(position);
+    else positions.set(option, [position]);
+  });
   refs.forEach((ref, i) => {
     const part: Token[] = [];
     encode(ref, part);
@@ -192,7 +196,7 @@ const append = (index: ReturnType<typeof collect>, refs: readonly unknown[], sha
     const ordinal = rank.get(key) ?? 0;
     rank.set(key, ordinal + 1);
     // Ref rows are interchangeable across copies. A source's own menu order is part of its row.
-    index.add(path, [...part, "\0", literal([ordinal, labels?.[i], details?.[i], counts.get(i + 1) ?? 0])]);
+    index.add(path, [...part, "\0", literal([ordinal, labels?.[i], details?.[i], positions.get(i + 1) ?? []])]);
   });
 };
 
@@ -237,7 +241,9 @@ interface CardIdentity {
   readonly undrafted: CardCopyKeys;
 }
 
-/** Card classes under the public references and the current option draft. */
+/** Card classes under the public references and the ordered option draft.
+ *  Normalizing one id at a time can conservatively split reciprocal attachments:
+ *  each record still names the other card even when swapping both preserves the model. */
 export function cardIdentity(view: View, decision: Decision | null, picked: readonly number[]): CardIdentity {
   return classified(viewIndex(view), decision, picked);
 }

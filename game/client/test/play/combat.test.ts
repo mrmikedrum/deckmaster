@@ -263,12 +263,16 @@ describe("attack with a pile of twins", () => {
     expect(t.buttons()).toContain("Attack (7)");
   });
 
-  it("once every free one is picked up the taps take back the assigned ones; past all seven the pile is put down", () => {
+  it("assigned copies can be taken back by choosing which one; past all seven the pile is put down", () => {
     const t = open();
     t.drag(t.groupTarget(817), { seat: "Atraxa" as never });
+    for (const id of BEARS.slice(0, -1)) {
+      t.tapGroupOf(817);
+      expect(t.p.controls.choosing).not.toBeNull();
+      t.tapCard(id);
+    }
+    expect([t.p.board.declare!.held.length, t.p.board.combat?.attacks.length]).toEqual([6, 1]);
     t.tapGroupOf(817);
-    expect([t.p.board.declare!.held.length, t.p.board.combat?.attacks.length]).toEqual([1, 6]);
-    for (let i = 0; i < 6; i++) t.tapGroupOf(817);
     expect([t.p.board.declare!.held.length, t.p.board.combat]).toEqual([7, null]);
     t.tapGroupOf(817);
     expect(t.p.board.declare!.held).toEqual([]);
