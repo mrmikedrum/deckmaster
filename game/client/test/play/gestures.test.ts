@@ -16,7 +16,7 @@
 import { describe, expect, it } from "vitest";
 import type { CardId, Decision } from "../../src/protocol";
 import type { Effect, Target } from "../../src/play";
-import { Table, corpusNames, decoded, raw, withDecision } from "./rig";
+import { Table, corpusNames, decoded, hitsFor, raw, withDecision } from "./rig";
 
 type Raw = Record<string, unknown>;
 type Wire = { id: number; name: string; attachedTo?: number } & Raw;
@@ -335,6 +335,15 @@ const bears = (f: (mine: Wire[], v: Raw) => void) =>
 /** My bears attack Atraxa or Dack, with `refs` as given. */
 const bearsAttack = (refs: { card: number; to: string | number }[]) =>
   withDecision(PAY011, { kind: "attack", prompt: "attackers", options: refs.map((r) => `${r.card} -> ${r.to}`), refs, min: 0, max: refs.length }, edit011(() => {}));
+
+it("a set print that cannot resolve reports why without asking for another chooser", () => {
+  const t = new Table();
+  t.open(bears((mine) => { card011(mine, 818).owner = "Dack"; }));
+  const hits = hitsFor(t.model, [[817, 818]], 2);
+  t.feed({ t: "hits", at: t.now, hits: { ...hits, groups: hits.groups.map((g) => g.id === "p817" ? { ...g, id: "sheet:817" } : g) } });
+  expect(t.tap({ group: "sheet:817", members: [817, 818] as CardId[] })).toEqual([{ kind: "toast", text: "These copies need different choices" }]);
+  expect(t.p.controls.choosing).toBeNull();
+});
 
 CROWDED.push(
   {

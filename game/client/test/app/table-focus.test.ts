@@ -155,6 +155,29 @@ describe("a tap opens the table's layers", () => {
     expect(r.state.focus.layers[1]?.card).toBe(g.members[0]);
   });
 
+  it("puts the graveyard back when casting from it brings a new target stop", () => {
+    const other = { ...BOLT, id: 91, name: "Opt" };
+    const e = board({ v: 1, graveyard: [BOLT, other] });
+    Object.assign(e.decision as Json, { options: ["Pass", "Cast Lightning Bolt"], refs: [{}, { card: 90, spell: true }] });
+    const r = started(e);
+    myZone(r);
+    tapPrint(r, 90);
+    r.send({ a: "pick", card: 90 as CardId, option: 2 });
+    r.frame((r.now += 10));
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [2] }]);
+    r.reply(0, { t: "queued" });
+    r.frame((r.now += 10));
+    const target = board({ v: 2, graveyard: [other] });
+    target.decision = { id: 2, kind: "targets", turn: "T1 main1", prompt: "Choose target player", options: ["Dack"], refs: [{ player: "Dack" }], min: 1, max: 1, repeat: false };
+    r.transport.push(target);
+    r.frame((r.now += 10));
+    r.frame((r.now += 1300));
+    expect(r.state.session.v).toBe(2);
+    expect(r.commits.at(-1)!.view.sift).toBeNull();
+    tap(r, groups(r).find((g) => g.id === `plate:${seatId("Dack")}`)!);
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [2] }, { answer: [1] }]);
+  });
+
   it("a seat's plate opens its nameplate focus; a second tap on it closes it; my own plate opens mine", () => {
     const r = started(board({ v: 1 }));
     const atraxa = seatId("Atraxa");
@@ -209,7 +232,9 @@ describe("a tap opens the table's layers", () => {
     const r = started(board({ v: 1, graveyard: yardOf(100) }));
     const g = yardGroup(r);
     expect(r.commits.at(-1)!.view.sift).toMatchObject({ title: "Your graveyard ×100", page: 0 });
-    r.transport.push(board({ v: 2, graveyard: yardOf(100), stack: [spell(1)] }));
+    const response = board({ v: 2, graveyard: yardOf(100), stack: [spell(1)] });
+    (response.decision as Json).id = 1;
+    r.transport.push(response);
     r.frame((r.now += 10));
     // The stack is the table's top layer: the scene draws the stack, not the sift, and the chrome shows no caption.
     expect(r.commits.at(-1)!.frame?.focus.table?.at(-1)?.layer).toBe("stack");
@@ -231,7 +256,9 @@ describe("a tap opens the table's layers", () => {
     expect(r.commits.at(-1)!.view.sift).toMatchObject({ page: pages - 1, range: `${per * (pages - 1) + 1}–100 of 100` });
     // The graveyard shrinks to two pages' worth: the last is shown.
     const n = 2 * per - 3;
-    r.transport.push(board({ v: 2, graveyard: yardOf(n) }));
+    const smaller = board({ v: 2, graveyard: yardOf(n) });
+    (smaller.decision as Json).id = 1;
+    r.transport.push(smaller);
     r.frame((r.now += 10));
     expect(r.commits.at(-1)!.view.sift).toMatchObject({ page: 1, range: `${per + 1}–${n} of ${n}` });
     pageBy(r, g.id, -1);
@@ -304,6 +331,20 @@ describe("a chooser for a gesture", () => {
     decision.options[1] = "Island (C)";
     const { r } = opened(fixture);
     expect(r.commits.at(-1)!.view.sift!.prints?.map((p) => p.members)).toEqual([[10, 12, 13], [11], [14]]);
+  });
+
+  it.each([false, true])("mana menus in different order (%s) retain an actionable print", (reversed) => {
+    const e = board({ v: 1, islands: 3 }) as { view: { players: Json[] }; decision: Json };
+    (e.view.players[0]!.battlefield as Json[])[2]!.owner = "Atraxa";
+    e.decision = { id: 1, kind: "pay", turn: "main", prompt: "Pay {U}", repeat: false, min: 0, max: 3,
+      options: ["Island (U)", "Island (R)", ...(reversed ? ["Island (R)", "Island (U)"] : ["Island (U)", "Island (R)"]), "Island (C)"],
+      refs: [10, 10, 11, 11, 12].map((card) => ({ card })) };
+    const { r } = opened(e);
+    expect(r.commits.at(-1)!.view.sift!.prints?.map((p) => p.members)).toEqual(reversed ? [[10], [11], [12]] : [[10, 11], [12]]);
+    tapPrint(r, 11);
+    expect(play.present(r.state.play).controls.sheet?.items.map((i) => [i.option, i.label])).toEqual(
+      reversed ? [[3, "R"], [4, "U"]] : [[1, "U"], [2, "R"]],
+    );
   });
 
   it.each([3, 4])("drafted mana ability %i determines whether selected sources share a print", (second) => {
@@ -481,6 +522,7 @@ describe("the clash, a table layer", () => {
   it("keeps an open battle wing in step as a creature dies and a new token arrives", () => {
     const withWing = (v: number, ids: number[]) => {
       const e = fight({ v, at: "You", phase: "COMBAT_DAMAGE" });
+      (e.decision as Json).id = 1;
       const p = ((e.view as Json).players as Json[])[1]!;
       p.battlefield = [...(p.battlefield as Json[]), ...ids.map((id) => ({ ...creature(id, `Token ${id}`, "Atraxa"), token: true }))];
       if (v === 2) p.graveyard = [creature(60, "Token 60", "Atraxa")];
@@ -910,7 +952,9 @@ describe("an opponent's graveyard and exile: in the nameplate's focus, not on th
     expect(r.state.focus.layers[0]?.page).toBe(1);
     expect(r.commits.at(-1)!.view.sift!.cards[0]!.id).toBe(400 + per);
     // a later snapshot of the same zone keeps it open
-    r.transport.push(yard(2, null, 90));
+    const sameStop = yard(2, null, 90);
+    (sameStop.decision as Json).id = 1;
+    r.transport.push(sameStop);
     r.frame((r.now += 10));
     r.frame((r.now += 1300));
     expect(layers(r)).toEqual([["sift", `zone:graveyard:${atraxa}`]]);

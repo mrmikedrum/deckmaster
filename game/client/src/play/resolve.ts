@@ -47,11 +47,12 @@ function optionOf(d: Decision, ref: Record<string, unknown>, i: number, id: Card
   return JSON.stringify([shape, (d.options[i] ?? "").replace(own, "*"), (d.details?.[i] ?? "").replace(own, "*")]);
 }
 
-/** A card as the decision sees it: its state, and every option that names it, with its own id left out. */
-export function standing(d: Decision, f: Facts, id: CardId): string {
+/** A card's state, ordered options and, for a set print, drafted options, with its own id removed. */
+export function standing(d: Decision, f: Facts, id: CardId, sel: readonly number[] = []): string {
   const c = f.cards[id];
   const own = new RegExp(`\\b${id}\\b`, "g");
-  const opts = refsOf(d).flatMap((ref, i) => {
+  const refs = refsOf(d);
+  const opts = refs.flatMap((ref, i) => {
     if (!ref || !Object.values(ref).includes(id)) return [];
     return [optionOf(d, ref, i, id, own)];
   });
@@ -59,13 +60,7 @@ export function standing(d: Decision, f: Facts, id: CardId): string {
   const attack = preview?.flatMap(({ card, to, defending }) =>
     card === id || to === id ? [JSON.stringify([card === id ? "*" : card, to === id ? "*" : to, defending])] : [],
   );
-  return JSON.stringify([c?.name ?? id, c?.state ?? "", opts.sort(), attack?.sort()]);
-}
-
-/** A set distinguishes copies by the drafted options that mention each card, as well as by all options offered. */
-export function draftedStanding(d: Decision, f: Facts, id: CardId, sel: readonly number[]): string {
-  const own = new RegExp(`\\b${id}\\b`, "g");
-  const picks = attackRefs(d), refs = refsOf(d);
+  const picks = attackRefs(d);
   const chosen = sel.flatMap((o) => {
     if (picks) {
       const ref = picks[o - 1];
@@ -74,7 +69,7 @@ export function draftedStanding(d: Decision, f: Facts, id: CardId, sel: readonly
     const ref = refs[o - 1];
     return ref && Object.values(ref).includes(id) ? [optionOf(d, ref, o - 1, id, own)] : [];
   });
-  return JSON.stringify([standing(d, f, id), chosen]);
+  return JSON.stringify([c?.name ?? id, c?.state ?? "", opts, attack, chosen]);
 }
 
 /** A reaction with each of `ids` as the card it is (`standing`) and each option as what it does: twins read the same. */
@@ -121,10 +116,15 @@ export function resolve(g: Gesture, d: Decision, f: Facts, draft: Draft, reach: 
     if (alone.every((r) => JSON.stringify(r) === JSON.stringify(alone[0]))) continue;
     const meant = at.ids.filter((_, i) => meaningful(alone[i]!, draft));
     if (!meant.length) continue;
-    const one = standing(d, f, meant[0]!), name = f.cards[meant[0]!]?.name;
-    const twins = meant.every((m) => standing(d, f, m) === one) && at.ids.every((m) => meant.includes(m) || f.cards[m]?.name === name);
+    const print = at.group.startsWith("sheet:");
+    // A board well may take the next free source. Prints distinguish copies already picked and how they were used.
+    const sel = print ? draft.sel : undefined;
+    const one = standing(d, f, meant[0]!, sel), name = f.cards[meant[0]!]?.name;
+    const twins = meant.every((m) => standing(d, f, m, sel) === one) && at.ids.every((m) => meant.includes(m) || f.cards[m]?.name === name);
     const same = (k: number): boolean => canonical(run({ ...ends, [end]: { ...at, ids: [...at.ids.slice(k), ...at.ids.slice(0, k)] } }), d, f, at.ids) === canonical(run(ends), d, f, at.ids);
     if (!twins || !at.ids.every((_, k) => k === 0 || same(k))) {
+      // A print already belongs to an open set. Only a table group can open another chooser.
+      if (print) return { r: { toast: "These copies need different choices" } };
       const cards = Object.values(ends).flatMap((e) => e.ids);
       return { r: { choose: at.group, pending: { gesture: g, end, group: at.group, members: at.ids, where: Object.fromEntries(cards.map((c) => [c, whereOf(f, c)])) } } };
     }

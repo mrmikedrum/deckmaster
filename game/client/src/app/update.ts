@@ -531,9 +531,9 @@ function observe(tx: Tx, snap: Snapshot, continuity: Continuity, asked: Ms, at: 
   bridgeWorking(tx, at);
 }
 
-/** A new stop: a card still in the hand was not played; the inspector's actions were for the last stop. */
+/** A new stop puts away cards lifted for the previous decision. */
 function newStop(tx: Tx, model: TableModel | null, at: Ms): void {
-  tx.s = { ...tx.s, moments: returnHeld(tx.s.moments, model, at), focus: close(tx.s.focus, "inspector") };
+  tx.s = { ...tx.s, moments: returnHeld(tx.s.moments, model, at), focus: close(close(tx.s.focus, "inspector"), "sift") };
 }
 
 interface Queued {
@@ -665,7 +665,10 @@ function input(s: AppState, m: InputMsg): Step {
         const sheet = sheetFocusOf(layer)!;
         if ((chooser ?? null) !== sheet.choosing) return done(tx);
         const print = sheetOf(s.model, s.plan, sheet.focus, sheet.page)?.places.find((p) => p.top === card);
-        if (!print) return done(tx);
+        if (!print) {
+          notice(tx, "That card has moved: choose again", "info", at);
+          return done(tx);
+        }
         if (layer.battleSet?.readOnly) {
           inspect(tx, card);
           return done(tx);

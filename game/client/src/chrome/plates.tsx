@@ -209,22 +209,21 @@ export function Plates({ plates, open, inert, send, fight, onTab }: { plates: re
   );
 }
 
-/** A zone's cards picked up: the first `max` as printed cards, fanned a little; past them a card-sized "+N" that opens
- * the zone in full (its sift, which pages), as does any card shown. */
-function Picked({ cards, max, more, diceImage }: { cards: readonly PickedCard[]; max: number; more: () => void; diceImage?: ChromePorts["diceImage"] }): JSX.Element {
+/** A zone preview. The pile and each print open the full zone. */
+function Picked({ cards, max, zone, more, diceImage }: { cards: readonly PickedCard[]; max: number; zone: OpenedZone; more: () => void; diceImage?: ChromePorts["diceImage"] }): JSX.Element {
   if (!cards.length) return <div class="l-zone-empty">Empty</div>;
   const rest = cards.length - max;
   const shown = cards.slice(0, rest > 0 ? max - 1 : max);
-  const left = cards.slice(shown.length), top = left[0];
-  const copies = left.length > 1 && !!top?.image && left.every((c) => c.name === top.name && c.image === top.image);
+  const top = cards[shown.length];
+  const copies = !!top?.image && cards.every((c) => c.name === top.name && c.image === top.image);
   return (
     <div class="l-picked">
       {shown.map((c, i) => (
         <button key={c.id ?? `b${i}`} type="button" class={c.image ? "pc" : "pc back"} aria-label={c.name}
           style={c.image ? `background-image:url("${c.image}")` : undefined} onClick={more} />
       ))}
-      {top ? <Pile name={top.name} image={top.image} label={copies ? top.name : "More cards"} count={left.length}
-        die={copies ? diceImage?.(left.length) : undefined} open={more} /> : null}
+      {top ? <Pile name={top.name} image={top.image} label={`Full ${zone}`} count={cards.length}
+        die={copies ? diceImage?.(cards.length) : undefined} open={more} /> : null}
     </div>
   );
 }
@@ -289,19 +288,19 @@ export function SeatFocus({ view: v, send, style, diceImage }: { view: SeatFocus
           <div class="zones">
             <section class="gy">
               <ZoneHead label="Graveyard" n={v.graveyard.length} open={v.graveyard.length ? openZone("graveyard") : undefined} />
-              <Picked cards={v.graveyard} max={7} diceImage={diceImage} more={openZone("graveyard")} />
+              <Picked cards={v.graveyard} max={7} zone="graveyard" diceImage={diceImage} more={openZone("graveyard")} />
             </section>
             <div class="row">
               <section class="ex">
                 <ZoneHead label="Exile" n={v.exile.length} open={v.exile.length ? openZone("exile") : undefined} />
-                <Picked cards={v.exile} max={v.hand.length ? 2 : 3} diceImage={diceImage} more={openZone("exile")} />
+                <Picked cards={v.exile} max={v.hand.length ? 2 : 3} zone="exile" diceImage={diceImage} more={openZone("exile")} />
               </section>
               {v.command.length ? (
                 <section>
                   <h4>
                     Command <b>{v.command.length}</b>
                   </h4>
-                  <Picked cards={v.command} max={2} diceImage={diceImage} more={openZone("command")} />
+                  <Picked cards={v.command} max={2} zone="command" diceImage={diceImage} more={openZone("command")} />
                 </section>
               ) : null}
               {v.hand.length ? (
@@ -309,7 +308,7 @@ export function SeatFocus({ view: v, send, style, diceImage }: { view: SeatFocus
                   <h4>
                     Hand <b>{v.handCount}</b>
                   </h4>
-                  <Picked cards={v.hand} max={2} diceImage={diceImage} more={openZone("hand")} />
+                  <Picked cards={v.hand} max={2} zone="hand" diceImage={diceImage} more={openZone("hand")} />
                 </section>
               ) : null}
               <section>

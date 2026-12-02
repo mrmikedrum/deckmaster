@@ -8,7 +8,7 @@
 //
 // Pure: no DOM, no three.js, no platform, no clock (time arrives in events); imports protocol, model and layout.
 import type { CardId } from "../protocol";
-import { draftedStanding } from "./resolve";
+import { standing } from "./resolve";
 import { INITIAL, open, seal } from "./state";
 import type { State } from "./types";
 
@@ -17,7 +17,7 @@ export { step } from "./step";
 /** What the same decision offers and what was picked for each card, with the card's own ID removed. */
 export function copyStandings(state: State, cards: readonly CardId[]): ReadonlyMap<CardId, string> {
   const { decision, facts, draft } = open(state);
-  return new Map(decision && facts ? cards.map((id) => [id, draftedStanding(decision, facts, id, draft.sel)]) : []);
+  return new Map(decision && facts ? cards.map((id) => [id, standing(decision, facts, id, draft.sel)]) : []);
 }
 
 export { present } from "./present";
