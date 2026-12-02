@@ -16,7 +16,7 @@ export type { TableInputOptions } from "./table-input";
 export type { StackEntry, StackAtRest, TableInput, GroupKind, HitGroup, HitGroups, TablePlan } from "./plan";
 export { SHEET_ROOM, pileCards, sheetOf } from "./focus";
 export type { FocusSheet, PileCards, SheetFocus } from "./focus";
-export { SHEET_GAP, SHEET_STEPS } from "./arrange/sheet";
+export { PRINT_LEAN, SHEET_GAP, SHEET_STEPS } from "./arrange/sheet";
 export type { Sheet, SheetCaption, SheetPlace } from "./arrange/sheet";
 export type { EngineInput, EngineOptions, LeafInput, LeafPlan } from "./arrange/leaves";
 export { NO_DECISION } from "./arrange/moment";

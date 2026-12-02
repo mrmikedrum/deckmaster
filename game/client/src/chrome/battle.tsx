@@ -4,65 +4,14 @@
 // by `data-combat-card`, so a tap or a drag on one is the tap or drag on that card, whatever the decision.
 import type { JSX } from "preact";
 import { render } from "preact";
-import { useState } from "preact/hooks";
-import { fableFights, fablePages } from "./battle-layout";
-import type { BattlePile, FableCard, FableLayout, FablePage, FableRoom, Pt, Strike } from "./battle-layout";
+import { pileCopies } from "./battle-layout";
+import type { BattlePile, Box, FableCard, FableLayout, FablePage, FableRoom, Pt, Strike } from "./battle-layout";
 import { MarkDefs, Marks } from "./battle-marks";
+import { CardPrint, Pile } from "./card-print";
 import { Icon } from "./plates";
-import type { PlateFight } from "./plates";
 import type { Send } from "./send";
 import type { BattleView, ChromePorts, CombatFighter } from "./view";
 import "./battle.css";
-
-/** What a seat's nameplate is in the combat shown: the tab of a fight, the attacker, or out of it. */
-export type FableTab = PlateFight;
-
-export interface FableState {
-  /** The page on screen. */
-  readonly page: FablePage;
-  readonly tabs: ReadonlyMap<string, FableTab>;
-}
-
-/** The combat as tabs: the page on screen for the tab asked for, and what every plate says. */
-export function fableStateOf(view: BattleView, seats: readonly string[], tab: string | null): FableState {
-  const fights = fableFights(view);
-  const pages = fablePages(view, fights, seats);
-  // A plan of my attack pages through every opponent, attacked or not: their side is what I am weighing.
-  const paging = view.plan && view.outgoing;
-  const has = (p: FablePage): boolean => p.seat === tab;
-  const page = pages.find(has) ?? pages.find((p) => p.fights.length) ?? pages[0] ?? { fights: [], seat: null };
-  const tabs = new Map<string, FableTab>();
-  for (const seat of seats)
-    tabs.set(
-      seat,
-      paging && seat !== view.me
-        ? { role: seat === page.seat ? "defender" : "out", shown: seat === page.seat, switchable: seat !== page.seat, seal: null }
-        : { role: seat === view.sourceSeat ? "attacker" : "out", shown: false, switchable: false, seal: null },
-    );
-  for (const f of fights) {
-    const on = page.fights.includes(f);
-    const dealt = view.resolved;
-    tabs.set(f.seat, {
-      role: "defender",
-      shown: on,
-      switchable: !on,
-      // The defending plate holds the total.
-      seal: { n: dealt ? f.dealt : f.unblocked, dealt },
-    });
-  }
-  if (view.targeting || view.stackSeats.size) {
-    for (const p of pages) {
-      if (!p.seat || p.seat === page.seat) continue;
-      const was = tabs.get(p.seat);
-      tabs.set(p.seat, { role: "defender", shown: false, switchable: true, seal: was?.seal ?? null });
-    }
-  }
-  if (page.seat && (view.targeting || view.stackSeats.size)) {
-    const was = tabs.get(page.seat);
-    tabs.set(page.seat, { role: "defender", shown: true, switchable: false, seal: was?.seal ?? null });
-  }
-  return { page, tabs };
-}
 
 /** Where a seat's nameplate stands, CSS px: a fight sits under (or over) the plate it belongs to. */
 export type PlateSpots = Readonly<
@@ -89,33 +38,9 @@ function Card({ c, die, origin, expand }: {
   origin?: ReturnType<NonNullable<ChromePorts["boardCard"]>>;
   expand?: () => void;
 }): JSX.Element {
-  const f = c.fighter,
-    b = c.box,
-    count = c.copies.length;
+  const f = c.fighter, count = c.copies.length;
   return (
-    <div
-      class={[
-        "fable-card",
-        c.role,
-        f.fallen ? "fallen" : "",
-        f.target ? "is-target" : "",
-        f.tapped && c.role === "aside" ? "tapped" : "",
-        f.mark ? `mark-${f.mark}` : "",
-        origin ? "fable-step" : "",
-      ]
-        .filter(Boolean)
-        .join(" ")}
-      data-combat-card={f.id}
-      style={`left:${b.x.toFixed(1)}px;top:${b.y.toFixed(1)}px;width:${b.w.toFixed(1)}px;height:${b.h.toFixed(1)}px;--w:${b.w.toFixed(1)}px${
-        origin ? `;--step-x:${origin.x - b.x - b.w / 2}px;--step-y:${origin.y - b.y - b.h / 2}px;--step-scale:${origin.w / b.w}` : ""
-      }`}
-    >
-      {f.image ? <img src={f.image} alt={f.name} draggable={false} /> : <span class="name">{f.name}</span>}
-      {f.stats !== null ? (
-        <b class="pt" key={f.stats} style={{ color: f.statInk }}>
-          {f.stats}
-        </b>
-      ) : null}
+    <CardPrint card={f} box={c.box} role={`${c.role}${f.fallen ? " fallen" : ""}${f.target ? " is-target" : ""}`} origin={origin} combat>
       {count > 1 && expand ? (
         <button class={die ? "copy-die" : "copy-count"} type="button" aria-label={`Expand ${count} copies of ${f.name}`} onClick={expand}>
           {die ? <img src={die} alt="" draggable={false} /> : `×${count}`}
@@ -129,7 +54,7 @@ function Card({ c, die, origin, expand }: {
           ) : null}
         </span>
       ) : null}
-    </div>
+    </CardPrint>
   );
 }
 
@@ -175,34 +100,23 @@ export function CombatFable({
   send: Send;
 }): JSX.Element | null {
   const { u, vw, vh } = room;
-  const [opened, open] = useState<{ key: string } | null>(null);
-  const [pageNumber, go] = useState(0);
-  const spread = opened?.key ?? null;
   const flow = layout.flow;
-  const pileKey = spread?.startsWith(`${page.seat}:`) ? spread.slice(String(page.seat).length + 1) : null;
-  const group = layout.cards.find((c) => `copies:${c.id}` === pileKey && c.copies.length > 1);
-  const pile = layout.piles.find((p) => p.key === pileKey);
-  const expanded = pile?.cards ?? group?.copies;
-  const show = (key: string | null): void => {
-    open(key === null ? null : { key: `${page.seat}:${key}` });
-    go(0);
+  const show = (key: string, seat: string | null): void => {
+    if (seat) send({ t: "battlePile", key, seat, page: page.seat });
   };
   const button = ({ key, label, cards, box }: BattlePile) => (
-    <button
-      key={key}
-      class="fable-pile"
-      type="button"
-      aria-label={`${label}, ${cards.length} cards`}
+    <Pile key={key} name={cards[0]!.name} image={cards[0]!.image} label={label} count={cards.length}
+      die={pileCopies(cards) ? copyDice.get(cards.length) : undefined}
       style={`left:${box.x}px;top:${box.y}px;width:${box.w}px;height:${box.h}px`}
-      onClick={() => show(key)}
-    >
-      {label} · {cards.length}
-    </button>
+      focusKey={`battle-pile:${key}`}
+      open={() => show(key, key === "mine" ? view.me : page.seat)} />
   );
   // One shape per attacker.
   const groups = new Map<string, Strike[]>();
   for (const s of layout.strikes) groups.set(s.group, [...(groups.get(s.group) ?? []), s]);
-  const boxOf = new Map(layout.cards.map((c) => [c.id as number, c.box]));
+  const boxOf = new Map<number, Box>();
+  for (const { cards, box } of layout.piles) for (const c of cards) boxOf.set(c.id, box);
+  for (const { copies, box } of layout.cards) for (const c of copies) boxOf.set(c.id, box);
   const centre = (id: number): Pt | null => {
     const b = boxOf.get(id);
     return b ? { x: b.x + b.w / 2, y: b.y + b.h * 0.42 } : null;
@@ -219,7 +133,8 @@ export function CombatFable({
       {layout.cards.map((c) => (
         <Card key={`c${c.id}`} c={c} die={copyDice.get(c.copies.length)}
           origin={c.role === (view.outgoing ? "attacker" : "blocker") ? boardCard?.(c.id) : undefined}
-          expand={() => show(`copies:${c.id}`)} />
+          expand={() => show(`copies:${c.id}`,
+            c.role === "attacker" ? (view.outgoing ? view.me : view.sourceSeat) : page.seat)} />
       ))}
       {[...layout.stack].reverse().map(({ spell, box }) => (
         <div
@@ -266,11 +181,6 @@ export function CombatFable({
               }),
         )}
       </svg>
-      {layout.sign ? (
-        <span class="fable-sign" style={`left:${layout.sign.at.x.toFixed(1)}px;top:${layout.sign.at.y.toFixed(1)}px`}>
-          {layout.sign.text}
-        </span>
-      ) : null}
       {aimed.map((s) => {
         const tip = s.pts[s.pts.length - 1]!,
           r = Math.max(14 * u, s.width * 0.6);
@@ -284,80 +194,9 @@ export function CombatFable({
         );
       })}
       {layout.piles.map(button)}
-      {expanded ? (
-        <BattleSpread
-          cards={expanded}
-          title={pile?.label ?? group?.fighter.name ?? ""}
-          room={room}
-          page={pageNumber}
-          go={go}
-          close={() => show(null)}
-        />
-      ) : null}
       <button class="fable-close" type="button" aria-label={view.plan ? "Close the plan" : "Dismiss combat"} onClick={() => send({ t: "aside-battle" })}>
         ✕
       </button>
-    </section>
-  );
-}
-
-/** Expanded piles are paged like a table spread, with the same combat card hit targets. */
-function BattleSpread({
-  cards,
-  title,
-  room,
-  page,
-  go,
-  close,
-}: {
-  cards: readonly FableCard["fighter"][];
-  title: string;
-  room: Omit<FableRoom, "plateX">;
-  page: number;
-  go: (page: number) => void;
-  close: () => void;
-}): JSX.Element {
-  const { vw, vh, u } = room;
-  const w = Math.min(132 * u, (vh - 335 * u) / 2.9),
-    h = (w * 88) / 63,
-    gap = 16 * u;
-  const cols = Math.max(1, Math.floor((vw - 100 * u) / (w + gap)));
-  const size = cols * 2,
-    pages = Math.ceil(cards.length / size),
-    at = Math.min(page, pages - 1);
-  const x = (vw - (cols * (w + gap) - gap)) / 2,
-    y = 160 * u;
-  return (
-    <section class="fable-spread" aria-label={title} data-battle-spread="">
-      <header style={`top:${y - 52 * u}px`}>
-        <button type="button" onClick={close}>
-          Back to combat
-        </button>
-        <span>{title}</span>
-        {pages > 1 ? (
-          <span>
-            <button type="button" disabled={at === 0} onClick={() => go(at - 1)}>
-              Previous
-            </button>
-            {at + 1} / {pages}
-            <button type="button" disabled={at === pages - 1} onClick={() => go(at + 1)}>
-              Next
-            </button>
-          </span>
-        ) : null}
-      </header>
-      {cards.slice(at * size, (at + 1) * size).map((fighter, i) => (
-        <Card
-          key={fighter.id}
-          c={{
-            id: fighter.id,
-            fighter,
-            role: "stand",
-            copies: [fighter],
-            box: { x: x + (i % cols) * (w + gap), y: y + Math.floor(i / cols) * (h + gap), w, h },
-          }}
-        />
-      ))}
     </section>
   );
 }

@@ -1,6 +1,6 @@
 // Serve client/dist and the local card cache. --lan also lets a tablet open the workbench.
 const http = require("http"), fs = require("fs"), os = require("os"), path = require("path");
-const DIST = path.join(__dirname, "../client/dist"), CACHE = path.join(__dirname, "../../.deckmaster/cache/cards");
+const DIST = path.resolve(process.env.DECKMASTER_DIST ?? path.join(__dirname, "../client/dist")), CACHE = path.join(__dirname, "../../.deckmaster/cache/cards");
 const BENCH = path.join(__dirname, "../../.deckmaster/bench"), KEEP = 20;
 
 const BENCH_CAP = 256 * 1024, BENCH_ROWS = 64;

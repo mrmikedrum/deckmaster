@@ -372,7 +372,7 @@ const BATTLE_MOMENTS = {
   },
   "walker-1-declare": {
     what: "Atraxa's page: two of mine sent at her planeswalker Tezzeret, two at Atraxa herself",
-    env: BATTLE.plan, acts: [{ plate: "Atraxa" }, { card: TEZZERET }, { card: 1089 }, { card: 1027 }, { plate: "Atraxa" }, { card: 1057 }, { card: 1090 }],
+    env: BATTLE.plan, acts: [{ card: 1089 }, { card: TEZZERET }, { card: 1027 }, { card: TEZZERET }, { card: 1057 }, { plate: "Atraxa" }, { card: 1090 }, { plate: "Atraxa" }],
   },
   "walker-2-wait": { what: "Declared at Atraxa and Tezzeret: each mark at the planeswalker carries its portrait", envs: [BATTLE.plan, battle(21, { attackers: WALKER_ATTACK, phase: "COMBAT_DECLARE_ATTACKERS", priority: "Atraxa" })] },
   "walker-3-blocks": {
@@ -592,6 +592,33 @@ const MOMENTS = {
 };
 
 
+const nineteen = dicePiles(19, [19]);
+const firstIllusion = nineteen.view.players[0].battlefield.find((c) => c.name === "Illusion").id;
+const overflow = (() => {
+  const e = fight({ active: "Atraxa", attackers: atraxa6, decision: blockDecision(atraxa6) });
+  const foe = e.view.players.find((p) => p.name === "Atraxa");
+  const named = new Map(e.view.players.filter((p) => p !== foe)
+    .flatMap((p) => p.battlefield).filter((c) => /Creature/.test(c.type)).map((c) => [c.name, c]));
+  const extra = [...named.values()].slice(0, 9).flatMap((c) => copies(c, 1, { owner: foe.name, controller: foe.name, tapped: true }));
+  foe.battlefield.push(...extra);
+  e.view.combat.attackers.push(...extra.map((c) => ({ id: c.id, defender: "You", blocked: false })));
+  Object.assign(e.decision, blockDecision(e.view.combat.attackers.map((a) => [a.id, a.defender])));
+  return e;
+})();
+
+const CARD_SETS = {
+  "set-pile-rest": { what: "A mixed permanent pile opened at rest", env: rest(19), review: [{ pile: "bo" }] },
+  "set-pile-declare": { what: "The planeswalker pile opened above an assigned attacker and its attack beam",
+    env: { ...BATTLE.plan, decision: { ...BATTLE.plan.decision, ...attackDecision([TEZZERET, 1118]) } },
+    review: [{ card: 1089 }, { plate: "ana" }, { card: 1043 }] },
+  "set-pile-target": { what: "A target inside a pile", env: target(19), review: [{ card: 1102 }], finish: { sifted: 1104 } },
+  "set-graveyard": { what: "The near seat’s graveyard opened from the nameplate", env: rest(19),
+    review: [{ selector: '[data-plate="You"] [data-zone="graveyard"]' }] },
+  "set-copies": { what: "Nineteen copies opened as a set", env: nineteen, review: [{ card: firstIllusion }] },
+  "set-battle-overflow": { what: "The overflow of the opposing attack line opened", env: overflow, review: [{ overflow: true }] },
+};
+Object.assign(MOMENTS, CARD_SETS);
+
 const fixtureUrl = (name) => `/combat-fixture/${name}.json`;
 const scenarioOf = (m) => ({ catalog: design.catalog, envelopes: m.steps ? [m.steps[0].env] : (m.envs ?? [m.env]) });
 
@@ -614,7 +641,7 @@ async function tapCard(page, card) {
 }
 
 const copyPileFixture = () => ({ catalog: design.catalog, envelopes: [MOMENTS["dice-high"].env] });
-module.exports = { MOMENTS, design, BATTLE, copyPileFixture, fixtures: { fight, attackDecision, blockDecision, playDecision, rest, clone, base, dealt, MINE, TEZZERET, ATRAXA6, snapOnStack } };
+module.exports = { MOMENTS, CARD_SETS, design, BATTLE, copyPileFixture, fixtures: { fight, attackDecision, blockDecision, playDecision, rest, clone, base, dealt, MINE, TEZZERET, ATRAXA6, snapOnStack } };
 
 if (require.main === module) (async () => {
   // --viewport WxH: CSS px (the table scales with it: twice the iPad's is the same picture at twice the detail).
@@ -628,6 +655,7 @@ if (require.main === module) (async () => {
   const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, baseURL: url });
   try {
+    fs.mkdirSync(outDir, { recursive: true });
     for (const [name, m] of Object.entries(MOMENTS)) {
       if (only && !only.has(name)) continue;
       const page = await ctx.newPage();
@@ -670,6 +698,18 @@ if (require.main === module) (async () => {
         continue;
       }
       for (const c of m.taps ?? []) await tapCard(page, c);
+      for (const gesture of m.review ?? []) {
+        const pt = await locate(page, gesture);
+        await page.mouse.click(pt.x, pt.y);
+        await settle(page);
+      }
+      if (m.review) {
+        const caption = page.locator(".l-sift, [data-battle-spread] header");
+        await caption.waitFor({ state: "visible" });
+        const box = await caption.boundingBox();
+        if (!box || box.y < 0 || box.y + box.height > viewport.height) throw new Error(`${name}: caption lies outside the viewport`);
+        await page.waitForTimeout(380);
+      }
       // The battle focus: taps on printed faces and nameplates, in order.
       for (const a of m.acts ?? []) {
         await page.waitForTimeout(380);   // the faces glide to their places
@@ -722,7 +762,7 @@ if (require.main === module) (async () => {
       await settle(page);
       if (await page.locator(".battle-focus").count()) await page.waitForTimeout(400);
       // Spread and hand are inspected visually. The sampled audit measures the table and its stack target.
-      await capture(name, m.what, !m.board && !m.hand);
+      await capture(name, m.what, !m.board && !m.hand && !m.review);
       console.log(`${name}: ${m.what}`);
       await page.close();
     }

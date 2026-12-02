@@ -57,6 +57,8 @@ function choiceKind<D extends Choice>(): Kind<D> {
       const i = group ? (hits.find((k) => !c.draft.sel.includes(k + 1)) ?? [...hits].reverse().find((k) => c.draft.sel.includes(k + 1)) ?? -1) : (hits[0] ?? -1);
       if (i < 0) return null;
       const p = toggle(c.draft.sel, i + 1, c.d);
+      // A full multi-pick can open the pile to reach chosen copies if this tap leaves the draft unchanged.
+      if (group && p.sel === c.draft.sel) return null;
       const draft = { ...c.draft, sel: p.sel, mode: "board" as const };
       return p.done ? { draft, answer: { answer: [...p.sel] } } : { draft };
     },

@@ -16,7 +16,7 @@
 import { describe, expect, it } from "vitest";
 import type { CardId, Decision } from "../../src/protocol";
 import type { Effect, Target } from "../../src/play";
-import { Table, corpusNames, decoded, raw, withDecision } from "./rig";
+import { Table, corpusNames, decoded, hitsFor, raw, withDecision } from "./rig";
 
 type Raw = Record<string, unknown>;
 type Wire = { id: number; name: string; attachedTo?: number } & Raw;
@@ -334,7 +334,16 @@ const bears = (f: (mine: Wire[], v: Raw) => void) =>
   withDecision(PAY011, { kind: "targets", prompt: "target creature", options: ["Grizzly Bears", "Grizzly Bears"], refs: [{ card: 817 }, { card: 818 }], min: 1, max: 1 }, edit011(f));
 /** My bears attack Atraxa or Dack, with `refs` as given. */
 const bearsAttack = (refs: { card: number; to: string | number }[]) =>
-  withDecision(PAY011, { kind: "attack", prompt: "attackers", options: refs.map((r) => `${r.card} -> ${r.to}`), refs, min: 0, max: refs.length }, edit011(() => {}));
+  withDecision(PAY011, { kind: "attack", prompt: "attackers", options: refs.map((r) => `Grizzly Bears -> ${r.to}`), refs, min: 0, max: refs.length }, edit011(() => {}));
+
+it("a spread stack that cannot resolve reports why without asking for another chooser", () => {
+  const t = new Table();
+  t.open(bears((mine) => { card011(mine, 818).owner = "Dack"; }));
+  const hits = hitsFor(t.model, [[817, 818]], 2);
+  t.feed({ t: "hits", at: t.now, hits: { ...hits, groups: hits.groups.map((g) => g.id === "p817" ? { ...g, id: "sheet:817" } : g) } });
+  expect(t.tap({ group: "sheet:817", members: [817, 818] as CardId[] })).toEqual([{ kind: "toast", text: "These copies need different choices" }]);
+  expect(t.p.controls.choosing).toBeNull();
+});
 
 CROWDED.push(
   {
@@ -400,7 +409,7 @@ describe("a gesture on a group commits only what the player could have meant", (
     // 871 may attack Atraxa or Princess; 829 only Atraxa
     const refs = [{ card: 871, to: "Atraxa" }, { card: 871, to: "Princess" }, { card: 829, to: "Atraxa" }];
     const t = new Table();
-    t.open(withDecision("037-attack-poison.json", { kind: "attack", prompt: "attackers", options: refs.map((r) => `${r.card} -> ${r.to}`), refs, min: 0, max: 3 }));
+    t.open(withDecision("037-attack-poison.json", { kind: "attack", prompt: "attackers", options: refs.map((r) => `Grizzly Bears -> ${r.to}`), refs, min: 0, max: 3 }));
     t.pile([[871, 829]]);
     expect(t.drag({ group: "p871", members: [871, 829] as CardId[] }, { seat: "Princess" as never }).some((e) => e.kind === "choose")).toBe(true);
     expect(t.tapCard(829).some((e) => e.kind === "toast")).toBe(true); // it can't attack Princess

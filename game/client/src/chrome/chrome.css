@@ -928,12 +928,116 @@
     box-shadow: var(--sheet-shadow);
     white-space: nowrap;
   }
+  .pile-slip,
+  .pile-tag {
+    background: var(--sheet);
+    color: var(--ink);
+    border: 1px solid var(--sheet-rule-strong);
+    border-radius: 3px;
+    box-shadow: var(--card-shadow);
+  }
+  .pile-slip:focus {
+    outline: none;
+  }
+  .pile-slip {
+    z-index: 31;
+    padding-block: 0;
+  }
+  .card-set {
+    position: absolute;
+    inset: 0;
+    z-index: 27;
+    pointer-events: none;
+  }
+  .set-print.tapped {
+    rotate: var(--set-lean);
+  }
+  .set-print.tapped > img {
+    filter: brightness(0.83);
+  }
+  .set-print .tap-badge {
+    position: absolute;
+    right: 4%;
+    top: 4%;
+    display: grid;
+    place-items: center;
+    width: 1.3em;
+    height: 1.3em;
+    border: 1px solid var(--card-edge);
+    border-radius: 50%;
+    background: var(--sheet);
+    font: 700 clamp(11px, calc(var(--w) * 0.11), 18px) / 1 var(--num);
+  }
+  .set-print :is(.copy-die, .copy-count) {
+    pointer-events: none;
+  }
+  .set-print .copy-die img {
+    height: clamp(28px, calc(var(--w) * 0.32), 72px);
+  }
+  .set-tap {
+    position: absolute;
+    inset: 0;
+    border: 0;
+    border-radius: inherit;
+    background: transparent;
+    pointer-events: auto;
+    cursor: pointer;
+  }
+  .card-pile {
+    position: absolute;
+    display: block;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: var(--ink);
+    box-shadow: 2px 3px var(--wood-dark), 3px 5px var(--card-edge), var(--card-shadow);
+  }
+  button.card-pile {
+    pointer-events: auto;
+    cursor: pointer;
+  }
+  .card-pile .top-card {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: inherit;
+    color: var(--bone);
+    font: 400 calc(14 * var(--u)) / 1.1 var(--serif);
+  }
+  .pile-tag {
+    position: absolute;
+    left: 50%;
+    bottom: 3%;
+    translate: -50%;
+    width: max-content;
+    max-width: calc(100% + 12px);
+    padding: 0.15em 0.3em;
+    text-align: center;
+    font: 700 max(11px, calc(13 * var(--u))) / 1.05 var(--num);
+  }
+  .pile-die {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 55%;
+    filter: drop-shadow(1px 2px 1px var(--wood-dark));
+  }
+  .l-picked .card-pile {
+    position: relative;
+    flex: none;
+    width: var(--pc);
+    aspect-ratio: 488 / 680;
+  }
   .l-sift > span:first-child {
     display: grid;
     gap: 1px;
   }
   .l-sift b {
     font: 400 calc(22 * var(--u)) / 1.1 var(--serif);
+  }
+  .l-sift.pile-slip b {
+    font: 700 calc(18 * var(--u)) / 1.15 var(--num);
   }
   .l-sift b i {
     font-style: italic;
@@ -1896,16 +2000,6 @@
   }
   .l-seat .l-zone-open:hover {
     background: rgba(60, 40, 15, 0.1);
-  }
-  .l-picked .pc.l-more {
-    display: grid;
-    place-items: center;
-    background: linear-gradient(rgba(60, 40, 15, 0.08), rgba(60, 40, 15, 0.16)), var(--sheet);
-    box-shadow:
-      inset 0 0 0 1.5px var(--sheet-rule-strong),
-      var(--card-shadow);
-    color: var(--ink);
-    font: 700 calc(21 * var(--u)) var(--ui);
   }
   .l-library {
     width: var(--pc);

@@ -256,14 +256,15 @@ describe("the nameplates", () => {
     expect(plates()?.inert).toBe(false);
   });
   it("a nameplate focus's graveyard and exile open in full, from their headings or from the cards past those shown", () => {
-    const yard = Array.from({ length: 8 }, (_, i) => ({ id: (400 + i) as CardId, name: `Card ${i}`, image: null }));
+    const yard = Array.from({ length: 9 }, (_, i) => ({ id: (400 + i) as CardId, name: `Card ${i}`, image: null }));
     const focus = { seat: "Dack", name: "Dack", life: 31, place: "right" as const, mine: false, lines: [], commanderDamage: [], graveyard: yard, exile: [], command: [], board: true, hand: [], handCount: 4, library: 60, also: null };
     show({ layers: [{ layer: "seat", restore: "plate:Dack" }], seatFocus: focus });
     expect($$(".l-seat .l-zone-open")).toHaveLength(1); // an empty exile has nothing to open
     click($(".l-seat .l-zone-open"));
-    click($(".l-seat .l-more"));
-    expect($(".l-seat .l-more")?.textContent).toBe("+2"); // a card of its own past the six shown
-    expect($(".l-seat .l-more")?.getAttribute("aria-label")).toBe("2 more");
+    click($(".l-seat .card-pile"));
+    expect($$(".l-seat .gy .pc")).toHaveLength(6);
+    expect($(".l-seat .card-pile")?.textContent).toContain("×9");
+    expect($(".l-seat .card-pile")?.getAttribute("aria-label")).toBe("Full graveyard, 9 cards");
     expect(orders()).toEqual([
       { t: "zone", seat: "Dack", zone: "graveyard" },
       { t: "zone", seat: "Dack", zone: "graveyard" },

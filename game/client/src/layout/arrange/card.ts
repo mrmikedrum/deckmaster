@@ -3,6 +3,7 @@
 // The flags are non-exclusive; policies decide precedence. Nothing here caches a classification.
 import { RULE_CARDS, cardKey, costValue, isTreasure, textReach } from "../../model";
 import type { Card, TableModel } from "../../model";
+import { cardIdentity } from "../../protocol";
 import type { CardId } from "../types";
 import type { ArrCard, TypeSet } from "./contract";
 
@@ -42,9 +43,6 @@ function parseTypes(typeLine: string): { types: TypeSet; subtypes: string[]; leg
   };
 }
 
-const typeKey = (t: TypeSet): string =>
-  (["creature", "land", "artifact", "enchantment", "planeswalker", "battle"] as const).map((k) => (t[k] ? k[0] : "")).join("");
-
 const tapsForMana = kept((text) => /(^|\n|— )\{T\}[^:\n]*: Add/.test(text));
 /** It makes mana: the catalog says what it produces, it is a Treasure, or it taps for mana in its text. */
 const makesMana = (c: Card): boolean => !RULE_CARDS.has(c.name) && (c.face.produces.length > 0 || isTreasure(c) || tapsForMana(c.face.rules || c.face.text));
@@ -54,16 +52,8 @@ const valueOf = kept(costValue);
 const counterTotal = (c: Card): number => Object.values(c.counters).reduce((t, n) => t + Math.max(0, n), 0);
 
 /** A model card as the engine reads it: every field a fact the model has or a presentation predicate. */
-export function arrCardOf(c: Card): ArrCard {
+export function arrCardOf(c: Card, lookKey = String(c.id)): ArrCard {
   const t = typesOf(c.face.type);
-  const counters = Object.entries(c.counters)
-    .filter(([, n]) => n > 0)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([k, n]) => `${k}=${n}`)
-    .join(",");
-  // Identical to the eye but for tapped and summoning sick: the same card shown the same way, with the same types now
-  // (a crewed Vehicle never stacks with an uncrewed copy).
-  const lookKey = [c.name, c.copy ? "copy" : "", c.faceDown ? "down" : "", typeKey(t.types), t.subtypes.join(" "), counters, c.power ?? "", c.toughness ?? "", c.loyalty ?? "", [...c.keywords].sort().join(",")].join("|");
   return {
     id: c.id,
     controller: c.controller,
@@ -97,9 +87,9 @@ export function arrCardOf(c: Card): ArrCard {
 }
 
 /** The card `id` of the model, as the engine reads it now; null when the model has no such card. */
-export function arrCard(model: TableModel, id: CardId): ArrCard | null {
+export function arrCard(model: TableModel, id: CardId, key?: string): ArrCard | null {
   const c = model.cards.get(id);
-  return c ? arrCardOf(c) : null;
+  return c ? arrCardOf(c, key ?? cardIdentity(model.view, model.decision, []).keys[id]) : null;
 }
 
 /**

@@ -1,8 +1,10 @@
+// @vitest-environment happy-dom
 // The battle focus's layout (chrome/battle-layout.ts): position says who is doing what, marks keep off the
 // printed cards, nothing of mine moves between a combat's states, and a combat pages by opponent.
 import { describe, expect, it } from "vitest";
-import { fableStateOf } from "../../src/chrome/battle";
-import { fableFights, fablePages, layoutFable } from "../../src/chrome/battle-layout";
+import { h, render } from "preact";
+import { CombatFable } from "../../src/chrome/battle";
+import { fableFights, fablePages, fableStateOf, layoutFable } from "../../src/chrome/battle-layout";
 import type { Box, FableLayout, FablePage, Pt } from "../../src/chrome/battle-layout";
 import type { BattleSide, CombatFighter, CombatFront, CombatPairing, BattleView } from "../../src/chrome/view";
 import type { CardId } from "../../src/protocol";
@@ -18,7 +20,6 @@ const ORDER = ["You", "Marath", "Atraxa", "Dack"];
 let next = 1;
 const fighter = (o: Partial<CombatFighter> = {}): CombatFighter => ({
   id: next++ as CardId,
-  copy: false,
   creature: true,
   importance: 0,
   name: `c${next}`,
@@ -91,7 +92,7 @@ const boxOf = (l: FableLayout, f: CombatFighter): Box => l.cards.find((c) => c.i
 
 /** A leg of a mark's centre line runs through a card in the lines (a hair inside its edge). */
 function crosses(l: FableLayout): boolean {
-  const faces = l.cards.filter((c) => c.role !== "aside");
+  const faces = l.cards;
   return l.strikes.some((a) =>
     a.pts.slice(1).some((q, i) => {
       const p = a.pts[i]!;
@@ -196,8 +197,7 @@ describe("the battle focus's layout", () => {
         .sort(),
     ).toEqual(ready.map((f) => f.id).sort());
     expect(l.cards.find((c) => c.id === walker.id)?.role).toBe("walker");
-    expect(l.cards.find((c) => c.id === spent[0]!.id)?.role).toBe("aside");
-    expect(l.sign?.text).toBe("Out of position");
+    expect(l.piles.find((p) => p.key === "wing")).toMatchObject({ label: "Out of position", cards: spent });
     expect(l.cards.some((c) => mine.some((f) => f.id === c.id))).toBe(false);
     // every opponent has a page while I plan
     expect(fablePages(v, fableFights(v), ORDER).map((p) => p.seat)).toEqual(["Marath", "Atraxa", "Dack"]);
@@ -250,7 +250,7 @@ describe("the battle focus's layout", () => {
     expect(Math.abs(middle(boxOf(blocked, theirs[1]!)).x - middle(boxOf(blocked, mine[0]!)).x)).toBeLessThan(1);
     expect(boxOf(blocked, theirs[1]!).y).toBeCloseTo(boxOf(waiting, theirs[1]!).y);
     expect(boxOf(dealt, theirs[1]!)).toEqual(boxOf(blocked, theirs[1]!));
-    expect(blocked.cards.find((c) => c.id === theirs[0]!.id)?.role).toBe("aside");
+    expect(blocked.piles.find((p) => p.key === "wing")?.cards).toContain(theirs[0]);
   });
 
   it("an attacker that left the fight keeps its place and strikes nothing", () => {
@@ -310,8 +310,40 @@ describe("the battle focus's layout", () => {
     expect(spell.x + spell.w).toBeLessThanOrEqual(ROOM.vw);
   });
 
+  it("a spell aimed at a fighter in the wing draws a thread to its pile", () => {
+    const bear = fighter({ name: "Grizzly Bears" });
+    const v = view("Atraxa", [front("You", [pair()])], {
+      sides: [side("Atraxa", [bear]), side("You")],
+      stack: [{ id: "1", card: 900 as CardId, name: "Giant Growth", image: null, mine: false, spell: true, targets: [{ card: bear.id }] }],
+    });
+    const page = pageOf(v), layout = lay(v);
+    const pile = layout.piles.find((p) => p.key === "wing")!;
+    expect(pile.cards.map((c) => c.id)).toContain(bear.id);
+    const root = document.createElement("div");
+    render(h(CombatFable, { view: v, page, layout, room: ROOM, plates: {}, copyDice: new Map(), boardCard: undefined, send: () => {} }), root);
+    const knot = root.querySelector(".fable-thread .knot");
+    expect(knot?.getAttribute("cx")).toBe(String(pile.box.x + pile.box.w / 2));
+    expect(knot?.getAttribute("cy")).toBe(String(pile.box.y + pile.box.h * 0.42));
+    render(null, root);
+  });
+
+  it("folds a deep stack beside a wing pile while keeping the top item on screen", () => {
+    const v = view("Atraxa", [front("You", [pair()])], {
+      sides: [side("Atraxa", [fighter()]), side("You")],
+      stack: Array.from({ length: 52 }, (_, i) => ({ id: String(i), card: null, name: "Trigger", image: null, mine: false, spell: false, targets: [] })),
+    });
+    const l = lay(v);
+    expect(l.piles.some((p) => p.key === "wing")).toBe(true);
+    expect(l.stack).toHaveLength(52);
+    expect(l.stack[0]!.spell.id).toBe("0");
+    const boxes = l.stack.map(({ box }) => box);
+    expect(boxes[0]!.y + boxes[0]!.h).toBeLessThanOrEqual(ROOM.vh);
+    expect(boxes[0]!.y - boxes[1]!.y).toBeLessThan(12);
+    expect(boxes[0]!.y).toBeGreaterThan(boxes.at(-1)!.y);
+  });
+
   it("identical unblocked tokens share a face and a count once the fight is crowded, and all of it fits one screen", () => {
-    const token = { copy: true, name: "Beast", stats: "4/4", power: 4 };
+    const token = { copyKey: "beasts", name: "Beast", stats: "4/4", power: 4 };
     const v = view("Marath", [
       front("You", [
         ...Array.from({ length: 4 }, () => pair(1, token)),

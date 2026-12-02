@@ -5,7 +5,7 @@
 // Acts are stamped here, with what the player saw as they acted. A control pressed with a pointer answers the control,
 // option and stop it was pressed on: its act carries the stop and commit drawn at pointer-down, and if by the release
 // the control under the pointer is another one (its button or option changed, or Preact reused the element for a new
-// stop) the press sends nothing. A control activated from the keyboard (Enter or Space: a click with no pointer) acts on
+// stop) most controls send nothing. Set prints dispatch the original member for play to validate. A control activated from the keyboard (Enter or Space: a click with no pointer) acts on
 // the stop drawn now. A hand gesture's act carries the stop and commit drawn when it was pressed, so a card held through
 // a new decision is let go under the old one and play drops it. A release says whether it was let go over the table:
 // on screen and outside the hand's and the prompt's reserves. They leave through `ports.emit`; the chrome never calls play or the
@@ -27,11 +27,11 @@ import { Hand } from "./hand";
 import { HandPrints } from "./frame/prints";
 import { Inspector } from "./inspector";
 import { LogSheet, LogStrip, LossSheet } from "./log";
-import { Chips, GameButton, HandList, Menu, Mulligan, SheetMarks, SiftBar } from "./layers";
+import { CardSet, Chips, GameButton, HandList, Menu, Mulligan, SheetMarks, SiftBar, setPrintTap } from "./layers";
 import { Plates, SeatFocus } from "./plates";
-import { CombatFable, dragCombatPrint, fableStateOf, plateSpots } from "./battle";
+import { CombatFable, dragCombatPrint, plateSpots } from "./battle";
 import type { PlateSpots } from "./battle";
-import { layoutFable } from "./battle-layout";
+import { fableStateOf, layoutFable } from "./battle-layout";
 import { Prompt, WaitingPrompt } from "./prompt";
 import { isOrder } from "./send";
 import type { Send } from "./send";
@@ -113,7 +113,7 @@ function zOf(modals: readonly ChromeLayer[], layer: ChromeLayer, held = false): 
 
 /** What a control answers as drawn now: its button or option (or its name, for the stepper and the stud). */
 const controlKey = (el: HTMLElement): string =>
-  [el.tagName, el.dataset["button"] ?? "", el.dataset["option"] ?? "", el.getAttribute("aria-label") ?? ""].join("|");
+  [el.tagName, el.dataset["button"] ?? "", el.dataset["option"] ?? "", el.dataset["setMember"] ?? "", el.dataset["setChooser"] ?? "", el.getAttribute("aria-label") ?? ""].join("|");
 
 /** A pointer press on a control, as drawn when it went down. */
 interface ControlPress {
@@ -121,6 +121,7 @@ interface ControlPress {
   readonly key: string;
   readonly commit: number;
   readonly stop: ChromeView["controls"]["stop"];
+  readonly print?: { readonly act: Act; readonly x: number; readonly y: number };
 }
 
 function pickCard(host: HTMLElement): (target: EventTarget | null) => CardId | null {
@@ -223,13 +224,32 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
   const presses = new Map<number, ControlPress>();
   const onControlDown = (e: PointerEvent): void => {
     const el = controlOf(e.target);
-    control = el ? { el, key: controlKey(el), commit: drawn.commit, stop: drawn.stop } : null;
+    const member = el?.dataset["setMember"];
+    const chooser = el?.dataset["setChooser"];
+    const print = member === undefined || e.button !== 0 ? undefined : {
+      act: setPrintTap(chooser === undefined ? null : Number(chooser), Number(member) as CardId),
+      x: e.clientX,
+      y: e.clientY,
+    };
+    control = el ? { el, key: controlKey(el), commit: drawn.commit, stop: drawn.stop, ...(print && { print }) } : null;
     if (control) presses.set(e.pointerId, control);
     else presses.delete(e.pointerId);
   };
   const onControlCancel = (e: PointerEvent): void => {
     control = null;
     presses.delete(e.pointerId);
+  };
+  const onPrintUp = (e: PointerEvent): void => {
+    const p = presses.get(e.pointerId);
+    if (!p?.print) return;
+    presses.delete(e.pointerId);
+    // A stationary release can belong to a print the next commit removed or redrew.
+    // The app owns stale-choice feedback, so send the card and chooser seen at press.
+    if (controlOf(e.target) !== p.el) {
+      if (p.el.isConnected && p.stop === drawn.stop && p.key === controlKey(p.el)) return;
+      if (Math.hypot(e.clientX - p.print.x, e.clientY - p.print.y) > 10) return;
+    }
+    stamped(p.commit, p.stop, originOf(p.el))(p.print.act, now());
   };
   const onClickStart = (e: MouseEvent): void => {
     clicking = { pointer: e.detail > 0, el: controlOf(e.target) };
@@ -239,7 +259,8 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
     clicking = null;
   };
   layer.addEventListener("pointerdown", onControlDown, true);
-  layer.addEventListener("pointercancel", onControlCancel, true);
+  doc.addEventListener("pointercancel", onControlCancel, true);
+  doc.addEventListener("pointerup", onPrintUp, true);
   layer.addEventListener("click", onClickStart, true);
   layer.addEventListener("click", onClickEnd);
   /** A control's act or order: under what was pressed, for a pointer; under what is drawn now, for the keyboard. */
@@ -253,6 +274,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
     }
     const c = clicking;
     if (!c?.pointer) return stamped(drawn.commit, drawn.stop, originOf(doc.activeElement))(what, now());
+    if (c.el?.dataset["setMember"] !== undefined) return; // the pointer release already dispatched it
     const p = control;
     if (!p || !c.el || p.el !== c.el || p.key !== controlKey(c.el) || p.stop !== drawn.stop) return; // changed since pointer-down
     stamped(p.commit, p.stop, originOf(p.el))(what, now());
@@ -272,7 +294,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
     const active = doc.activeElement;
     const lost = !active || active === doc.body || !doc.contains(active);
     const intoTop = (): void => {
-      const box = layer.querySelector<HTMLElement>(`[data-layer="${top}"] [tabindex="-1"]`);
+      const box = layer.querySelector<HTMLElement>(`[data-layer="${top}"][tabindex="-1"], [data-layer="${top}"] [tabindex="-1"]`);
       if (box && !box.contains(active)) box.focus({ preventScroll: true });
     };
     // A layer that comes up takes focus.
@@ -348,7 +370,8 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
         const layerStyle = (l: ChromeLayer): string => `z-index:${zOf(modals, l, held)}`;
         el.classList.toggle("sheet-open", topModal !== null && SHEETS.has(topModal));
         el.classList.toggle("watching", view.watch !== null); // the hand's plays are not lit while the table moves
-        handHost.inert = topModal !== null && topModal !== "sheet" && !(topModal === "inspector" && held);
+        const setOpen = view.sift?.prints !== undefined;
+        handHost.inert = setOpen || (topModal !== null && topModal !== "sheet" && !(topModal === "inspector" && held));
 
         binding.tick(t);
         let handActive = false;
@@ -423,7 +446,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
           plateX: (seat) => (seat === null ? null : (battlePlates[seat]?.x ?? null)),
         }) : null;
         const copyDice = new Map<number, string>();
-        for (const card of battleLayout?.cards ?? []) {
+        for (const card of [...(battleLayout?.cards ?? []), ...(battleLayout?.piles.map((p) => ({ copies: p.cards })) ?? [])]) {
           const count = card.copies.length;
           if (count < 2 || copyDice.has(count)) continue;
           const image = ports.diceImage?.(count);
@@ -459,7 +482,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
             case "losses":
               return view.losses ? <LossSheet key="losses" rows={view.losses} style={style} onClose={() => send({ t: "dismiss" })} /> : null;
             case "seat":
-              return view.seatFocus ? <SeatFocus key="seat" view={view.seatFocus} send={send} style={style} /> : null;
+              return view.seatFocus ? <SeatFocus key="seat" view={view.seatFocus} send={send} style={style} diceImage={ports.diceImage} /> : null;
             default:
               return null;
           }
@@ -467,30 +490,33 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
         render(
           <>
             <div class="l-base" inert={base}>
-              {view.waiting !== null ? <WaitingPrompt text={view.waiting} inset={inset} newGame={view.newGame} send={send} /> : null}
-              {bar ? (
-                <Prompt
-                  prompt={bar}
-                  mayAnswer={c.mayAnswer}
-                  now={t}
-                  send={send}
-                  inset={inset}
-                  newGame={view.newGame}
-                  stackOpen={view.stackOpen}
-                  watch={view.watch}
-                  recap={view.recap}
-                  restore={view.restore}
-                  planning={view.planning}
-                />
-              ) : null}
-              <GameButton send={send} />
-              {view.waiting === null ? <LogStrip view={view.log} width={view.logWidth} onOpen={() => send({ t: "open", layer: "log", card: null })} /> : null}
-              {view.chips.length ? (
-                <div class="l-corner">
-                  <Chips chips={view.chips} send={send} />
-                </div>
-              ) : null}
-              {view.sift !== null ? <SheetMarks view={view.sift} /> : null}
+              <div inert={setOpen} style={{ display: "contents" }}>
+                {view.waiting !== null ? <WaitingPrompt text={view.waiting} inset={inset} newGame={view.newGame} send={send} /> : null}
+                {bar ? (
+                  <Prompt
+                    prompt={bar}
+                    mayAnswer={c.mayAnswer}
+                    now={t}
+                    send={send}
+                    inset={inset}
+                    newGame={view.newGame}
+                    stackOpen={view.stackOpen}
+                    watch={view.watch}
+                    recap={view.recap}
+                    restore={view.restore}
+                    planning={view.planning}
+                  />
+                ) : null}
+                <GameButton send={send} />
+                {view.waiting === null ? <LogStrip view={view.log} width={view.logWidth} onOpen={() => send({ t: "open", layer: "log", card: null })} /> : null}
+                {view.chips.length ? (
+                  <div class="l-corner">
+                    <Chips chips={view.chips} send={send} />
+                  </div>
+                ) : null}
+              </div>
+              {view.sift?.prints ? <CardSet key={view.sift.group} view={view.sift} send={send} diceImage={ports.diceImage} boardCard={ports.boardCard} />
+                : view.sift ? <SheetMarks view={view.sift} /> : null}
               {view.sift !== null ? <SiftBar view={view.sift} send={send} /> : null}
             </div>
             {modals.map((l) => (
@@ -505,7 +531,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
               </div>
             ) : null}
             {view.waiting === null ? (
-              <Plates plates={view.plates} open={view.seatFocus?.seat ?? null} inert={topModal !== null && topModal !== "seat"} send={send}
+              <Plates plates={view.plates} open={view.seatFocus?.seat ?? null} inert={setOpen || (topModal !== null && topModal !== "seat")} send={send}
                 fight={battleState?.tabs ?? null}
                 onTab={(seat) => {
                   battleTab = seat;
@@ -519,7 +545,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
           layer,
         );
         if (battle && JSON.stringify(plateSpots(layer)) !== JSON.stringify(battlePlates)) ports.wake();
-        settleFocus(view.layers, topModal);
+        settleFocus(view.layers, topModal ?? (view.sift?.prints ? "sift" : null));
         const counting = bar !== null && c.mayAnswer && running(bar.countdown, t);
         return { active: handActive || binding.active || counting, fault: null, ...(carried.length ? { carried } : {}) };
       } catch (e) {
@@ -532,7 +558,8 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
       binding.dispose();
       handHost.removeEventListener("pointerdown", wakeOnPress, true);
       layer.removeEventListener("pointerdown", onControlDown, true);
-      layer.removeEventListener("pointercancel", onControlCancel, true);
+      doc.removeEventListener("pointercancel", onControlCancel, true);
+      doc.removeEventListener("pointerup", onPrintUp, true);
       layer.removeEventListener("click", onClickStart, true);
       layer.removeEventListener("click", onClickEnd);
       render(null, handHost);

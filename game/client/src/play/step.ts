@@ -253,11 +253,15 @@ function intended(s: S): Out | null {
 }
 
 function onAct(was: S, e: Extract<Event, { t: "act" }>): Out {
+  const act = e.act;
+  if (act.a === "tap" && "chooser" in act.on && act.on.chooser !== undefined &&
+      (e.stop !== was.stop || act.on.chooser !== was.pending?.rev))
+    return { state: was, effects: [{ kind: "toast", text: "That choice has gone: choose again" }] };
   if (e.stop !== was.stop) return same(was); // drawn for another stop: the player acts again on what is shown now
   // A gesture waiting for a choice is completed by a tap on a card of its group, as the group is drawn now; any other act
   // lets it go.
   const s: S = was.pending ? { ...was, pending: null } : was;
-  const f = s.facts, act = e.act;
+  const f = s.facts;
   const defaultable = act.a === "tap" || act.a === "drag" || act.a === "dismiss";
   if (!f) return defaultable ? { state: s, effects: [UNCLAIMED] } : same(s);
   const c = ctxOf(s);
@@ -272,12 +276,10 @@ function onAct(was: S, e: Extract<Event, { t: "act" }>): Out {
     case "drag": {
       // A drag let go over nothing has no destination: nothing happens (live.js `H.drag` returned without one).
       if (act.a === "drag" && "nothing" in act.onto) return { state: s, effects: [UNCLAIMED] };
-      // A card chosen in a chooser that is gone (done, put away, dropped with the table it was for): refused, whatever
-      // waits now is left as it is.
-      if (act.a === "tap" && "card" in act.on && act.on.chooser !== undefined && act.on.chooser !== was.pending?.rev)
-        return { state: was, effects: [{ kind: "toast", text: "That choice has gone: choose again" }] };
       let g: Gesture = act.a === "tap" ? { a: "tap", at: act.on } : { a: "drag", from: act.from, onto: act.onto };
-      const c0 = was.pending && act.a === "tap" && "card" in act.on ? completed(was.pending, act.on.card, s.groups.find((x) => x.id === was.pending!.group)?.members) : "other";
+      const c0 = was.pending && act.a === "tap"
+        ? completed(was.pending, act.on, s.groups.find((x) => x.id === was.pending!.group)?.members)
+        : "other";
       if (c0 === "stale") return { state: s, effects: [{ kind: "toast", text: "That card has moved: choose again" }] };
       const done = c0 === "other" ? null : c0.done;
       if (done) g = done;

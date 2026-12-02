@@ -27,6 +27,8 @@ export interface SheetUnit {
 export interface SheetCtx {
   readonly offered: ReadonlySet<CardId>;
   readonly choosing: boolean;
+  readonly selected?: ReadonlySet<CardId>;
+  readonly ordered?: boolean;
 }
 
 /** The spread's captions, in the order its tiers stand (designer §7.2: Ready, Tapped, Works, Lands). */
@@ -40,9 +42,9 @@ export function spreadTier(c: ArrCard): CaptionKind {
   return c.tapped ? "tapped" : "ready";
 }
 
-/** While choosing, what the decision offers comes first (stable otherwise): page 1 holds it. */
-const offeredFirst = (xs: readonly SheetUnit[], ctx: SheetCtx): SheetUnit[] =>
-  ctx.choosing ? [...xs.filter((x) => x.offered), ...xs.filter((x) => !x.offered)] : [...xs];
+/** What the decision offers comes first, keeping relative order. */
+const offeredFirst = (xs: readonly SheetUnit[]): SheetUnit[] =>
+  [...xs.filter((x) => x.offered), ...xs.filter((x) => !x.offered)];
 
 /**
  * A seat's spread (§2.8): every permanent, its tiers each under a caption, in the order the seat's leaf shows them
@@ -61,7 +63,7 @@ export function spreadUnits(cards: readonly ArrCard[], rank: (id: CardId) => num
     const stacks = new Map<string, CardId[]>();
     for (const id of hosts) {
       const c = by.get(id)!, alone = dressing.has(id) || (ctx.choosing && ctx.offered.has(id));
-      const key = `${c.lookKey}|${c.tapped}`;
+      const key = c.lookKey;
       const same = alone ? undefined : stacks.get(key);
       if (same) {
         same.push(id);
@@ -75,13 +77,29 @@ export function spreadUnits(cards: readonly ArrCard[], rank: (id: CardId) => num
         units.push({ key: `c${d}`, cards: [d], tapped: a.tapped, tier, cls: rowClassOf([a]), offered: ctx.offered.has(d) });
       }
     }
-    out.push(...offeredFirst(units, ctx));
+    out.push(...(ctx.choosing ? offeredFirst(units) : units));
   }
   return out;
 }
 
-/** A pile (§2.8): its cards singly, in the pile's order; while choosing, what the decision offers first. */
+/** A zone keeps its order. A board pile groups cards with the same state and the same decision options. */
 export function pileUnits(cards: readonly ArrCard[], ctx: SheetCtx): SheetUnit[] {
-  const units = cards.map((c) => ({ key: `c${c.id}`, cards: [c.id], tapped: c.tapped, tier: null, cls: rowClassOf([c]), offered: ctx.offered.has(c.id) }));
-  return offeredFirst(units, ctx);
+  const units: SheetUnit[] = [];
+  const stacks = new Map<string, CardId[]>();
+  let previousKey = "";
+  for (const c of cards) {
+    const offered = ctx.offered.has(c.id);
+    const selected = ctx.selected?.has(c.id) ?? false;
+    const key = JSON.stringify([c.lookKey, offered, selected]);
+    const ids = ctx.ordered && previousKey !== key ? undefined : stacks.get(key);
+    previousKey = key;
+    if (ids) {
+      ids.push(c.id);
+      continue;
+    }
+    const members = [c.id];
+    stacks.set(key, members);
+    units.push({ key: `c${c.id}`, cards: members, tapped: c.tapped, tier: null, cls: rowClassOf([c]), offered });
+  }
+  return offeredFirst(units);
 }

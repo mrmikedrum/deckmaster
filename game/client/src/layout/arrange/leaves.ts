@@ -64,7 +64,7 @@ export interface EngineOptions {
 
 /** A seat's leaf input from the model: its battlefield as `boardOf` draws it, read from current types. */
 export function leafInputOf(model: TableModel, seat: SeatId, involved: ReadonlySet<CardId>, settling: boolean, o: Omit<EngineOptions, "memory"> & { readonly memory?: ContainerMemory | null }, board: SeatBoard = boardOf(model, seat), aimed: ReadonlySet<CardId> = new Set()): LeafInput {
-  const cards = board.cards.map((c) => arrCard(model, c.id)).filter((c): c is ArrCard => c !== null);
+  const cards = board.cards.map((c) => arrCard(model, c.id, c.sig)).filter((c): c is ArrCard => c !== null);
   const decision = o.decision ?? { kind: null, options: [], draft: [] };
   return {
     seat,

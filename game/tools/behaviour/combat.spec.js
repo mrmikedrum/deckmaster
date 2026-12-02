@@ -7,7 +7,7 @@ const ATTACKERS = ["Meloku the Clouded Mirror", "Master of Waves", "Faerie Maste
 const idOf = (s, n) => find(s, "You", n).id;
 
 test.describe("attack", () => {
-  test("declaring stays on the board: no focus and no printed cards; a plan's copy die opens the individual cards", async ({ table }) => {
+  test("declaring stays on the board and a plan’s copy die opens a card set", async ({ table }) => {
     const s = snapshot("attack");
     await table.open(s);
     await expect(table.page.locator(".battle-focus")).toHaveCount(0);
@@ -21,10 +21,15 @@ test.describe("attack", () => {
     await expect(die.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
     await die.tap();
     const spread = table.page.getByRole("region", { name: "Beast" });
-    await expect(spread.locator("[data-combat-card]")).toHaveCount(2);
-    await table.page.getByRole("button", { name: "Back to combat" }).click();
-    // a plan is looked at: a tap on a face in it changes nothing, and the board has every pick when I go back
-    await table.page.touchscreen.tap(...Object.values(await table.page.locator(`[data-combat-card="${meloku}"]`).boundingBox().then((r) => ({ x: r.x + r.width / 2, y: r.y + 30 }))));
+    await expect(spread.locator("[data-set-card]")).toHaveCount(1);
+    await expect(spread.locator(".copy-die img")).toHaveAttribute("src", /^data:image\/png;base64,/);
+    await table.page.getByRole("button", { name: "Put back" }).click();
+    // Plan permits reading the combat face. The board keeps every pick when I go back.
+    const face = await table.page.locator(`[data-combat-card="${meloku}"]`).boundingBox();
+    await table.click({ x: face.x + face.width / 2, y: face.y + 30 });
+    await expect(table.page.locator(".inspector")).toContainText("Meloku");
+    await expect(table.page.locator(".inspector .l-actions")).toHaveCount(0);
+    await table.page.keyboard.press("Escape");
     await table.step(100);
     expect(await table.buttons()).toEqual(["Back to the board", "Attack (1)"]);
     await table.press("Back to the board");
@@ -240,11 +245,19 @@ test.describe("a crowded fight", () => {
     const page = table.page;
     if (await page.locator(".battle-focus").count()) {
       if (!await page.locator(`[data-combat-card="${id}"]`).count()) {
-        const pile = page.getByRole("button", { name: /^More of (yours|theirs),/ });
+        const pile = page.locator(".battle-focus .card-pile");
         for (const button of await pile.all()) {
           await button.click();
-          if (await page.locator(`[data-battle-spread] [data-combat-card="${id}"]`).count()) break;
-          await page.getByRole("button", { name: "Back to combat" }).click();
+          await expect(page.locator("[data-card-set]")).toBeVisible();
+          const print = page.locator(`[data-set-card="${id}"]`);
+          if (await print.count()) {
+            await table.step(320);
+            await print.tap({ timeout: 5000 });
+            await table.step(150);
+            if (await sift.isVisible()) await table.press("Put back");
+            return;
+          }
+          await table.press("Put back");
         }
       }
     }
@@ -337,7 +350,48 @@ test("a combat target on another opponent's page is chosen with the focus open",
   expect((await table.answered(1))[0].answer).toEqual([1]);
 });
 
-test("a blank tap in a plan's spread leaves the picks and the spread alone", async ({ table }) => {
+const touchControl = async (table, selector) => {
+  const box = await table.page.locator(selector).boundingBox();
+  expect(box).not.toBeNull();
+  await table.tap({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+};
+
+for (const decision of ["target", "attack"]) {
+  test(`graveyard set consumes real plate and table taps during ${decision === "attack" ? "an attack draft" : "a target decision"}`, async ({ table }) => {
+    test.setTimeout(90_000);
+    const s = snapshot(decision === "target" ? "main" : "attack");
+    const d = decision === "target"
+      ? { kind: "targets", prompt: "Choose one player", options: ["Dack"], refs: [{ player: "Dack" }], min: 1, max: 1 }
+      : s.decision;
+    await table.open(withDecision(s, d, (v) => {
+      v.players.find((p) => p.name === "You").graveyard = [{ ...find(s, "You", ATTACKERS[0]), id: 9876 }];
+    }));
+    if (decision === "attack") await table.tapCard(idOf(s, ATTACKERS[0]));
+    const putBack = table.page.getByRole("button", { name: "Put back" });
+    const open = async () => {
+      await touchControl(table, '[data-plate="You"] [data-zone="graveyard"]');
+      await expect(putBack).toBeVisible();
+    };
+    await open();
+    await touchControl(table, '[data-plate="Dack"]');
+    expect(table.answers()).toEqual([]);
+    if (decision === "attack") expect(await table.buttons()).not.toContain("Attack (1)");
+    await expect(putBack).toBeHidden();
+    await open();
+    // The gutter stays outside the print even while it animates out of the graveyard.
+    const gutter = await table.page.evaluate(() => ({ x: 10, y: innerHeight / 2 }));
+    expect(await table.page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, gutter)).toBe("stage");
+    await table.tap(gutter);
+    expect(table.answers()).toEqual([]);
+    await expect(putBack).toBeHidden();
+    // The next ordinary tap still targets Dack or assigns the creature that is still held.
+    await table.tapPlate("cy");
+    if (decision === "attack") await table.press("Attack (1)");
+    expect(await table.answered(1)).toMatchObject([{ answer: decision === "target" ? [1] : [3] }]);
+  });
+}
+
+test("plate and blank taps close a plan’s card set without changing the attack picks", async ({ table }) => {
   const s = snapshot("attack");
   const chosen = idOf(s, ATTACKERS[0]);
   const d = withDecision(s, s.decision, (v) => {
@@ -348,10 +402,20 @@ test("a blank tap in a plan's spread leaves the picks and the spread alone", asy
   });
   await table.open(d);
   await table.tapCard(chosen); await table.tapPlate("ana");
+  await table.tapCard(idOf(s, ATTACKERS[1]));
   await table.press("Plan");
-  await table.page.getByRole("button", { name: /^More of theirs,/ }).click();
+  const pile = table.page.locator('[data-fk="battle-pile:theirs"]');
+  await pile.click();
+  await table.step(320);
+  const plate = await table.page.locator('[data-plate="Marath"]').boundingBox();
+  expect(plate).not.toBeNull();
+  await table.tap({ x: plate.x + plate.width / 2, y: plate.y + plate.height / 2 });
+  expect(await table.buttons()).toContain("Attack (1)");
+  await expect(table.page.getByRole("button", { name: "Put back" })).toBeHidden();
+  await pile.click();
+  await table.step(320);
   const blank = await table.page.evaluate(() => {
-    const cards = [...document.querySelectorAll("[data-battle-spread] [data-combat-card]")].map((el) => el.getBoundingClientRect());
+    const cards = [...document.querySelectorAll("[data-set-card]")].map((el) => el.getBoundingClientRect());
     const covers = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
     for (let y = 8; y < innerHeight; y += 4) for (let x = 8; x < innerWidth; x += 4) {
       if (document.elementFromPoint(x, y)?.id !== "stage" || cards.some((r) => covers(r, x, y))) continue;
@@ -362,7 +426,7 @@ test("a blank tap in a plan's spread leaves the picks and the spread alone", asy
   expect(blank).not.toBeNull();
   await table.tap(blank);
   expect(await table.buttons()).toContain("Attack (1)");
-  await expect(table.page.getByRole("button", { name: "Back to combat" })).toBeVisible();
+  await expect(table.page.getByRole("button", { name: "Put back" })).toBeHidden();
 });
 
 test("tapping overlapping stack prints reads the top spell", async ({ table }) => {

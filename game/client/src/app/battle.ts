@@ -1,9 +1,42 @@
 import type { BattleSide, BattleSpell, CombatFighter, CombatFront, CombatPairing, BattleView } from "../chrome/view";
+import { fableStateOf, layoutFable } from "../chrome/battle-layout";
 import type { CombatPairs, TablePlan } from "../layout";
+import { designUnit } from "../layout";
+import type { BattleSet } from "../layout/focus";
 import type { TableModel } from "../model";
+import { present } from "../play";
 import type { CardId, Decision } from "../protocol";
 import { statInk } from "../theme";
 import { blockedOf, combatDamage } from "./combat";
+import type { AppState } from "./state";
+
+/** The same fight is read by the chrome's line and by any pile opened from it. */
+export function battleOf(s: AppState): BattleView | null {
+  if (!s.model || !s.focus.combat) return null;
+  const { board, controls } = present(s.play);
+  const planned = s.focus.layers.some((e) => e.layer === "clash" && e.plan)
+    ? { drafting: !!board.declare, targets: board.declare?.targets.cards ?? new Set<CardId>() }
+    : null;
+  return battleViewOf(s.model, s.plan, s.focus.combat.identity, board.marks.cards,
+    controls.mayAnswer ? s.session.decision : null, controls.prompt?.busy === true, planned);
+}
+
+/** Resolve the open pile by its page and key against the current fight. Plate positions only translate the line. */
+export function battleSetOf(s: AppState, source: Pick<BattleSet, "seat" | "key" | "page">): BattleSet | null {
+  const view = battleOf(s);
+  if (!view) return null;
+  const { page, tabs } = fableStateOf(view, view.sides.map((side) => side.seat), source.page);
+  if (page.seat !== source.page) return null;
+  const { w: vw, h: vh } = s.viewport;
+  const layout = layoutFable(view, page, {
+    vw, vh, u: designUnit(s.viewport), seals: [...tabs.values()].some((t) => t.seal !== null), plateX: () => null,
+  });
+  const copy = layout.cards.find((c) => `copies:${c.id}` === source.key && c.copies.length > 1);
+  const pile = layout.piles.find((p) => p.key === source.key);
+  const contents = pile ?? (copy && { label: copy.fighter.name, cards: copy.copies });
+  if (!contents) return null;
+  return { ...source, title: contents.label, ids: contents.cards.map((c) => c.id), readOnly: view.plan };
+}
 
 type Attack = CombatPairs["attacks"][number];
 const keyOf = (t: Attack["defender"]): string => ("seat" in t ? `s${t.seat}` : `c${t.card}`);
@@ -103,7 +136,7 @@ export function battleViewOf(
     // (a card the model no longer has, a token that left: as it was last seen, gone)
     if (!c) {
       const was = memory.seen.get(id);
-      return was ? { ...was, mark: null, fallen: true, gone: was.gone ?? "away" } : null;
+      return was ? { ...was, copyKey: String(id), mark: null, fallen: true, gone: was.gone ?? "away" } : null;
     }
     const { power, toughness } = c;
     const { basePower, baseToughness } = c.face;
@@ -112,7 +145,7 @@ export function battleViewOf(
       target: targets.has(id),
       gone: c.zone === "battlefield" ? null : c.zone,
       id,
-      copy: c.token || c.copy,
+      copyKey: plan?.copyKeys[id] ?? String(id),
       creature: /Creature/.test(c.face.type),
       importance: importance.get(id) ?? memory.seen.get(id)?.importance ?? 0,
       name: c.face.name,

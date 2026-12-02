@@ -1,3 +1,4 @@
+import { cardIdentity } from "../../src/protocol";
 // The presentation predicates against the old client's own expressions (old.ts), over every card in the corpus, and as
 // tables over real cards.
 import { describe, expect, it } from "vitest";
@@ -20,7 +21,6 @@ import {
   isSpecialLand,
   isTreasure,
   roleOf,
-  sig,
   typeWord,
 } from "../../src/model";
 import type { Card } from "../../src/model";
@@ -39,7 +39,6 @@ describe("every corpus card reads as the old client read it", () => {
     const m = modelOf(corpusSnapshot(n), catalog, viewerOf())!;
     // the old world named seats by position, which holds while "You" is listed first
     if (raw.players[0]!["name"] !== "You") return;
-    const bf: { o: unknown; c: Card }[] = [];
     // The one deliberate difference: the old DB kept one engine type line per card name (the last seen), so a copy
     // (Phantasmal Image as "Creature - Giant Illusion") rewrote every same-named card's; the model reads each card's own.
     const types = new Map<string, Set<string>>();
@@ -66,10 +65,7 @@ describe("every corpus card reads as the old client read it", () => {
           expect(isTreasure(c), at).toBe(old.treasure(o));
           expect(typeWord(c), at).toBe(old.word(o));
           expect(cardKey(c), at).toBe(o.card);
-          if (z === "battlefield") bf.push({ o, c });
         }
-    // sig groups exactly the cards groupKey grouped
-    for (const a of bf) for (const b of bf) expect(sig(a.c) === sig(b.c)).toBe(old.groupKey(a.o) === old.groupKey(b.o));
   });
 });
 
@@ -136,7 +132,7 @@ describe("predicate tables over real cards", () => {
   });
 });
 
-describe("sig: identical to the eye", () => {
+describe("copy identity on the board", () => {
   const base = token(1, "Soldier Token", "You");
   const variants: [string, ReturnType<typeof wire>][] = [
     ["tapped", token(2, "Soldier Token", "You", 1, 1, { tapped: true })],
@@ -148,11 +144,13 @@ describe("sig: identical to the eye", () => {
   ];
   it("copies in the same state share it", () => {
     const m = tableOf({ seats: { You: { battlefield: [base, token(2, "Soldier Token", "You")] } } });
-    expect(sig(m.cards.get(1 as never)!)).toBe(sig(m.cards.get(2 as never)!));
+    const keys = cardIdentity(m.view, m.decision, []).keys;
+    expect(keys[1]).toBe(keys[2]);
   });
   it.each(variants)("%s differs", (_, other) => {
     const m = tableOf({ seats: { You: { battlefield: [base, other] } } });
-    expect(sig(m.cards.get(1 as never)!)).not.toBe(sig(m.cards.get(2 as never)!));
+    const keys = cardIdentity(m.view, m.decision, []).keys;
+    expect(keys[1]).not.toBe(keys[2]);
   });
 });
 

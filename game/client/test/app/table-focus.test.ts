@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 // The table's own layers opened by a tap play leaves (live.js `H.tap`, h.js's tap): a pile, a well, a summary or a
 // graveyard or exile with cards in it opens it on the engine's sheet (setting the stack aside); a seat's plate opens its
 // nameplate focus, and a second tap closes it; its "See … board" opens the seat's spread. A sift goes when its group is no
@@ -5,12 +6,17 @@
 import { describe, expect, it } from "vitest";
 import type { CardId } from "../../src/protocol";
 import { seatId } from "../../src/model";
-import { SHEET_STEPS, sheetOf } from "../../src/layout";
+import { update } from "../../src/app/update";
+import { chromeRenderer } from "../../src/chrome";
+import type { ChromeIntent } from "../../src/chrome";
+import { designUnit, sheetOf } from "../../src/layout";
+import { fableStateOf, layoutFable, pileCopies } from "../../src/chrome/battle-layout";
 import { bounds } from "../../src/layout/shape";
 import { describe as describeTable } from "../../src/scene/stage";
 import * as play from "../../src/play";
 import { envelope, rig } from "./rig";
 import type { Rig } from "./rig";
+import { admitsSwap } from "../protocol/copy-swap-oracle";
 
 type Json = Record<string, unknown>;
 const island = (id: number): Json => ({ id, name: "Island", owner: "You", controller: "You", type: "Basic Land - Island" });
@@ -46,6 +52,69 @@ const tap = (r: Rig, g: { id: string; members: readonly CardId[] }): void => {
   r.now += 10;
 };
 const layers = (r: Rig) => r.state.focus.layers.map((e) => [e.layer, e.group ?? e.seat ?? null]);
+function pressPrint(r: Rig, id: number) {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const emitted: ChromeIntent[] = [];
+  const chrome = chromeRenderer(root, { emit: (m) => emitted.push(m), wake: () => {}, now: () => r.now, measure: () => 12 });
+  const shown = () => r.commits.at(-1)!.view;
+  const draw = () => chrome.show(shown(), r.now);
+  const button = () => root.querySelector<HTMLButtonElement>(`[data-set-card="${id}"]`);
+  const pointer = (on: EventTarget, type: string) => on.dispatchEvent(new PointerEvent(type, {
+    bubbles: true, cancelable: true, pointerType: "touch", pointerId: 1, clientX: 320, clientY: 250,
+  }));
+  draw();
+  const pressed = button()!;
+  expect(pressed).not.toBeNull();
+  pointer(pressed, "pointerdown");
+  return {
+    release(surviving?: boolean) {
+      try {
+        draw();
+        expect(button() === pressed).toBe(surviving ?? true);
+        const at = button() ?? document;
+        pointer(at, "pointerup");
+        if (at !== document) at.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+        expect(emitted).toHaveLength(1);
+        return emitted[0]!;
+      } finally {
+        chrome.dispose();
+        root.remove();
+      }
+    },
+  };
+}
+
+function deliver(r: Rig, msg: ChromeIntent): void {
+  r.inputs.push(msg);
+  r.frame((r.now += 10));
+}
+
+const tapPrint = (r: Rig, id: number): void => {
+  const print = r.commits.at(-1)!.view.sift!.prints!.find((p) => p.members.includes(id as CardId))!;
+  deliver(r, pressPrint(r, print.card.id).release());
+};
+
+function expectSameTap(r: Rig, msg: ChromeIntent, member: CardId, chooser: number | null, commit: number, stop = r.state.session.stop): void {
+  const direct = {
+    ...msg, t: "act" as const, stop, stamp: { at: r.now, commit },
+    act: { a: "tap" as const, on: chooser === null ? { card: member } : { card: member, chooser } },
+  };
+  // Replanning allocates fresh geometry closures. Compare all data, including the maps and sets they close over.
+  const data = (x: unknown) => JSON.parse(JSON.stringify(x, (_, value: unknown) =>
+    value instanceof Map ? [...value] : value instanceof Set ? [...value] : value));
+  expect(data(update(r.state, msg))).toEqual(data(update(r.state, direct)));
+  expect(msg).toMatchObject(direct);
+  deliver(r, msg);
+}
+
+/** Compare the pointer's entire app result with a tap of the expected member under the same stop and chooser. */
+function expectPrintTap(r: Rig, id: number, member: number): void {
+  const view = r.commits.at(-1)!.view;
+  const print = view.sift!.prints!.find((p) => p.members.includes(id as CardId))!;
+  const msg = pressPrint(r, print.card.id).release();
+  expectSameTap(r, msg, member as CardId, view.sift!.chooser, view.commit);
+}
 /** My graveyard (or exile) opened as the nameplate's focus opens it: it is not on the table. */
 const myZone = (r: Rig, zone: "graveyard" | "exile" = "graveyard"): { id: string; members: readonly CardId[] } => {
   r.inputs.push({ t: "zone", stamp: { at: r.now, commit: r.state.commit }, seat: String(seatId("You")), zone });
@@ -67,19 +136,15 @@ describe("a tap opens the table's layers", () => {
     expect(layers(r)).toEqual([]);
   });
 
-  it("a graveyard of 100 cards is laid a page at a time at the sheet's smallest step, never smaller; its caption pages it", () => {
+  it("a graveyard of 100 distinct cards pages at one print size", () => {
     const yard = Array.from({ length: 100 }, (_, i) => ({ id: 200 + i, name: `Card ${i}`, owner: "You", controller: "You", type: "Instant" }));
     const r = started(board({ v: 1, graveyard: yard }));
     const g = myZone(r);
     const f = () => r.commits.at(-1)!.frame!;
-    const sifted = () => {
-      const d = describeTable({ model: f().model, plan: f().plan, cues: f().cues, focus: f().focus, hover: null });
-      return [...d.pieces.values()].filter((p) => p.draw.t === "sift" && p.face !== null);
-    };
+    const sifted = () => r.commits.at(-1)!.view.sift!.prints!;
     const first = sheetOf(f().model, f().plan, { kind: "pile", group: g.id }, 0)!;
     const per = first.places.length, pages = first.pages.count;
     expect(pages).toBeGreaterThan(1);
-    expect(first.step).toBe(SHEET_STEPS.at(-1));
     expect(sifted()).toHaveLength(per);
     for (const pl of first.places) expect(bounds(pl.quad).r - bounds(pl.quad).l).toBeGreaterThanOrEqual(44);
     const caption = () => r.commits.at(-1)!.view.sift!;
@@ -90,7 +155,8 @@ describe("a tap opens the table's layers", () => {
     };
     page(1);
     expect(caption().range).toBe(`${per + 1}–${2 * per} of 100`);
-    expect(sifted().map((p) => p.face)).toEqual(yard.slice(per, 2 * per).map((c) => c.id));
+    expect(sifted().every((p) => Math.abs(p.box.w - sifted()[0]!.box.w) < 0.01)).toBe(true);
+    expect(sifted().map((p) => p.card.id)).toEqual(yard.slice(per, 2 * per).map((c) => c.id));
     page(pages + 2);
     expect(caption()).toMatchObject({ page: pages - 1, range: `${per * (pages - 1) + 1}–100 of 100` });
     expect(sifted()).toHaveLength(100 - per * (pages - 1));
@@ -100,6 +166,18 @@ describe("a tap opens the table's layers", () => {
     const small = started(board({ v: 1 }));
     tap(small, islands(small));
     expect(small.commits.at(-1)!.view.sift).toMatchObject({ title: "Island ×5", pages: 1, range: null });
+  });
+
+  it("puts a playable graveyard card on page one even when it was buried", () => {
+    const graveyard = Array.from({ length: 60 }, (_, i) => ({ ...BOLT, id: 200 + i, name: `Card ${i}` }));
+    const e = board({ v: 1, graveyard });
+    Object.assign(e.decision as Json, { options: ["pass", "Cast Card 59"], refs: [{}, { card: 259, spell: true }] });
+    const r = started(e);
+    myZone(r);
+    const sift = r.commits.at(-1)!.view.sift!;
+    expect(sift.pages).toBeGreaterThan(1);
+    expect(sift.cards[0]?.id).toBe(259);
+    expect(sift.range).not.toContain("choices on");
   });
 
   it("with a sift on top a tap on another pile does not open a second: it is the tap away", () => {
@@ -133,10 +211,32 @@ describe("a tap opens the table's layers", () => {
     const r = started(board({ v: 1 }));
     const g = islands(r);
     tap(r, g);
-    r.send({ a: "tap", on: { card: g.members[1]! } });
-    r.frame(r.now + 10);
+    tapPrint(r, g.members[0]!);
     expect(layers(r)).toEqual([["sift", g.id], ["inspector", null]]);
-    expect(r.state.focus.layers[1]?.card).toBe(g.members[1]);
+    expect(r.state.focus.layers[1]?.card).toBe(g.members[0]);
+  });
+
+  it("puts the graveyard back when casting from it brings a new target stop", () => {
+    const other = { ...BOLT, id: 91, name: "Opt" };
+    const e = board({ v: 1, graveyard: [BOLT, other] });
+    Object.assign(e.decision as Json, { options: ["Pass", "Cast Lightning Bolt"], refs: [{}, { card: 90, spell: true }] });
+    const r = started(e);
+    myZone(r);
+    expectPrintTap(r, 90, 90);
+    r.send({ a: "pick", card: 90 as CardId, option: 2 });
+    r.frame((r.now += 10));
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [2] }]);
+    r.reply(0, { t: "queued" });
+    r.frame((r.now += 10));
+    const target = board({ v: 2, graveyard: [other] });
+    target.decision = { id: 2, kind: "targets", turn: "T1 main1", prompt: "Choose target player", options: ["Dack"], refs: [{ player: "Dack" }], min: 1, max: 1, repeat: false };
+    r.transport.push(target);
+    r.frame((r.now += 10));
+    r.frame((r.now += 1300));
+    expect(r.state.session.v).toBe(2);
+    expect(r.commits.at(-1)!.view.sift).toBeNull();
+    tap(r, groups(r).find((g) => g.id === `plate:${seatId("Dack")}`)!);
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [2] }, { answer: [1] }]);
   });
 
   it("a seat's plate opens its nameplate focus; a second tap on it closes it; my own plate opens mine", () => {
@@ -193,7 +293,9 @@ describe("a tap opens the table's layers", () => {
     const r = started(board({ v: 1, graveyard: yardOf(100) }));
     const g = yardGroup(r);
     expect(r.commits.at(-1)!.view.sift).toMatchObject({ title: "Your graveyard ×100", page: 0 });
-    r.transport.push(board({ v: 2, graveyard: yardOf(100), stack: [spell(1)] }));
+    const response = board({ v: 2, graveyard: yardOf(100), stack: [spell(1)] });
+    (response.decision as Json).id = 1;
+    r.transport.push(response);
     r.frame((r.now += 10));
     // The stack is the table's top layer: the scene draws the stack, not the sift, and the chrome shows no caption.
     expect(r.commits.at(-1)!.frame?.focus.table?.at(-1)?.layer).toBe("stack");
@@ -215,7 +317,9 @@ describe("a tap opens the table's layers", () => {
     expect(r.commits.at(-1)!.view.sift).toMatchObject({ page: pages - 1, range: `${per * (pages - 1) + 1}–100 of 100` });
     // The graveyard shrinks to two pages' worth: the last is shown.
     const n = 2 * per - 3;
-    r.transport.push(board({ v: 2, graveyard: yardOf(n) }));
+    const smaller = board({ v: 2, graveyard: yardOf(n) });
+    (smaller.decision as Json).id = 1;
+    r.transport.push(smaller);
     r.frame((r.now += 10));
     expect(r.commits.at(-1)!.view.sift).toMatchObject({ page: 1, range: `${per + 1}–${n} of ${n}` });
     pageBy(r, g.id, -1);
@@ -235,8 +339,8 @@ describe("a chooser for a gesture", () => {
     return e;
   }
   const choosing = (r: Rig) => play.present(r.state.play).controls.choosing?.group ?? null;
-  const opened = () => {
-    const r = started(paying(1));
+  const opened = (fixture = paying(1)) => {
+    const r = started(fixture);
     const g = islands(r);
     tap(r, g);
     expect(layers(r)).toEqual([["sift", g.id]]);
@@ -244,9 +348,214 @@ describe("a chooser for a gesture", () => {
     return { r, g };
   };
 
-  it("its cards are named for the keyboard with what sets them apart (whose, tapped, counters, what is attached)", () => {
+  it("uses one print for interchangeable payment sources and one tap selects a single copy", () => {
     const { r } = opened();
-    expect(r.commits.at(-1)!.view.sift!.cards.map((c) => c.label)).toEqual(["Island", "Island", "Island", "Island", "Island, owned by Atraxa"]);
+    const sift = r.commits.at(-1)!.view.sift!;
+    expect(sift.cards.map((c) => c.label)).toEqual(["Island ×4", "Island, owned by Atraxa"]);
+    const copies = sift.prints![0]!;
+    expect(copies.members).toHaveLength(4);
+    expectPrintTap(r, copies.card.id, 10);
+    expect(choosing(r)).toBeNull();
+    r.send({ a: "press", button: "pay" });
+    r.frame((r.now += 10));
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [1] }]);
+  });
+
+  it("a reopened multi-pick separates chosen copies and lets a tap take one back", () => {
+    const { r, g } = opened(paying(1, {
+      id: 1, kind: "choose", turn: "T1 main1", prompt: "Choose two lands", repeat: false,
+      options: Array.from({ length: 5 }, () => "Island"), refs: Array.from({ length: 5 }, (_, i) => ({ card: 10 + i })), min: 2, max: 2,
+    }));
+    const prints = () => r.commits.at(-1)!.view.sift!.prints!;
+    const pick = (id: number) => tapPrint(r, id);
+    const picked = () => [...play.present(r.state.play).board.marks.cards].filter(([, m]) => m === "selected").map(([id]) => id);
+    expectPrintTap(r, 10, 10);
+    expect(picked()).toEqual([10]);
+    tap(r, g);
+    expect(prints().find((p) => p.card.mark === "selected")?.members).toEqual([10]);
+    expect(prints().find((p) => p.members.includes(11 as CardId))?.members).toEqual([11, 12, 13]);
+    pick(11);
+    expect(picked()).toEqual([10, 11]);
+    tap(r, g);
+    expect(layers(r)).toEqual([["sift", g.id]]);
+    expect(prints().filter((p) => p.card.mark === "selected").map((p) => p.members)).toEqual([[10], [11]]);
+    expectPrintTap(r, 11, 11);
+    expect(picked()).toEqual([10]);
+    tap(r, g);
+    expectPrintTap(r, 10, 10);
+    expect(picked()).toEqual([]);
+    expect(r.transport.answers).toEqual([]);
+  });
+
+  it.each(["targets", "choose"])("a collapsed print replaces an optional %s pick", (kind) => {
+    const { r, g } = opened(paying(1, {
+      id: 1, kind, turn: "T1 main1", prompt: kind === "targets" ? "Target up to one land" : "Sacrifice up to one land", repeat: false,
+      options: Array.from({ length: 5 }, () => "Island"), refs: Array.from({ length: 5 }, (_, i) => ({ card: 10 + i })), min: 0, max: 1,
+    }));
+    tapPrint(r, 14);
+    expect(play.present(r.state.play).board.marks.cards.get(14 as CardId)).toBe("selected");
+    tap(r, g);
+    expect(r.commits.at(-1)!.view.sift?.prints?.find((p) => p.card.id === 10)?.members).toEqual([10, 11, 12, 13]);
+    expectPrintTap(r, 10, 10);
+    expect(play.present(r.state.play).board.marks.cards.get(10 as CardId)).toBe("selected");
+    expect(r.commits.at(-1)!.view.inspector).toBeNull();
+    if (r.commits.at(-1)!.view.sift) {
+      r.inputs.push({ t: "dismiss", stamp: { at: r.now, commit: r.state.commit } });
+      r.frame((r.now += 10));
+    }
+    r.send({ a: "press", button: "done" });
+    r.frame((r.now += 10));
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [1] }]);
+  });
+
+  it.each(["targets", "choose"])("%s: a free print at the multi-pick limit behaves like a direct tap", (kind) => {
+    const { r, g } = opened(paying(1, {
+      id: 1, kind, turn: "main", prompt: "Choose two lands", repeat: false,
+      options: Array.from({ length: 5 }, () => "Island"), refs: Array.from({ length: 5 }, (_, i) => ({ card: 10 + i })), min: 2, max: 2,
+    }));
+    tapPrint(r, 14);
+    r.send({ a: "tap", on: { card: 13 as CardId } });
+    r.frame((r.now += 10));
+    tap(r, g);
+    expect(r.commits.at(-1)!.view.sift?.prints?.find((p) => p.card.id === 10)?.members).toEqual([10, 11, 12]);
+    expectPrintTap(r, 10, 10);
+    expect(r.commits.at(-1)!.view.inspector).toBeNull();
+  });
+
+  it.each(["targets", "choose"])("%s: an unselected print sends the same mandatory single pick as a card", (kind) => {
+    const { r } = opened(paying(1, {
+      id: 1, kind, turn: "main", prompt: "Choose one land", repeat: false,
+      options: Array.from({ length: 5 }, () => "Island"), refs: Array.from({ length: 5 }, (_, i) => ({ card: 10 + i })), min: 1, max: 1,
+    }));
+    expectPrintTap(r, 10, 10);
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [1] }]);
+  });
+
+  it("keeps identical-looking sources with different engine options distinct", () => {
+    const fixture = paying(1);
+    const decision = fixture["decision"] as { options: string[] };
+    decision.options[1] = "Island (C)";
+    const { r } = opened(fixture);
+    expect(r.commits.at(-1)!.view.sift!.prints?.map((p) => p.members)).toEqual([[10, 12, 13], [11], [14]]);
+  });
+
+  it("reclassifies copies when option details change on the same board and stop", () => {
+    const { r } = opened();
+    const { stop } = r.state.session;
+    const rev = r.state.model!.rev, plan = r.state.plan;
+    const next = paying(2);
+    const decision = next.decision as { id: number; details?: string[] };
+    decision.id = 1;
+    decision.details = ["Blue", "Blue with an extra cost", "Blue", "Blue", "Blue"];
+    r.transport.push(next);
+    r.frame((r.now += 10));
+    expect(r.state.session.stop).toBe(stop);
+    expect(r.state.model!.rev).toBe(rev);
+    expect(r.state.plan).not.toBe(plan);
+    expect(r.commits.at(-1)!.view.sift?.prints?.map((p) => p.members)).toEqual([[10, 12, 13], [11], [14]]);
+  });
+
+  it("a threatened Island stays independently selectable in a pile of response targets", () => {
+    const e = paying(1, {
+      id: 1, kind: "targets", turn: "main", prompt: "Return target land to hand", repeat: false, min: 1, max: 1,
+      options: Array.from({ length: 5 }, () => "Island"), refs: [10, 11, 12, 13, 14].map((card) => ({ card })),
+    });
+    (e.view as Json).stack = [{ ...spell(1), spell: false, text: "Strip Mine", targets: [11] }];
+    // Every Island is owned by the same player. Only the stack distinguishes #11.
+    ((e.view as { players: Json[] }).players[0]!.battlefield as Json[])[4]!.owner = "You";
+    const { r } = opened(e);
+    expect(r.transport.answers).toHaveLength(0);
+    expect(r.commits.at(-1)!.view.sift?.prints?.map((p) => p.members)).toEqual([[10, 12, 13, 14], [11]]);
+    expectPrintTap(r, 11, 11);
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [2] }]);
+  });
+
+  it.each([false, true])("mana menus in different order (%s) retain an actionable print", (reversed) => {
+    const e = board({ v: 1, islands: 3 }) as { view: { players: Json[] }; decision: Json };
+    (e.view.players[0]!.battlefield as Json[])[2]!.owner = "Atraxa";
+    e.decision = { id: 1, kind: "pay", turn: "main", prompt: "Pay {U}", repeat: false, min: 0, max: 3,
+      options: ["Island (U)", "Island (R)", ...(reversed ? ["Island (R)", "Island (U)"] : ["Island (U)", "Island (R)"]), "Island (C)"],
+      refs: [10, 10, 11, 11, 12].map((card) => ({ card })) };
+    const { r } = opened(e);
+    expect(r.commits.at(-1)!.view.sift!.prints?.map((p) => p.members)).toEqual(reversed ? [[10], [11], [12]] : [[10, 11], [12]]);
+    tapPrint(r, 11);
+    expect(play.present(r.state.play).controls.sheet?.items.map((i) => [i.option, i.label])).toEqual(
+      reversed ? [[3, "R"], [4, "U"]] : [[1, "U"], [2, "R"]],
+    );
+  });
+
+  it.each([3, 4])("selected sources keep separate prints after drafting mana ability %i", (second) => {
+    const e = board({ v: 1, islands: 2 }) as { view: { players: Json[] }; decision: Json };
+    // Basic lands form a well in this small viewport. Forge's refs supply the two abilities for each copy.
+    e.view.players[0]!.battlefield = [10, 11, 12].map((id) => ({ ...island(id), owner: id === 12 ? "Atraxa" : "You" }));
+    e.decision = { id: 1, kind: "pay", turn: "main", prompt: "Pay {U}{R}", repeat: false, min: 0, max: 3,
+      options: ["Island (U)", "Island (R)", "Island (U)", "Island (R)", "Island (C)"],
+      refs: [10, 10, 11, 11, 12].map((card) => ({ card })) };
+    const r = started(e);
+    const act = (a: play.Act) => { r.send(a); r.frame((r.now += 10)); };
+    act({ a: "tap", on: { card: 10 as CardId } });
+    act({ a: "pick", option: 1 });
+    expect(play.present(r.state.play).board.marks.cards.get(10 as CardId)).toBe("selected");
+    act({ a: "tap", on: { card: 11 as CardId } });
+    act({ a: "pick", option: second });
+    expect(play.present(r.state.play).board.marks.cards.get(11 as CardId)).toBe("selected");
+    const zone = groups(r).find((g) => g.members.includes(10 as CardId) && g.members.includes(11 as CardId))!;
+    tap(r, zone);
+    const selected = () => r.commits.at(-1)!.view.sift!.prints?.filter((p) => p.card.mark === "selected").map((p) => p.members);
+    expect(selected()).toEqual([[10], [11]]);
+    expectPrintTap(r, 11, 11);
+    expect(play.present(r.state.play).controls.sheet?.items.map((i) => i.option)).toEqual([3, 4]);
+    act({ a: "press", button: "takeBack" });
+    if (r.commits.at(-1)!.view.sift) {
+      r.inputs.push({ t: "dismiss", stamp: { at: r.now, commit: r.state.commit } });
+      r.frame((r.now += 10));
+    }
+    act({ a: "press", button: "pay" });
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [1] }]);
+  });
+
+  it("a well of two identical Islands lets me take back the red draft and keep blue", () => {
+    const e = board({ v: 1, islands: 2 });
+    e.decision = {
+      id: 1, kind: "pay", turn: "main", prompt: "Pay {U}{R}", repeat: false, min: 0, max: 3,
+      options: ["Island (U)", "Island (R)", "Island (U)", "Island (R)"],
+      refs: [10, 10, 11, 11].map((card) => ({ card })),
+    };
+    const r = started(e);
+    const act = (a: play.Act) => { r.send(a); r.frame((r.now += 10)); };
+    act({ a: "tap", on: { card: 10 as CardId } });
+    act({ a: "pick", option: 1 });
+    act({ a: "tap", on: { card: 11 as CardId } });
+    act({ a: "pick", option: 4 });
+    tap(r, islands(r));
+    expect(r.commits.at(-1)!.view.sift?.prints?.map((p) => p.members)).toEqual([[10], [11]]);
+    expectPrintTap(r, 11, 11);
+    act({ a: "press", button: "takeBack" });
+    act({ a: "press", button: "pay" });
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [1] }]);
+  });
+
+  it("keeps Islands drafted on opposite sides of a Signet separately actionable", () => {
+    const e = board({ v: 1, islands: 2 });
+    const players = (e.view as { players: Json[] }).players;
+    (players[0]!.battlefield as Json[]).push({ ...island(12), name: "Azorius Signet", type: "Artifact" });
+    e.decision = {
+      id: 1, kind: "pay", turn: "main", prompt: "Pay {3}", repeat: false, min: 0, max: 3,
+      options: ["Island (U)", "Island (U)", "Azorius Signet (WU)"],
+      refs: [10, 11, 12].map((card) => ({ card })),
+    };
+    const r = started(e);
+    const act = (a: play.Act) => { r.send(a); r.frame((r.now += 10)); };
+    for (const card of [11, 12, 10] as CardId[]) act({ a: "tap", on: { card } });
+
+    tap(r, islands(r));
+    expect(r.commits.at(-1)!.view.sift?.prints?.map((p) => p.members)).toEqual([[10], [11]]);
+    const { view, decision } = r.state.model!;
+    expect(admitsSwap(view, decision, [], 10 as CardId, 11 as CardId)).toBe(true);
+    expect(admitsSwap(view, decision, [2, 3, 1], 10 as CardId, 11 as CardId)).toBe(false);
+    expectPrintTap(r, 10, 10);
+    act({ a: "press", button: "pay" });
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [2, 3] }]);
   });
 
   it("a new decision closes it, and the gesture goes with it", () => {
@@ -260,43 +569,133 @@ describe("a chooser for a gesture", () => {
     expect(groups(r).some((x) => x.id === g.id)).toBe(true);
   });
 
-  /** Two Grizzly Bears of mine, one owned by Atraxa (not twins), in one pile (eleven other creatures fill my row, so the
-   *  copies stack); they may attack Atraxa or Dack. */
+  /** Two Grizzly Bears of mine, one owned by Atraxa (not twins), in one pile (other creatures fill my row, so
+   *  there is a mixed summary); they may attack Atraxa or Dack. */
   function bears(v: number, ids = [20, 21]): Json {
     const e = board({ v, islands: 0 }) as { view: { players: Json[] }; decision: Json };
     const bear = (id: number, owner: string): Json => ({ id, name: "Grizzly Bears", owner, controller: "You", type: "Creature - Bear", power: 2, toughness: 2 });
-    const others = Array.from({ length: 11 }, (_, i): Json => ({ id: 40 + i, name: `Wall ${i}`, owner: "You", controller: "You", type: "Creature - Wall", power: 3, toughness: 3 }));
+    const others = Array.from({ length: 24 }, (_, i): Json => ({ id: 40 + i, name: `Wall ${i}`, owner: "You", controller: "You", type: "Creature - Wall", power: 12, toughness: 12 }));
     e.view.players[0]!["battlefield"] = [...ids.map((id) => bear(id, id === 21 ? "Atraxa" : "You")), ...others];
-    const refs = [20, 21].flatMap((card) => ["Atraxa", "Dack"].map((to) => ({ card, to })));
-    e.decision = { id: 1, kind: "attack", turn: "T1 main1", prompt: "attackers", repeat: false, options: refs.map(() => "attack"), refs, min: 0, max: 4 };
+    const refs = ids.flatMap((card) => ["Atraxa", "Dack"].map((to) => ({ card, to })));
+    e.decision = { id: 1, kind: "attack", turn: "T1 main1", prompt: "attackers", repeat: false, options: refs.map(() => "attack"), refs, min: 0, max: refs.length };
     return e;
   }
 
-  it("a tap on a card in the chooser, let go after a snapshot removed that card, is refused: nothing attacks", () => {
-    const r = started(bears(1));
-    const g = groups(r).find((x) => x.members.includes(20 as CardId))!;
-    r.send({ a: "drag", from: { group: g.id, members: g.members }, onto: { seat: seatId("Dack") } });
+  it("keeps a summoning-sick copy inspectable on its own in a pass-only stop", () => {
+    const e = bears(1, [20, 21, 22, 23]);
+    e.decision = board({ v: 1 }).decision;
+    const field = (e.view as { players: Json[] }).players[0]!.battlefield as Json[];
+    Object.assign(field[1]!, { owner: "You", sick: true });
+    const r = started(e);
+    const g = groups(r).find((g) => [20, 21, 22, 23].every((id) => g.members.includes(id as CardId)))!;
+    tap(r, g);
+    expect(r.commits.at(-1)!.view.sift?.prints?.filter((p) => p.card.name === "Grizzly Bears").map((p) => p.members)).toEqual([[20, 22, 23], [21]]);
+    expectPrintTap(r, 21, 21);
+    expect(r.commits.at(-1)!.view.inspector?.card).toBe(21);
+  });
+
+  it("a selected print puts down one of several held attackers and counts down", () => {
+    const r = started(bears(1, [20, 21, 22, 23]));
+    r.send({ a: "press", button: "everyone" });
     r.frame((r.now += 10));
-    // the tap on Bear 21 goes down in the sift: its stop and chooser are those on screen now
-    const c = play.present(r.state.play).controls, stop = c.stop, rev = c.choosing!.rev;
-    // the same decision, Bear 21 gone, arrives before the tap is let go
-    r.transport.push(bears(2, [20]));
+    const held = () => play.present(r.state.play).board.declare?.held;
+    expect(held()).toEqual([20, 21, 22, 23]);
+    const g = groups(r).find((g) => [20, 21, 22, 23].every((id) => g.members.includes(id as CardId)))!;
+    tap(r, g);
+    const prints = () => r.commits.at(-1)!.view.sift!.prints!;
+    expect(prints().find((p) => p.members.length === 3)?.members).toEqual([20, 22, 23]);
+    expectPrintTap(r, 20, 23);
+    expect(held()).toEqual([20, 21, 22]);
+    if (!r.commits.at(-1)!.view.sift) tap(r, g);
+    expect(prints().find((p) => p.members.length === 2 && p.card.mark === "selected")?.members).toEqual([20, 22]);
+  });
+
+  it("block: an unselected print handles the same blocker tap as the card", () => {
+    const e = bears(1, [20, 21, 22]);
+    const players = (e.view as { players: Json[] }).players;
+    players[1]!.battlefield = [{ id: 90, name: "Raider", owner: "Atraxa", controller: "Atraxa", type: "Creature - Soldier", power: 2, toughness: 2 }];
+    e.decision = { id: 1, kind: "block", turn: "combat", prompt: "Blockers", repeat: false,
+      options: Array.from({ length: 3 }, () => "Block Raider"), refs: [20, 21, 22].map((card) => ({ card, blocks: 90 })), min: 0, max: 3 };
+    const r = started(e);
+    const g = groups(r).find((g) => [20, 21, 22].every((id) => g.members.includes(id as CardId)))!;
+    tap(r, g);
+    expect(r.commits.at(-1)!.view.sift?.prints?.find((p) => p.card.id === 20)?.members).toEqual([20, 22]);
+    expectPrintTap(r, 20, 20);
+  });
+
+  it("a print of a picked repeatable mana source activates that source again", () => {
+    const e = bears(1, [20, 21, 22]);
+    const field = (e.view as { players: Json[] }).players[0]!.battlefield as Json[];
+    for (const c of field.slice(0, 3)) c.name = "Workhorse";
+    e.decision = { id: 1, kind: "pay", turn: "main", prompt: "Pay {3}", repeat: true, min: 0, max: 3,
+      options: ["Workhorse (C)", "Workhorse (C)", "Workhorse (C)"], refs: [20, 22, 21].map((card) => ({ card, repeats: true })) };
+    const r = started(e);
+    for (const card of [20, 22] as CardId[]) {
+      r.send({ a: "tap", on: { card } });
+      r.frame((r.now += 10));
+    }
+    const g = groups(r).find((g) => [20, 21, 22].every((id) => g.members.includes(id as CardId)))!;
+    tap(r, g);
+    expect(r.commits.at(-1)!.view.sift?.prints?.filter((p) => p.card.mark === "selected").map((p) => p.members)).toEqual([[20], [22]]);
+    expectPrintTap(r, 22, 22);
+    r.send({ a: "press", button: "pay" });
+    r.frame((r.now += 10));
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [1, 2, 2] }]);
+  });
+
+  it.each([false, true])("a pressed chooser print still gives stale feedback when the next stop retains its button (%s)", (survives) => {
+    const { r } = opened();
+    const view = r.commits.at(-1)!.view;
+    const pointer = pressPrint(r, 14);
+    const next = paying(2);
+    if (!survives) {
+      const d = next.decision as { options: string[]; refs: Json[] };
+      d.options.pop();
+      d.refs.pop();
+    }
+    r.transport.push(next);
     r.frame((r.now += 10));
     r.frame((r.now += 1300));
     expect(choosing(r)).toBeNull();
-    r.send({ a: "tap", on: { card: 21 as CardId, chooser: rev } }, stop);
+    if (survives) tap(r, islands(r));
+    expectSameTap(r, pointer.release(survives), 14 as CardId, view.sift!.chooser, view.commit, view.controls.stop);
+    expect(r.commits.at(-1)!.view.toast).toBe("That choice has gone: choose again");
+    expect(r.transport.answers).toHaveLength(0);
+  });
+
+  it("opening a pile leaves assigned attackers and their beams in place", () => {
+    const fixture = bears(1);
+    const player = (fixture["view"] as { players: Json[] }).players[0]!;
+    player["graveyard"] = [{ id: 900, name: "Opt", owner: "You", controller: "You", type: "Instant" }];
+    const r = started(fixture);
+    r.send({ a: "tap", on: { card: 20 as CardId } });
     r.frame((r.now += 10));
-    expect(play.present(r.state.play).board.combat).toBeNull();
-    // and without the chooser's word, a card no longer on the table is no candidate either
-    r.send({ a: "tap", on: { card: 21 as CardId } }, stop);
+    r.send({ a: "tap", on: { seat: seatId("Dack") } });
     r.frame((r.now += 10));
-    expect(play.present(r.state.play).board.combat).toBeNull();
+    r.send({ a: "tap", on: { card: 21 as CardId } });
+    r.frame((r.now += 10));
+    const view = () => {
+      const f = r.commits.at(-1)!.frame!;
+      return describeTable({ model: f.model, plan: f.plan, cues: f.cues, focus: f.focus, hover: null });
+    };
+    const before = view();
+    expect(before.aims.some((a) => a.id.startsWith("beam:"))).toBe(true);
+    myZone(r);
+    const after = view();
+    expect(r.commits.at(-1)!.view.sift?.prints?.length).toBeGreaterThan(0);
+    expect(after.aims).toEqual(before.aims);
+    const attacker = before.home.get(20 as CardId)!;
+    expect(after.pieces.get(attacker)?.pose).toEqual(before.pieces.get(attacker)?.pose);
+    tap(r, groups(r).find((g) => g.id === `plate:${seatId("Dack")}`)!);
+    expect(r.commits.at(-1)!.view.sift).toBeNull();
+    expect(play.present(r.state.play).board.declare?.held).toEqual([21]);
+    expect(play.present(r.state.play).board.combat?.attacks.map((a) => a.attacker)).toEqual([20]);
   });
 
   it("put away (Escape), it lets the gesture go: a later tap on one of its cards is that tap alone", () => {
     const r = started(bears(1));
     const g = groups(r).find((x) => x.members.includes(20 as CardId))!;
-    expect(g.members).toEqual([20, 21]);
+    expect(g.members).toEqual(expect.arrayContaining([20, 21]));
     r.send({ a: "drag", from: { group: g.id, members: g.members }, onto: { seat: seatId("Dack") } });
     r.frame((r.now += 10));
     expect(choosing(r)).toBe(g.id);
@@ -331,6 +730,109 @@ describe("the clash, a table layer", () => {
     return e;
   }
   const battle = (r: Rig) => r.commits.at(-1)!.view.battle!;
+  const layoutOf = (r: Rig) => {
+    const view = battle(r);
+    const state = fableStateOf(view, view.sides.map((s) => s.seat), null);
+    const { w: vw, h: vh } = r.state.viewport;
+    return { page: state.page.seat, layout: layoutFable(view, state.page, { vw, vh, u: designUnit(r.state.viewport), plateX: () => null,
+      seals: [...state.tabs.values()].some((t) => t.seal !== null) }) };
+  };
+  const battlePile = (r: Rig, key: string) => layoutOf(r).layout.piles.find((p) => p.key === key);
+  const openBattlePile = (r: Rig, key: string) => {
+    const { page } = layoutOf(r);
+    r.inputs.push({ t: "battlePile", stamp: { at: r.now, commit: r.state.commit }, key, seat: page!, page });
+    r.frame((r.now += 10));
+  };
+  it("keeps the face-down commander that dealt damage independently actionable", () => {
+    const e = fight({ v: 1, at: "You", attackers: [40] });
+    const players = (e.view as { players: Json[] }).players;
+    players[1]!.battlefield = [creature(40, "Raider", "Atraxa"), ...[70, 71].map((id) => ({
+      id, name: "", commander: true, faceDown: true, owner: "Atraxa", controller: "Atraxa", type: "Creature", power: 2, toughness: 2,
+    }))];
+    players[0]!.commanderDamage = { "71": 19 };
+    e.decision = {
+      id: 1, kind: "targets", turn: "main", prompt: "Exile target card", repeat: false, min: 1, max: 1,
+      options: ["Face down", "Face down"], refs: [{ card: 70 }, { card: 71 }],
+    };
+    const r = started(e);
+    openBattlePile(r, "wing");
+    expect(r.commits.at(-1)!.view.sift?.prints?.map((p) => p.members)).toEqual([[70], [71]]);
+    expectPrintTap(r, 71, 71);
+    expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [2] }]);
+  });
+
+  it("groups ordinary identical attackers in the same battle column", () => {
+    const e = fight({ v: 1, at: "You", attackers: [190, 191] });
+    ((e.view as Json).players as Json[])[1]!.battlefield = [190, 191].map((id) => creature(id, "Shadowborn Apostle", "Atraxa"));
+    const r = started(e);
+    const columns = layoutOf(r).layout.cards.filter((c) => c.id === 190 || c.id === 191);
+    expect(columns.map((c) => c.copies.map((member) => member.id))).toEqual([[190, 191]]);
+  });
+
+  it("shares a battle die and an opened print for symmetric unblocked attackers", () => {
+    const extras = Array.from({ length: 10 }, (_, i) => 100 + i);
+    const e = fight({ v: 1, at: "You", attackers: [...extras, 190, 191] });
+    ((e.view as Json).players as Json[])[1]!.battlefield = [
+      ...extras.map((id) => ({ ...creature(id, `Raider ${id}`, "Atraxa", 5), token: true })),
+      ...[190, 191].map((id) => ({ ...creature(id, "Soldier", "Atraxa"), token: true })),
+    ];
+    const r = started(e);
+    const pile = battlePile(r, "theirs")!;
+    const soldiers = pile.cards.filter((c) => c.name === "Soldier");
+    expect(pileCopies(soldiers)).toBe(true);
+    openBattlePile(r, "theirs");
+    expect(r.commits.at(-1)!.view.sift?.prints?.find((p) => p.card.id === 190)?.members).toEqual([190, 191]);
+    const only = fight({ v: 1, at: "You", attackers: [190, 191] });
+    ((only.view as Json).players as Json[])[1]!.battlefield = [190, 191].map((id) => ({ ...creature(id, "Soldier", "Atraxa"), token: true }));
+    const visible = started(only);
+    expect(layoutOf(visible).layout.cards.find((c) => c.id === 190)?.copies.map((c) => c.id)).toEqual([190, 191]);
+  });
+
+  it("keeps an open battle wing in step as a creature dies and a new token arrives", () => {
+    const withWing = (v: number, ids: number[]) => {
+      const e = fight({ v, at: "You", phase: "COMBAT_DAMAGE" });
+      (e.decision as Json).id = 1;
+      const p = ((e.view as Json).players as Json[])[1]!;
+      p.battlefield = [...(p.battlefield as Json[]), ...ids.map((id) => ({ ...creature(id, `Token ${id}`, "Atraxa"), token: true }))];
+      if (v === 2) p.graveyard = [creature(60, "Token 60", "Atraxa")];
+      return e;
+    };
+    const r = started(withWing(1, [60, 61]));
+    openBattlePile(r, "wing");
+    const shown = () => r.commits.at(-1)!.view.sift?.cards.map((c) => c.id);
+    expect(shown()).toEqual(expect.arrayContaining([60, 61]));
+    r.transport.push(withWing(2, [61, 62]));
+    r.frame((r.now += 400));
+    expect(shown()).toEqual(expect.arrayContaining([61, 62]));
+    expect(shown()).not.toContain(60);
+  });
+
+  it.each(["mixed", "all"] as const)("damage overflow counts only cards it can open (%s departed)", (which) => {
+    const all = Array.from({ length: 14 }, (_, i) => 100 + i);
+    const damage = (v: number, departed: number[]) => {
+      const live = all.filter((id) => !departed.includes(id));
+      const e = fight({ v, at: "You", phase: "COMBAT_DAMAGE", attackers: live });
+      ((e.view as Json).players as Json[])[1]!.battlefield = live.map((id) => ({ ...creature(id, `Token ${id}`, "Atraxa"), token: true }));
+      return e;
+    };
+    const r = started(damage(1, []));
+    const hidden = battlePile(r, "theirs")!.cards.map((c) => c.id);
+    expect(hidden.length).toBeGreaterThan(1);
+    if (which === "all") openBattlePile(r, "theirs");
+    const departed = which === "all" ? hidden : hidden.slice(0, 1);
+    r.transport.push(damage(2, departed));
+    r.frame((r.now += 400));
+    const overflow = battlePile(r, "theirs");
+    if (which === "all") {
+      expect(overflow).toBeUndefined();
+      expect(r.commits.at(-1)!.view.sift).toBeNull();
+    }
+    else {
+      expect(overflow?.cards.some((c) => departed.includes(c.id))).toBe(false);
+      openBattlePile(r, "theirs");
+      expect(r.commits.at(-1)!.view.sift?.prints?.flatMap((p) => p.members)).toEqual(overflow!.cards.map((c) => c.id));
+    }
+  });
   it("keeps the final attacker as a ghost when Forge drops combat during blockers", () => {
     const r = started(fight({ v: 1, at: "You", attackers: [40], blocks: [[30, 40]] }));
     r.transport.push(fight({ v: 2, at: null }));
@@ -346,6 +848,88 @@ describe("the clash, a table layer", () => {
     return e;
   }
   const clash = (r: Rig) => r.state.focus.layers.find((e) => e.layer === "clash");
+
+  it("a plate tap outside a read-only Plan set never assigns the held attacker", () => {
+    const e = declaring(1);
+    const [mine, theirs] = (e.view as { players: Json[] }).players;
+    mine!.battlefield = [...mine!.battlefield as Json[], creature(31, "Sentry", "You")];
+    theirs!.battlefield = [...theirs!.battlefield as Json[], ...Array.from({ length: 10 }, (_, i) => creature(200 + i, `Guard ${i}`, "Atraxa"))];
+    const d = e.decision as { refs: Json[]; options: string[] };
+    d.refs.push({ card: 31, to: "Atraxa" });
+    d.options.push("Sentry at Atraxa");
+    const r = started(e);
+    r.send({ a: "drag", from: { card: 30 as CardId }, onto: { seat: seatId("Atraxa") } });
+    r.frame((r.now += 10));
+    r.send({ a: "tap", on: { card: 31 as CardId } });
+    r.frame((r.now += 10));
+    r.send({ a: "press", button: "plan" });
+    r.frame((r.now += 10));
+    openBattlePile(r, "theirs");
+    expect(r.commits.at(-1)!.view.sift?.readOnly).toBe(true);
+    const plate = groups(r).find((g) => g.id === `plate:${seatId("Atraxa")}`)!;
+    tap(r, plate);
+    expect(play.present(r.state.play).board.combat?.attacks.map((a) => a.attacker)).toEqual([30]);
+    expect(r.commits.at(-1)!.view.sift).toBeNull();
+  });
+
+  it("a Plan overflow print and a direct Plan face both inspect without drafting", () => {
+    const e = declaring(1);
+    const theirs = (e.view as { players: Json[] }).players[1]!;
+    theirs.battlefield = Array.from({ length: 12 }, (_, i) => creature(200 + i, `Guard ${i}`, "Atraxa"));
+    const r = started(e);
+    r.send({ a: "drag", from: { card: 30 as CardId }, onto: { seat: seatId("Atraxa") } });
+    r.frame((r.now += 10));
+    r.send({ a: "press", button: "plan" });
+    r.frame((r.now += 10));
+    r.send({ a: "tap", on: { card: 30 as CardId } });
+    r.frame((r.now += 10));
+    expect(r.commits.at(-1)!.view.inspector?.card).toBe(30);
+    r.inputs.push({ t: "dismiss", stamp: { at: r.now, commit: r.state.commit } });
+    r.frame((r.now += 10));
+    openBattlePile(r, "theirs");
+    const card = r.commits.at(-1)!.view.sift!.prints![0]!.member;
+    expectPrintTap(r, card, card);
+    expect(r.commits.at(-1)!.view.inspector?.card).toBe(card);
+    expect(r.transport.answers).toEqual([]);
+  });
+
+  function crowdedBlocks(): Rig {
+    const attackers = Array.from({ length: 12 }, (_, i) => 200 + i);
+    const e = fight({ v: 1, at: "You", attackers });
+    const [mine, theirs] = (e.view as { players: Json[] }).players;
+    mine!.battlefield = attackers.map((_, i) => creature(300 + i, `Guard ${i}`, "You"));
+    theirs!.battlefield = attackers.map((id, i) => creature(id, `Raider ${i}`, "Atraxa"));
+    const refs = attackers.map((blocks, i) => ({ card: 300 + i, blocks }));
+    // The extra choice lets the player hold Guard 0 before choosing an attacker.
+    refs.push({ card: 300, blocks: 211 });
+    e.decision = { id: 7, kind: "block", turn: "combat", prompt: "Blockers", repeat: false, options: refs.map(() => "Block"), refs, min: 0, max: refs.length };
+    return started(e);
+  }
+
+  it("a printed attacker completes a held block just like the direct card tap", () => {
+    const r = crowdedBlocks();
+    r.send({ a: "tap", on: { card: 300 as CardId } });
+    r.frame((r.now += 10));
+    openBattlePile(r, "theirs");
+    expectPrintTap(r, 211, 211);
+    expect(play.present(r.state.play).board.combat?.blocks).toContainEqual({ attacker: 211, blocker: 300 });
+  });
+
+  it("a printed assigned blocker handles its direct card tap", () => {
+    const r = crowdedBlocks();
+    for (let i = 1; i < 12; i++) {
+      r.send({ a: "tap", on: { card: (300 + i) as CardId } });
+      r.frame((r.now += 10));
+    }
+    const overflow = battlePile(r, "mine")!;
+    const card = overflow.cards[0]!.id;
+    expect(play.present(r.state.play).board.combat?.blocks.some((b) => b.blocker === card)).toBe(true);
+    const { page } = layoutOf(r);
+    r.inputs.push({ t: "battlePile", stamp: { at: r.now, commit: r.state.commit }, key: "mine", seat: "You", page });
+    r.frame((r.now += 10));
+    expectPrintTap(r, card, card);
+    expect(play.present(r.state.play).board.combat?.blocks.some((b) => b.blocker === card)).toBe(false);
+  });
 
   it("declaring attackers stays on the board: no focus, the picks drawn there", () => {
     const r = started(declaring(1));
@@ -696,7 +1280,9 @@ describe("an opponent's graveyard and exile: in the nameplate's focus, not on th
     expect(r.state.focus.layers[0]?.page).toBe(1);
     expect(r.commits.at(-1)!.view.sift!.cards[0]!.id).toBe(400 + per);
     // a later snapshot of the same zone keeps it open
-    r.transport.push(yard(2, null, 90));
+    const sameStop = yard(2, null, 90);
+    (sameStop.decision as Json).id = 1;
+    r.transport.push(sameStop);
     r.frame((r.now += 10));
     r.frame((r.now += 1300));
     expect(layers(r)).toEqual([["sift", `zone:graveyard:${atraxa}`]]);
@@ -941,8 +1527,7 @@ describe("an attachment the decision offers, on its host on an opponent's leaf",
     const sifted = layers(r).find(([l]) => l === "sift");
     if (sifted) {
       expect(r.commits.at(-1)!.view.sift!.cards.map((c) => c.id)).toContain(9900);
-      r.send({ a: "tap", on: { card: 9900 as CardId, chooser: play.present(r.state.play).controls.choosing!.rev } });
-      r.frame((r.now += 10));
+      tapPrint(r, 9900);
     }
     r.frame((r.now += 1300));
     expect(r.transport.answers.map((a) => (a.body as { answer: unknown }).answer)).toEqual([[1]]);

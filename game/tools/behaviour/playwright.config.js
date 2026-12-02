@@ -17,7 +17,7 @@ module.exports = defineConfig({
   timeout: 60000,
   expect: { timeout: 5000 },
   fullyParallel: false,
-  workers: 2,
+  workers: process.env.BEHAVIOUR_WORKERS === "1" ? 1 : 2,
   retries: 0,
   reporter: [["list"]],
   use: {

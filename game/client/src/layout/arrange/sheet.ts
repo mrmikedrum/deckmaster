@@ -17,6 +17,9 @@ import { S_TABLE } from "./scale";
 /** The steps a sheet tries, largest first: how much larger than a table card where it came from it reads (§4.1). */
 export const SHEET_STEPS = [2, 1.8, 1.6, 1.4, 1.2] as const;
 
+/** Tapped prints lean by four degrees. The arranger reserves their full rotated bounds. */
+export const PRINT_LEAN = 4;
+
 /** Spacing, design px: between cards across, between rows, and a caption's line (designer §7.2: 24 CSS px, never
  *  scaled down) with the gap under it. */
 export const SHEET_GAP = { x: 10, y: 12, caption: 24, under: 4 } as const;
@@ -41,6 +44,8 @@ export interface SheetInput {
   /** The decision up is choosing cards: an offered card's target selects it. */
   readonly choosing: boolean;
   readonly rules?: readonly BreakRule[];
+  /** A printed set's fixed card height, aligned to the near or far edge of its room. */
+  readonly prints?: { readonly height: number; readonly near: boolean };
 }
 
 export interface SheetPlace {
@@ -138,6 +143,8 @@ interface Geometry {
   readonly h: number;
   readonly w: number;
   /** A tapped card's room: turned a notch, its corners reach wider and taller. */
+  readonly turn: number;
+  readonly cell: number | null;
   readonly tw: number;
   readonly th: number;
   readonly gx: number;
@@ -147,13 +154,14 @@ interface Geometry {
 
 function geometry(input: SheetInput, step: number): Geometry {
   const { u } = input, h = step * input.ref, w = CARD.w * h;
-  const tw = w * Math.cos(NOTCH) + h * Math.sin(NOTCH), th = h * Math.cos(NOTCH) + w * Math.sin(NOTCH);
+  const turn = input.prints ? PRINT_LEAN * Math.PI / 180 : NOTCH;
+  const tw = w * Math.cos(turn) + h * Math.sin(turn), th = h * Math.cos(turn) + w * Math.sin(turn);
   const cap = input.role === "spread" ? SHEET_GAP.caption + SHEET_GAP.under * u : 0;
-  return { h, w, tw, th, gx: SHEET_GAP.x * u, gy: SHEET_GAP.y * u, cap };
+  return { h, w, turn, cell: input.prints ? tw : null, tw, th, gx: SHEET_GAP.x * u, gy: SHEET_GAP.y * u, cap };
 }
 
-const cellW = (g: Geometry, x: SheetUnit): number => (x.tapped ? g.tw : g.w);
-const cardsH = (g: Geometry, r: Row): number => (r.units.some((x) => x.tapped) ? g.th : g.h);
+const cellW = (g: Geometry, x: SheetUnit): number => g.cell ?? (x.tapped ? g.tw : g.w);
+const cardsH = (g: Geometry, r: Row): number => (g.cell !== null || r.units.some((x) => x.tapped) ? g.th : g.h);
 const rowH = (g: Geometry, r: Row): number => (r.captions.length ? g.cap : 0) + cardsH(g, r);
 const rowW = (g: Geometry, r: Row): number => r.units.reduce((t, x) => t + cellW(g, x), 0) + Math.max(0, r.units.length - 1) * g.gx;
 
@@ -214,12 +222,12 @@ function pack(input: SheetInput, g: Geometry, units: readonly SheetUnit[], break
     const broken = !!cur && cur.units.length > 0 && breaks.has(i);
     const wide = !!cur && cur.units.length > 0 && cur.indent + used + g.gx + cellW(g, x) > cur.hi - cur.lo;
     if (!cur || broken || wide) {
-      let y = cur ? cur.y + rowH(g, cur) + g.gy : y0;
-      if (cur && y + g.cap + g.th > foot) {
+      let y = cur ? cur.y + (input.prints ? g.th : rowH(g, cur)) + g.gy : y0;
+      if (cur && (y + g.cap + g.th > foot || (input.prints && page.length >= 2))) {
         if (onePage) return null;
         pages.push(page);
         page = [];
-        y = input.area.top;
+        y = y0;
       }
       // (a row that carries on the tier, whether it wrapped or a break run starts it)
       cur = start(y, x, !tierStart);
@@ -248,6 +256,23 @@ function pack(input: SheetInput, g: Geometry, units: readonly SheetUnit[], break
  */
 export function arrangeSheet(input: SheetInput): Sheet {
   const rules = input.rules ?? BREAK_RULES, a = input.area;
+  if (input.prints) {
+    const step = input.prints.height / input.ref, g = geometry(input, step);
+    const breaks = new Set<number>();
+    const oneRow = Math.max(a.top, a.bottom - g.th);
+    const twoRows = Math.max(a.top, oneRow - g.th - g.gy);
+    const start = !input.prints.near ? a.top
+      : pack(input, g, input.units, breaks, oneRow, true) ? oneRow : twoRows;
+    const pages = pack(input, g, input.units, breaks, start, false)!.map((rows) => {
+      const [first, second] = rows;
+      if (!first || !second) return rows;
+      const units = [...first.units, ...second.units];
+      const capacity = (r: Row): number => Math.floor((r.hi - r.lo + g.gx) / (g.tw + g.gx));
+      const split = Math.max(units.length - capacity(second), Math.min(capacity(first), Math.ceil(units.length / 2)));
+      return [{ ...first, units: units.slice(0, split) }, { ...second, units: units.slice(split) }];
+    });
+    return laid(input, step, g, "shared", pages, Math.max(0, Math.min(input.page, pages.length - 1)));
+  }
   // (a tier wrapping goes on under its caption where the room allows that too; else from the left edge, rather than page)
   const one = (g: Geometry, units: readonly SheetUnit[], breaks: ReadonlySet<number>): Row[] | null => {
     for (const indents of [true, false]) {
@@ -287,14 +312,17 @@ function laid(input: SheetInput, step: number, g: Geometry, mode: Mode, pages: r
   const rows = pages[current] ?? [];
   const a = input.area, mid = (a.left + a.right) / 2;
   const widest = Math.max(0, ...rows.map((r) => r.indent + rowW(g, r)));
-  // A spread's rows share one left edge where their spans allow (its captions line up); a pile's rows are each centred.
+  // Keep print columns aligned even when the lower row sits beside the prompt.
+  const lo = Math.max(a.left, ...rows.map((r) => r.lo));
+  const hi = Math.min(a.right, ...rows.map((r) => r.hi - rowW(g, r)));
   const left = (r: Row): number => {
     const w = rowW(g, r);
-    if (input.role === "pile") return Math.max(r.lo, Math.min(r.hi - w, (r.lo + r.hi) / 2 - w / 2));
+    if (input.prints && lo <= hi) return Math.max(lo, Math.min(hi, mid - widest / 2));
+    if (input.role === "pile" && !input.prints) return Math.max(r.lo, Math.min(r.hi - w, (r.lo + r.hi) / 2 - w / 2));
     return Math.max(r.lo, Math.min(r.hi - w - r.indent, mid - widest / 2)) + r.indent;
   };
   const places: SheetPlace[] = [], captions: SheetCaption[] = [];
-  const c = Math.cos(-NOTCH), s = Math.sin(-NOTCH);
+  const c = Math.cos(-g.turn), s = Math.sin(-g.turn);
   for (const r of rows) {
     const top = r.y + (r.captions.length ? g.cap : 0), ch = cardsH(g, r);
     let x = left(r);

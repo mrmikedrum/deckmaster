@@ -7,7 +7,7 @@ import { bounds } from "../../../src/layout/shape";
 import type { Quad } from "../../../src/layout/shape";
 import { CH } from "../../../src/layout/geometry";
 import { S_TABLE } from "../../../src/layout/arrange/scale";
-import { SHEET_STEPS, arrangeSheet, referenceHeight } from "../../../src/layout/arrange/sheet";
+import { PRINT_LEAN, arrangeSheet, referenceHeight } from "../../../src/layout/arrange/sheet";
 import type { Sheet, SheetInput, SheetPlace } from "../../../src/layout/arrange/sheet";
 import { pileUnits, spreadUnits } from "../../../src/layout/arrange/policies/sheet";
 import type { SheetUnit } from "../../../src/layout/arrange/policies/sheet";
@@ -23,7 +23,7 @@ const PROMPT: Rect = { left: VP.w - 342 * u, top: VP.h - 190 * u, right: VP.w, b
 const NOTHING = { offered: new Set<CardId>(), choosing: false };
 
 const sheet = (units: readonly SheetUnit[], o: Partial<SheetInput> = {}): Sheet =>
-  arrangeSheet({ id: "pile:x", role: "pile", units, projector: proj, area: AREA, keepouts: [PROMPT], u, ref, page: 0, choosing: false, ...o });
+  arrangeSheet({ id: "pile:x", role: "pile", units, projector: proj, area: AREA, keepouts: [PROMPT], u, ref, page: 0, choosing: false, ...(o.role === "spread" ? {} : { prints: { height: 182, near: true } }), ...o });
 const tall = (q: Quad): number => Math.hypot(q[3].x - q[0].x, q[3].y - q[0].y);
 const meets = (a: { l: number; r: number; t: number; b: number }, b: { l: number; r: number; t: number; b: number }): boolean => a.l < b.r - 0.5 && a.r > b.l + 0.5 && a.t < b.b - 0.5 && a.b > b.t + 0.5;
 const box = (r: Rect) => ({ l: r.left, r: r.right, t: r.top, b: r.bottom });
@@ -31,30 +31,24 @@ const all = (s: Sheet, units: readonly SheetUnit[], o: Partial<SheetInput> = {})
   Array.from({ length: s.pages.count }, (_, p) => sheet(units, { ...o, page: p }).places.flatMap((x) => [...x.cards])).flat();
 
 describe("a pile's sheet", () => {
-  it("one card size whatever the count: the table's mesh, nearer; never under its smallest step", () => {
+  it("keeps a fixed print size, including a single face for nineteen copies", () => {
     resetIds();
-    const heights = new Set<number>();
-    for (const n of [1, 3, 7, 14, 27, 60, 150]) {
-      const s = sheet(pileUnits(many(n, { name: "Illusion", token: true }), NOTHING));
-      expect(s.scale).toBe(S_TABLE);
-      expect(SHEET_STEPS).toContain(s.step);
-      for (const p of s.places) {
-        expect(tall(p.quad), `${n}`).toBeCloseTo(s.step * ref, 6);
-        // its middle in the world is where its face is on screen
-        const m = proj.project(p.mid), b = bounds(p.quad);
-        expect(m.x).toBeCloseTo((b.l + b.r) / 2, 3);
-        expect(m.y).toBeCloseTo((b.t + b.b) / 2, 3);
-      }
-      heights.add(Math.round(tall(s.places[0]!.quad)));
-      expect(tall(s.places[0]!.quad)).toBeGreaterThanOrEqual(SHEET_STEPS.at(-1)! * ref - 1e-6);
+    const copies = many(19, { name: "Illusion", token: true });
+    const pile = sheet(pileUnits(copies, NOTHING));
+    expect(pile.places).toHaveLength(1);
+    expect(pile.places[0]!.count?.n).toBe(19);
+    const mixed = pileUnits(Array.from({ length: 60 }, (_, i) => ac({ name: `Creature ${i}` })), NOTHING);
+    const first = sheet(mixed);
+    expect(first.pages.count).toBeGreaterThan(1);
+    for (let page = 0; page < first.pages.count; page++) {
+      const places = sheet(mixed, { page }).places;
+      expect(new Set(places.map((p) => Math.round(proj.project(p.mid).y))).size).toBeLessThanOrEqual(2);
+      for (const p of places) expect(tall(p.quad)).toBeCloseTo(tall(pile.places[0]!.quad), 6);
     }
-    // a small pile reads largest; a big one steps down, then pages at its smallest step rather than shrinking
-    expect(sheet(pileUnits(many(3, { name: "Beast" }), NOTHING)).step).toBe(SHEET_STEPS[0]);
-    expect(sheet(pileUnits(many(150, { name: "Beast" }), NOTHING)).step).toBe(SHEET_STEPS.at(-1));
   });
   it("pages a big pile: every card on exactly one page, each page inside the area, clear of the prompt, nothing overlapping", () => {
     resetIds();
-    const units = pileUnits([...many(70, { name: "Beast" }), ...many(30, { name: "Forest", kind: "land", tapped: true })], NOTHING);
+    const units = pileUnits(Array.from({ length: 100 }, (_, i) => ac({ name: `Card ${i}`, tapped: i % 3 === 0 })), NOTHING);
     const s = sheet(units);
     expect(s.pages.count).toBeGreaterThan(1);
     const seen = all(s, units);
@@ -76,26 +70,31 @@ describe("a pile's sheet", () => {
     // a page past the last is the last
     expect(sheet(units, { page: 99 }).pages.current).toBe(s.pages.count - 1);
   });
-  it("a tapped card lies a notch turned, at the same size as the rest", () => {
+  it("tapped and upright prints use the same grid and a slight lean", () => {
     resetIds();
     const s = sheet(pileUnits([ac({ name: "A" }), ac({ name: "B", tapped: true })], NOTHING));
     expect(s.places.map((p) => p.turn)).toEqual(["none", "notch"]);
     expect(tall(s.places[1]!.quad)).toBeCloseTo(tall(s.places[0]!.quad), 6);
+    const [a, b] = s.places[1]!.quad;
+    expect(Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI).toBeCloseTo(PRINT_LEAN);
+    const mixed = Array.from({ length: 10 }, (_, i) => ac({ name: `Card ${i}`, tapped: i % 2 === 0 }));
+    const rows = sheet(pileUnits(mixed, NOTHING)).places;
+    expect(proj.project(rows[0]!.mid).x).toBeCloseTo(proj.project(rows[5]!.mid).x);
+    expect(proj.project(rows[4]!.mid).y).toBeLessThan(proj.project(rows[5]!.mid).y);
   });
-  it("lands keep a row of their own while the sheet has one (the break stage), between adjacent runs only", () => {
+  it("a mixed pile shares a row when it fits", () => {
     resetIds();
     const cards: ArrCard[] = [ac({ name: "Bear" }), ac({ name: "Wolf" }), ac({ name: "Forest", kind: "land" }), ac({ name: "Island", kind: "land" })];
     const s = sheet(pileUnits(cards, NOTHING));
-    expect(s.rows).toBe("apart");
     const rowOf = (name: string) => Math.round(bounds(s.places.find((p) => cards.find((c) => c.id === p.top)!.name === name)!.quad).t);
     expect(rowOf("Bear")).toBe(rowOf("Wolf"));
     expect(rowOf("Forest")).toBe(rowOf("Island"));
-    expect(rowOf("Bear")).not.toBe(rowOf("Forest"));
+    expect(rowOf("Bear")).toBe(rowOf("Forest"));
   });
   it("never reorders: a zone's mixed order and offered-first stand as the policy gave them, read row by row", () => {
     resetIds();
     const mixed: ArrCard[] = ["Bolt", "Forest", "Shock", "Island", "Opt", "Swamp", "Ponder"].map((name, i) => ac({ name, kind: i % 2 ? "land" : "artifact" }));
-    const reading = (s: Sheet) => [...s.places].sort((a, b) => bounds(a.quad).t - bounds(b.quad).t || bounds(a.quad).l - bounds(b.quad).l).map((p) => p.top);
+    const reading = (s: Sheet) => [...s.places].sort((a, b) => Math.round(bounds(a.quad).t) - Math.round(bounds(b.quad).t) || bounds(a.quad).l - bounds(b.quad).l).map((p) => p.top);
     // a graveyard keeps its order
     const zone = sheet(pileUnits(mixed, NOTHING));
     expect(reading(zone)).toEqual(mixed.map((c) => c.id));
@@ -109,7 +108,7 @@ describe("a pile's sheet", () => {
 describe("offered first while choosing", () => {
   it("what the decision offers stands first, so page 1 holds it; its targets select, the rest inspect", () => {
     resetIds();
-    const cards = many(120, { name: "Thopter", token: true });
+    const cards = Array.from({ length: 120 }, (_, i) => ac({ name: `Creature ${i}` }));
     const offered = new Set([cards[100]!.id, cards[119]!.id]);
     const units = pileUnits(cards, { offered, choosing: true });
     expect(units.slice(0, 2).map((x) => x.cards[0])).toEqual([cards[100]!.id, cards[119]!.id]);
@@ -119,9 +118,9 @@ describe("offered first while choosing", () => {
     const target = (id: CardId) => s.targets.find((t) => t.members.includes(id))!;
     expect(target(cards[100]!.id).action).toEqual({ select: cards[100]!.id });
     expect(target(cards[0]!.id).action).toEqual({ inspect: cards[0]!.id });
-    // not choosing (priority's plays are usable, not chosen): the pile's own order, and a tap reads the card
+    // Priority's plays lead the pile too. They retain the regular tap action.
     const rest = sheet(pileUnits(cards, { offered, choosing: false }));
-    expect(rest.places[0]!.top).toBe(cards[0]!.id);
+    expect(rest.places[0]!.top).toBe(cards[100]!.id);
     expect(rest.targets.every((t) => "inspect" in t.action)).toBe(true);
   });
   it("names the pages that hold offered cards past the one shown", () => {

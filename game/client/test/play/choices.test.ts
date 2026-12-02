@@ -45,14 +45,16 @@ describe("pay", () => {
     expect(t.answers()).toEqual([[]]);
   });
 
-  it("a well of the same land gives its next free source per tap, and takes the last back once all are picked", () => {
+  it("a well gives its next free source per tap, then opens a choice of picked sources", () => {
     const t = new Table();
     t.open(PAY);
     t.pile([[807, 808]]);
     t.tapGroupOf(807);
     t.tapGroupOf(807);
     expect(t.p.controls.prompt?.headline).not.toMatch(/Mountain/);
-    t.tapGroupOf(807); // both picked: never the same source twice
+    t.tapGroupOf(807);
+    expect(t.p.controls.choosing).not.toBeNull();
+    t.tapCard(808);
     t.press("Pay");
     expect(t.answers()).toEqual([[3]]);
   });
@@ -364,7 +366,7 @@ describe("targets and choices on the table", () => {
     expect(t.answers()).toEqual([[1, 2]]);
   });
 
-  it("up to two Swamps: each tap on the well picks the next; with both picked a tap takes the last back (021)", () => {
+  it("up to two Swamps: tap the well to pick the next or choose a picked Swamp to take back (021)", () => {
     const t = new Table();
     t.open(twoSwamps(0, 2), { piles: [[857, 858, 859]] });
     t.pile([[857, 858, 859]]);
@@ -372,6 +374,8 @@ describe("targets and choices on the table", () => {
     t.tapGroupOf(857);
     expect(t.buttons()).toContain("Done (2)");
     t.tapGroupOf(857);
+    expect(t.p.controls.choosing).not.toBeNull();
+    t.tapCard(858);
     expect(t.buttons()).toContain("Done (1)");
     t.tapGroupOf(857);
     t.press("Done (2)");

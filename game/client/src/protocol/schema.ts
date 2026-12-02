@@ -33,6 +33,10 @@ const decisionKeyText = v.pipe(v.string(), v.brand("DecisionKey"));
 const decisionId = v.pipe(v.number(), v.integer(), v.minValue(1), v.brand("DecisionId"));
 /** A card or a player: targets, defenders. Numbers are card ids, strings player names. */
 const cardOrPlayer = v.union([cardId, playerName]);
+// The identity comparison follows these schema types, so an id-looking count or
+// a player's name never becomes a card reference.
+const cardIdKey = v.pipe(v.string(), v.regex(/^-?\d+$/), v.brand("CardIdKey"));
+const unordered = <T extends v.GenericSchema>(item: T) => v.pipe(v.array(item), v.metadata({ unordered: true }));
 const counts = v.optional(v.record(v.string(), count), () => ({}));
 
 // ---- The view ----------------------------------------------------------------------------------------------------
@@ -85,12 +89,12 @@ export const PlayerSchema = v.object({
   /** Everyone else's hand size; null for the viewer. */
   handCount: v.nullish(count, null),
   library: count,
-  battlefield: cards,
+  battlefield: unordered(CardSchema),
   command: cards,
   graveyard: cards,
   exile: cards,
   /** Commander damage taken, keyed by the commander's card id as a string. */
-  commanderDamage: counts,
+  commanderDamage: v.optional(v.record(cardIdKey, count), () => ({})),
 });
 
 export const StackItemSchema = v.object({
@@ -116,7 +120,7 @@ export const CombatSchema = v.object({
   blocksDeclared: v.nullish(v.boolean(), null),
   /** defender: a player's name, a planeswalker's or battle's card id, or null. blocked: Forge's verdict (it stays true
    *  when the blockers leave, and turns false when an effect unblocks); null from an engine that does not say. */
-  attackers: v.array(
+  attackers: unordered(
     v.object({
       id: cardId,
       defender: v.nullish(cardOrPlayer, null),
@@ -126,11 +130,11 @@ export const CombatSchema = v.object({
     }),
   ),
   /** One entry per blocker and attacker it blocks. */
-  blockers: v.array(v.object({ id: cardId, blocking: cardId })),
+  blockers: unordered(v.object({ id: cardId, blocking: cardId })),
   /** The combat damage dealt in this combat so far, after prevention, summed by source, target (a player's name or a
    *  card id) and defender (what the source was attacking when it hit; null for a blocker) over its damage steps.
    *  Empty before damage, and from an engine that does not say. */
-  damage: v.optional(v.array(v.object({ source: cardId, target: cardOrPlayer, defender: v.nullish(cardOrPlayer, null), amount: count })), () => []),
+  damage: v.optional(unordered(v.object({ source: cardId, target: cardOrPlayer, defender: v.nullish(cardOrPlayer, null), amount: count })), () => []),
 });
 
 export const LogEntrySchema = v.object({
@@ -325,6 +329,12 @@ const KINDS = {
   attack: AttackSchema,
   block: BlockSchema,
 } as const;
+
+/** The wire object beneath a decision's checks and defaulting transforms. */
+export const decisionShape = (kind: string) => {
+  if (!Object.hasOwn(KINDS, kind)) return undefined;
+  return KINDS[kind as keyof typeof KINDS].pipe[0] as { readonly entries: { readonly refs?: v.GenericSchema } };
+};
 
 export type KnownKind = keyof typeof KINDS;
 export const KNOWN_KINDS = Object.keys(KINDS) as readonly KnownKind[];

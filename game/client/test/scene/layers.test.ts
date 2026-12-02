@@ -9,11 +9,9 @@ import { diff, modelOf } from "../../src/model";
 import { groupsOf } from "../../src/play/reach";
 import { decodeSnapshot } from "../../src/protocol";
 import { catalog, creature, rawCorpus, spell, tableOf, viewerOf } from "../model/fixtures";
-import { NO_FOCUS, SCRIM, Stage, chipsOf, describe, pickDrawn, poseQuad, siftRoll } from "../../src/scene/stage";
+import { NO_FOCUS, SCRIM, Stage, chipsOf, describe, pickDrawn, poseQuad } from "../../src/scene/stage";
 import type { FocusTop, StageView } from "../../src/scene/stage";
 import { NO_CUES, corpusSteps, frameOf } from "./corpus";
-import type { CardId } from "../../src/protocol";
-import type { Mark } from "../../src/play";
 import type { Step } from "./corpus";
 
 const steps = corpusSteps().flat();
@@ -146,60 +144,15 @@ group("a seat's spread", () => {
   });
 });
 
-group("a sift", () => {
-  const pile = board.plan.hits.groups.filter((g) => g.members.length > 1).sort((a, b) => b.members.length - a.members.length)[0]!;
-  it("keeps what the decision says of each card: an option, one chosen, one not offered (review: all looked alike)", () => {
-    const named = (g: { members: readonly CardId[] }) => new Set(g.members.map((id) => board.model.cards.get(id)?.name)).size;
-    const mixed = board.plan.hits.groups.filter((g) => g.members.length >= 3).sort((a, b) => named(b) - named(a))[0]!;
-    const [opt, sel, none] = mixed.members as [CardId, CardId, CardId];
-    const cues = { ...NO_CUES, marks: { ...NO_CUES.marks, cards: new Map<CardId, Mark>([[opt, "option"], [sel, "selected"]]) } };
-    const d = describe({ model: board.model, plan: board.plan, cues, focus: at({ layer: "sift", group: mixed.id }), hover: null });
-    const sifted = (id: CardId) => d.pieces.get(`sift:${id}`)!;
-    expect([sifted(opt).mark, sifted(sel).mark, sifted(none).mark]).toEqual(["option", "selected", null]);
-    expect([sifted(opt).look.glow, sifted(sel).look.glow, sifted(none).look.glow]).toEqual([1, 1, 0]);
-  });
-
-  it("fans the group's cards out over a shade, each its own tap; a tap off them reaches nothing", () => {
-    const d = describe({ model: board.model, plan: board.plan, cues: NO_CUES, focus: at({ layer: "sift", group: pile.id }), hover: null });
-    const cards = [...d.pieces.values()].filter((p) => p.draw.t === "sift");
-    expect(cards.map((p) => p.face).sort()).toEqual([...pile.members].sort());
-    expect(d.pieces.get("sift:scrim")).toBeDefined();
-    // every card is still counted once, by its pile
-    expect([...d.home.values()].filter((h) => h.startsWith("sift:"))).toEqual([]);
-    const view = rest(board, at({ layer: "sift", group: pile.id }));
-    for (const id of pile.members) {
-      const dp = view.drawn.get(`sift:${id}`)!;
-      const g = pickDrawn(board.plan, view.drawn, centre(poseQuad(board.plan.projector, dp.now)));
-      expect(g).toMatchObject({ id: `sift:${id}`, kind: "card", members: [id] });
-    }
-    expect(pickDrawn(board.plan, view.drawn, { x: 4, y: 4 })).toBeNull();
-  });
-  it("a tapped card is reached as it is drawn, turned 15°, not upright", () => {
-    const view = rest(board, at({ layer: "sift", group: pile.id }));
-    const id = pile.members[0]!;
-    const dp = view.drawn.get(`sift:${id}`)!;
-    const turned = { ...dp, sift: { ...dp.sift!, roll: siftRoll(true, 1) } };
-    const only = new Map([[`sift:${id}`, turned]]);
-    const proj = board.plan.projector;
-    const tq = poseQuad(proj, turned.now, turned.sift.roll), uq = poseQuad(proj, turned.now);
-    const c = centre(tq);
-    const toward = (p: Point, k: number): Point => ({ x: p.x + (c.x - p.x) * k, y: p.y + (c.y - p.y) * k });
-    // Clockwise as I see it: its foot-right corner goes down and left of the upright one's.
-    for (let i = 0; i < 4; i++) {
-      expect(pickDrawn(board.plan, only, toward(tq[i]!, 0.04))?.id, `turned corner ${i}`).toBe(`sift:${id}`);
-      expect(pickDrawn(board.plan, only, toward(uq[i]!, 0.02)), `upright corner ${i}`).toBeNull();
-    }
-  });
-  it("closing it puts the cards back into the pile", () => {
-    const stage = new Stage();
-    let t = 0;
-    stage.show(frameOf(board, [board.set], { mode: "cut" }), (t += FRAME));
-    for (let k = 0; k < 60; k++) stage.show(frameOf(board, [], { focus: at({ layer: "sift", group: pile.id }) }), (t += FRAME));
-    let r = stage.show(frameOf(board, [], {}), (t += FRAME));
-    const back = stage.inspect().pieces.filter((p) => p.id.startsWith("sift:") && p.id !== "sift:scrim");
-    expect(back.length).toBe(pile.members.length);
-    for (let k = 0; k < 100 && r.report.active; k++) r = stage.show(frameOf(board, [], {}), (t += FRAME));
-    expect(stage.inspect().pieces.filter((p) => p.id.startsWith("sift:"))).toEqual([]);
+group("a card set", () => {
+  it("washes the table without a scene sheet or moving its pieces", () => {
+    const pile = board.plan.hits.groups.find((g) => g.members.length > 1)!;
+    const input = { model: board.model, plan: board.plan, cues: NO_CUES, hover: null };
+    const before = describe({ ...input, focus: NO_FOCUS });
+    const after = describe({ ...input, focus: at({ layer: "sift", group: pile.id }) });
+    expect(after.scrim).toBeGreaterThan(0);
+    expect(after.pieces.has("sift:scrim")).toBe(false);
+    expect(after.pieces).toEqual(before.pieces);
   });
 });
 

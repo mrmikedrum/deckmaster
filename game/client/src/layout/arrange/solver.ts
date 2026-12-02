@@ -1400,10 +1400,7 @@ function actionOf(input: ArrangeInput, ctx: PolicyCtx, un: ArrUnit): PickTarget[
   if (un.kind === "card" && un.top !== null) return input.acting.choosing && offered.length ? { select: un.top } : { inspect: un.top };
   // A block of copies is interchangeable: one target that selects. A block of distinct choices (a well of lands) opens
   // its focus with them offered, so each can be chosen.
-  const look = (id: CardId) => {
-    const c = ctx.cards.get(id)!;
-    return `${c.lookKey}|${c.tapped}`;
-  };
+  const look = (id: CardId) => ctx.cards.get(id)!.lookKey;
   if (un.kind === "stack" && input.acting.choosing && offered.length && offered.every((id) => look(id) === look(offered[0]!))) return { select: offered[0]! };
   return open;
 }

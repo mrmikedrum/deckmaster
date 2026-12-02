@@ -1,7 +1,7 @@
 // pay: tap mana sources in the order they pay (live.js `tapDecision` for pay, `pickColor`). A well of one land gives its
 // next free source per tap (a pile of different sources is opened to choose one first: step.ts, resolve.ts). A source with one mana option (a land, a rock)
-// is used once it is picked: tapped again (alone in its pile) it is taken back, and a well whose sources are all used
-// gives back its last; a source whose ability does not tap it (the engine's `repeats`: Workhorse's counters) is
+// is used once it is picked: tapped again it is taken back. A well of picked lands opens a choice because each
+// source occupies its own place in the draft. A source whose ability does not tap it (the engine's `repeats`: Workhorse's counters) is
 // picked again instead, one activation each, and Undo takes one back. A source with several options (a colour choice, a dual land) asks which mana on every tap and
 // adds that pick, as live.js `pickColor` did: the engine takes the same option more than once and activates it once
 // per pick (Crystalline Crawler's two counters pay two colours); its sheet's Take back gives back that source's picks.

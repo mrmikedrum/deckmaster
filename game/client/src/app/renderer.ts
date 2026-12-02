@@ -64,6 +64,7 @@ interface Press {
   readonly stop: StopId | null;
   readonly group: HitGroup | null;
   readonly face?: HTMLElement;
+  readonly cardSet?: string;
   /** The chooser the sift on screen was opened for (its revision), or null. */
   readonly chooser: number | null;
 }
@@ -112,13 +113,11 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   ready.catch(() => undefined); // the cause is reported as a fault; a page with no one waiting on `ready` is no error
 
   const battleAt = (): Element | null => ports.ui.querySelector(".battle-focus:not([inert] *)");
-  // A pile spread out in the focus, or the focus up as a plan: the table under it takes no gestures, and a plan's faces
-  // are no controls either (it is looked at; the board is a press away).
+  // A plan is read-only. A tap outside an opened card set puts it back.
   const planAt = (): boolean => battleAt()?.hasAttribute("data-battle-plan") ?? false;
-  const spreadAt = (): Element | null => battleAt()?.querySelector("[data-battle-spread]") ?? (planAt() ? battleAt() : null);
+  const cardSetAt = (): string | null => ports.ui.querySelector("[data-card-set]:not([inert] *)")?.getAttribute("data-card-set") ?? null;
   const faceAt = (x: number, y: number): HTMLElement | undefined => {
-    if (planAt()) return undefined;
-    const scope = spreadAt() ?? battleAt();
+    const scope = battleAt();
     // The later face is painted over the earlier face, including while they move.
     return Array.from(scope?.querySelectorAll<HTMLElement>("[data-combat-card]:not(.fable-drag)") ?? [])
       .reverse().find((el) => {
@@ -134,7 +133,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
       return { id: `combat:${card}`, members: [card], kind: "card", seat: null, order: 1e6,
         quad: [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }] };
     }
-    if (!scene || spreadAt()) return null;
+    if (!scene || planAt() || cardSetAt()) return null;
     const r = ports.canvas.getBoundingClientRect();
     const p: Point = { x: x - r.left, y: y - r.top };
     return scene.pick(p);
@@ -154,11 +153,13 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
   const act = (act: Act, at: Ms, p: Press): void => ports.emit({ t: "act", stamp: { at, commit: p.commit }, stop: p.stop, act });
   const capture = (e: PointerEvent): void => {
     const face = faceAt(e.clientX, e.clientY);
-    if (!face && spreadAt()) {
+    if (!face && planAt()) {
       press = null;
       return;
     }
-    press = { commit: drawn.commit, stop: drawn.stop, group: pick(e.clientX, e.clientY), chooser: drawn.chooser, ...(face ? { face } : {}) };
+    const cardSet = cardSetAt();
+    press = { commit: drawn.commit, stop: drawn.stop, group: pick(e.clientX, e.clientY), chooser: drawn.chooser,
+      ...(face ? { face } : {}), ...(cardSet ? { cardSet } : {}) };
   };
   const hover = (group: string | null): void => {
     if (group === hovered) return;
@@ -198,13 +199,17 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
     switch (g.g) {
       case "tap": {
         if (!g.on) return;
+        if (g.on.cardSet) {
+          if (cardSetAt() === g.on.cardSet) ports.emit({ t: "dismiss", stamp: { at: g.at, commit: g.on.commit } });
+          return;
+        }
         // Declaring attackers, a tap on an opponent's bare page is a tap on that player.
         const seat = drawn.declare && !g.on.group ? landing(g.x, g.y).seat : null;
         act({ a: "tap", on: seat !== null ? { seat } : targetOf(g.on.group, g.on.chooser) }, g.at, g.on);
         return;
       }
       case "dragStart": {
-        if (!g.on || g.on.stop === null || !drawn.combatChoice) return;
+        if (!g.on || planAt() || g.on.stop === null || !drawn.combatChoice) return;
         if (!g.on.face) {
           // A creature of mine dragged while I declare attackers: no card is carried, its arc is guided to the target.
           const cards = g.on.group?.members.filter((card) => drawn.attackers.has(card)) ?? [];
@@ -246,16 +251,16 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
         endDrag();
         // The drop's target is what is under it now (a seat's nameplate, which is chrome, or the table); its source,
         // stop and commit are the press's.
-        if (g.on?.group) {
+        if (g.on?.group && !planAt()) {
           const { hit, seat } = landing(g.x, g.y);
-          if (seat === null && !hit && spreadAt()) return;
+          if (seat === null && !hit && (planAt() || cardSetAt())) return;
           act({ a: "drag", from: targetOf(g.on.group), onto: seat === null ? targetOf(hit) : { seat } }, g.at, g.on);
         }
         return;
       case "hold": {
         // A long press on a card or pile, or on a seat's page: the zoom's trial composes the camera on it (the app
         // ignores it otherwise).
-        if (!g.on) return;
+        if (!g.on || g.on.cardSet || planAt()) return;
         const seat = g.on.group ? null : seatAt(g.x, g.y);
         const to = g.on.group ? { group: g.on.group.id } : seat !== null ? { seat } : null;
         if (to) ports.emit({ t: "zoom", stamp: { at: g.at, commit: g.on.commit }, to });

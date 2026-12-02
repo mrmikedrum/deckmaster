@@ -1,4 +1,5 @@
-import { sig } from "../model";
+import { cardIdentity } from "../protocol";
+import type { CardCopyKeys } from "../protocol";
 import type { Card, TableModel } from "../model";
 import type { CardId, SeatId } from "./types";
 
@@ -8,10 +9,7 @@ import type { CardId, SeatId } from "./types";
 /** One permanent. */
 export interface BoardCard {
   readonly id: CardId;
-  /**
-   * Identical-to-the-eye key (the old `groupKey`): same card, copy-of, transformed, tapped, face-down, summoning sick,
-   * goaded, counters, and power/toughness. The clash stands unblocked attackers alike in every fact as one column.
-   */
+  /** The interchangeable representative used when unblocked attackers share a column. */
   readonly sig: string;
   readonly tapped: boolean;
   /** The clash's tallies count it. */
@@ -40,8 +38,8 @@ export const FLOOR = { mine: 72, theirs: 56, any: 44 } as const;
  */
 export const TAP_PX = 44;
 /** A permanent's layout facts, from the model's predicates. */
-export function boardCard(c: Card): BoardCard {
-  return { id: c.id, sig: sig(c), tapped: c.tapped, power: c.power, attachedTo: c.attachedTo };
+export function boardCard(c: Card, sig: string): BoardCard {
+  return { id: c.id, sig, tapped: c.tapped, power: c.power, attachedTo: c.attachedTo };
 }
 
 /**
@@ -49,7 +47,7 @@ export function boardCard(c: Card): BoardCard {
  * host), plus other seats' Auras and Equipment attached to its own. A host that is not on the battlefield leaves the
  * attachment on its controller's board.
  */
-export function boardOf(model: TableModel, seat: SeatId): SeatBoard {
+export function boardOf(model: TableModel, seat: SeatId, keys = cardIdentity(model.view, model.decision, []).keys): SeatBoard {
   const onField = (id: CardId | null) => (id === null ? undefined : model.cards.get(id));
   const host = (c: Card) => {
     const h = onField(c.attachedTo);
@@ -62,10 +60,10 @@ export function boardOf(model: TableModel, seat: SeatId): SeatBoard {
       const c = model.cards.get(id);
       if (c && drawnOn(c) === seat) cards.push(c);
     }
-  return { seat, mine: seat === model.viewer.perspective, cards: cards.map(boardCard) };
+  return { seat, mine: seat === model.viewer.perspective, cards: cards.map((c) => boardCard(c, keys[c.id] ?? String(c.id))) };
 }
 
 /** Every seat's board, in the model's seat order (the perspective first). Seats that are out have empty boards. */
-export function boards(model: TableModel): { readonly seat: SeatId; readonly board: SeatBoard }[] {
-  return model.seats.map((s) => ({ seat: s.id, board: boardOf(model, s.id) }));
+export function boards(model: TableModel, keys: CardCopyKeys = cardIdentity(model.view, model.decision, []).keys): { readonly seat: SeatId; readonly board: SeatBoard }[] {
+  return model.seats.map((s) => ({ seat: s.id, board: boardOf(model, s.id, keys) }));
 }

@@ -688,7 +688,8 @@ target, one count marker for the column.
 - **Spread** (`spread`): the leaf's tiers, each in its own rows with a caption (Ready, Tapped, Works, Lands); order
   from the leaf's front, then arrival. Identical cards stay one stack with its marker; unlike cards are never fanned:
   a spread hides nothing. Steps nearer, then rows, then pages.
-- **A pile of mine** (`pile`): its cards as a small sheet, singly, in the pile's order, offered first when choosing.
+- **A pile** (`pile`): its prints on an aligned grid with at most two rows per page. A single print comes forward to
+  reading size. Copies that share the same state and decision options use one face and die. Offered cards come first.
 - **The plate focus and the hand** are chrome (see Scope). `SeatFacts`, the read of the combined spec's §6 (force,
   what is exceptional or absent, and per moment: what can come at me, what can block, the attack, a sweep's price),
   built from `facts` by by-relevance's `readOf`, still comes from here: the plate shows it as icons at rest and words in

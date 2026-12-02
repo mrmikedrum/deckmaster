@@ -10,7 +10,6 @@ import type { Card, SeatId, TableModel } from "../../model";
 import type { CardId } from "../../protocol";
 import { combatLanes, designUnit, engineCombat, mergeCombat, sheetOf } from "../../layout";
 import type { SheetFocus, TablePlan, Unit } from "../../layout";
-import { arrCardOf } from "../../layout/arrange";
 import type { BoardCues, Mark } from "../../play";
 import { canonical, faceKey, materials, shortName } from "../../theme";
 import type { FaceSpec } from "../../theme";
@@ -77,8 +76,8 @@ export function describe(input: DescribeInput, labels = new LabelLayout(input.pl
   const stackUp = table?.layer === "stack" && model.stack.length > 0 && !battle;
   const softSeat = model.active !== null && model.active !== me ? model.active : null;
   // A sheet up: a pile opened, or a seat's spread ("See X's board").
-  const sheet: SheetFocus | null =
-    table?.layer === "sift" && table.group !== null ? { kind: "pile", group: table.group } : table?.layer === "lean" && table.seat !== null ? { kind: "spread", seat: table.seat } : null;
+  const cardSet = table?.layer === "sift";
+  const sheet: SheetFocus | null = table?.layer === "lean" && table.seat !== null ? { kind: "spread", seat: table.seat } : null;
   /** How far a seat's things dim (h.js `dimTo`), or 0. Under the stack's scrim nothing dims again. */
   const dimOf = (seat: SeatId): number => {
     if (stackUp) return 0;
@@ -269,7 +268,7 @@ export function describe(input: DescribeInput, labels = new LabelLayout(input.pl
     lanes: sheet || battle ? [] : lanesOf(model, plan, declare ? { ...cues, combat: null } : cues, pieces),
     aims,
     tableTone: sheet ? DIM.table : 1,
-    scrim: Math.max(look ? look.dim : 0, battle ? SHADE.battle : 0),
+    scrim: Math.max(look?.dim ?? 0, battle || cardSet ? SHADE.battle : 0),
     above,
     highlight,
     highlightLook: look,
@@ -353,7 +352,7 @@ function sheetPieces(model: TableModel, plan: TablePlan, focus: SheetFocus, page
       form: `sift|${pl.top}`,
       mods: `${pl.turn}#${mark ?? ""}`,
       mark,
-      draw: { t: "sift", card: pl.top, tapped, from: focus.kind === "pile" ? focus.group : (sh.from.get(pl.top) ?? `plate:${sh.seat}`), members: target.members, region: target.region },
+      draw: { t: "sift", card: pl.top, tapped, from: sh.from.get(pl.top) ?? `plate:${sh.seat}`, members: target.members, region: target.region },
       needsMembers: false,
     });
   }
@@ -473,7 +472,7 @@ function unitPiece(
     .map((id) => model.cards.get(id))
     .filter((c): c is Card => !!c)
     .map((c) => ({ card: c.id, face: faceOfCard(model, c) }));
-  const { copies, tapNote, tapped, mixed } = copiesOf(model, u, small);
+  const { copies, tapNote, tapped, mixed } = copiesOf(model, plan.copyKeys, u, small);
   // A pile of a creature's copies is titled by its name and count, so a count of bodies never reads as a counter's chip.
   const title = u.title ?? (u.role === "creature" && u.members.length > 1 && top ? `${shortName(top.face.name)} ${u.members.length}` : null);
   const draw: Draw = {
@@ -544,11 +543,11 @@ export function tappedCopies(k: number, n: number, t: number): number {
 }
 
 /** The copies a unit draws, ready first, each tapped one a tapped member's face; and its tapped count where inexact. */
-function copiesOf(model: TableModel, u: Unit, small = false): { copies: { face: FaceSpec | null; tapped: boolean }[]; tapNote: string | null; tapped: number; mixed: boolean } {
+function copiesOf(model: TableModel, copyKeys: TablePlan["copyKeys"], u: Unit, small = false): { copies: { face: FaceSpec | null; tapped: boolean }[]; tapNote: string | null; tapped: number; mixed: boolean } {
   const cs = u.members.map((id) => model.cards.get(id)).filter((c): c is Card => !!c);
   const n = cs.length, k = Math.max(1, Math.min(n, u.kind === "well" ? PILE_COPIES.well : PILE_COPIES.pile));
   const tapped = cs.filter((c) => c.tapped), t = tapped.length, kt = tappedCopies(k, n, t);
-  const keys = new Map(u.mixed ? cs.map((c) => [c.id, arrCardOf(c).lookKey]) : []);
+  const keys = new Map(cs.map((c) => [c.id, copyKeys[c.id] ?? String(c.id)]));
   const mixed = u.kind === "summary" || new Set(keys.values()).size > 1;
   // Put distinct faces first so the exposed edges belong to the cards the pile actually holds.
   const distinct = (cards: Card[]): Card[] => {

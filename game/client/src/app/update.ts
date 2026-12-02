@@ -21,13 +21,14 @@ import type { Recap, SceneReport } from "../scene/stage/types";
 import type { TransportEvent } from "../transport";
 import { answerOutcome, observeAnswer, openAnswer, restartAnswers, settledSince, supersedeAnswer, withdrawAnswer } from "./answers";
 import type { Settled } from "./answers";
+import { battleSetOf } from "./battle";
 import { askCards as catalogAsk, CARD_RETRY_PREFIX, CARDS_WAIT, CARDS_WAIT_MS, cardsReplied, gateDecision, retryFailed, takeCards } from "./catalog";
 import type { Gated } from "./catalog";
 import { cancelDeadline, cancelOwned, dueBy, isLive, setDeadline } from "./deadlines";
 import type { Effect } from "./effects";
 import { effectFault, ingestFault, ingestOk, logEntry } from "./faults";
 import { combatSightOf } from "./combat";
-import { close, dismiss, entry, isAside, isOpen, NO_FOCUS_STATE, open, restore, setAside, sheetFocusOf, stackKeyOf, sync, tableTop, top, topKey } from "./focus";
+import { close, dismiss, entry, isAside, isOpen, NO_FOCUS_STATE, open, readOnlyPlan, restore, setAside, sheetFocusOf, stackKeyOf, sync, tableTop, top, topKey } from "./focus";
 import { isDeadlineId } from "./ids";
 import { timeOf } from "./msg";
 import type { InputMsg, Msg } from "./msg";
@@ -120,10 +121,10 @@ function updated(s: AppState, m: Msg): Step {
 
 /**
  * The focus stack kept in step with what its layers stand for (focus.ts `sync`): play's sheet, the mulligan asked, the
- * stack on the table, a sift's group on the table. Recomputed only when play, the model, the plan or the focus changed.
+ * stack on the table, a sift's group on the table. Recomputed when play, the model, the viewport, the plan or the focus changes.
  */
 function focused(prev: AppState, s: AppState, origin: string | null): AppState {
-  if (s.play === prev.play && s.model === prev.model && s.focus === prev.focus && s.plan === prev.plan) return s;
+  if (s.play === prev.play && s.model === prev.model && s.focus === prev.focus && s.plan === prev.plan && s.viewport === prev.viewport) return s;
   const { controls: c, board } = play.present(s.play);
   const live = c.mayAnswer && s.model !== null;
   const mulligan = live && c.prompt?.style === "overlay" && !c.prompt.busy;
@@ -133,14 +134,28 @@ function focused(prev: AppState, s: AppState, origin: string | null): AppState {
     const z = s.model && s.plan ? pileCards(s.model, s.plan, id) : null;
     return !!z?.zone && z.ids.length > 0;
   };
-  const has = (id: string): boolean => (groups?.some((g) => g.id === id) ?? false) || zoneHas(id);
-  const pages = (id: string): number => (s.model && s.plan ? (sheetOf(s.model, s.plan, { kind: "pile", group: id })?.pages.count ?? 1) : 1);
   const blocking = live && s.session.decision?.kind === "block";
   const sight = combatSightOf(s.model, board.combat, blocking, s.focus.combat);
   // A plan of my own attack is of the picks on the board: with none left (cleared, sent, the turn gone) it closes.
   const planned = s.focus.layers.find((e) => e.layer === "clash" && e.plan);
   const stale = planned && (!sight.key || (!board.combat?.attacks.length && !sight.fighting));
-  const synced = sync(stale ? close(s.focus, "clash") : s.focus, { sheet: live && c.sheet !== null, mulligan, stack: stackKeyOf(s.model), combat: sight, groups: has, pages }, origin);
+  const expanded = s.focus.layers.find((e) => e.battleSet);
+  const current = expanded?.battleSet && isOpen(s.focus, "clash") &&
+    sight.key === s.focus.combat?.key && (sight.wanted || (planned && !stale))
+    ? battleSetOf(s, expanded.battleSet) : null;
+  let base = stale ? close(s.focus, "clash") : s.focus;
+  if (expanded?.battleSet && current) {
+    const old = expanded.battleSet;
+    if (old.title !== current.title || old.readOnly !== current.readOnly || old.ids.join(",") !== current.ids.join(","))
+      base = { ...base, layers: base.layers.map((e) => e === expanded ? { ...e, battleSet: current } : e) };
+  }
+  const has = (id: string): boolean => id === expanded?.group ? current !== null
+    : (groups?.some((g) => g.id === id) ?? false) || zoneHas(id);
+  const pages = (id: string): number => {
+    const focus = { kind: "pile" as const, group: id, ...(id === expanded?.group && current ? { battle: current } : {}) };
+    return s.model && s.plan ? sheetOf(s.model, s.plan, focus)?.pages.count ?? 1 : 1;
+  };
+  const synced = sync(base, { sheet: live && c.sheet !== null, mulligan, stack: stackKeyOf(s.model), combat: sight, groups: has, pages }, origin);
   // A seat's spread goes when there is nothing left to show (the seat out of the game, its board emptied): never an
   // empty sheet with the hand away. Its page is kept to the pages it has, as a pile's is.
   const leaning = synced.layers.find((e) => e.layer === "lean");
@@ -190,6 +205,7 @@ function route(s: AppState, m: Msg): Step {
     case "board":
     case "seat":
     case "zone":
+    case "battlePile":
     case "siftPage":
     case "hover":
     case "zoom":
@@ -400,8 +416,7 @@ function bridgeWorking(tx: Tx, at: Ms): void {
 export const settlingOf = (s: AppState): boolean => s.settling || s.changes.sets.some((set) => set.changes.some((c) => c.t === "moved"));
 
 /**
- * Recomputes the plan when its inputs changed and gives play the new hit groups: the plan's, and the stacks of copies on
- * the sheet up (`from`: the state play last heard of, when the focus has just changed).
+ * Recomputes the plan and gives play the new hit groups (`from`: the state play last heard of).
  */
 function plan(tx: Tx, at: Ms, from: AppState = tx.s): void {
   const before = playHits(from);
@@ -414,13 +429,14 @@ function plan(tx: Tx, at: Ms, from: AppState = tx.s): void {
 }
 
 /**
- * What a tap can reach, for play: the plan's groups, and on a sheet up each stack of copies as a group of its own
- * ("sheet:<top>", the scene's pick), so a tap on one resolves as a tap on any table pile does (play's twins rule).
+ * The plan's hit groups plus the copy stacks the scene picks on a seat spread. Card-set prints dispatch a card ID.
  */
 export function playHits(s: AppState): HitGroups | null {
   const p = s.plan;
   if (!p) return null;
-  const on = sheetFocusOf(tableTop(s.focus)), sh = on && s.model ? sheetOf(s.model, p, on.focus, on.page) : null;
+  const on = sheetFocusOf(tableTop(s.focus));
+  if (on?.focus.kind !== "spread" || !s.model) return p.hits;
+  const sh = sheetOf(s.model, p, on.focus, on.page);
   const stacks: HitGroup[] = (sh?.targets ?? []).flatMap((t) =>
     t.members.length > 1 ? [{ id: `sheet:${t.members[0]}`, kind: "pile" as const, seat: sh!.seat, members: [...t.members], quad: t.region, order: 1e6 }] : [],
   );
@@ -515,9 +531,9 @@ function observe(tx: Tx, snap: Snapshot, continuity: Continuity, asked: Ms, at: 
   bridgeWorking(tx, at);
 }
 
-/** A new stop: a card still in the hand was not played; the inspector's actions were for the last stop. */
+/** A new stop puts away cards lifted for the previous decision. */
 function newStop(tx: Tx, model: TableModel | null, at: Ms): void {
-  tx.s = { ...tx.s, moments: returnHeld(tx.s.moments, model, at), focus: close(tx.s.focus, "inspector") };
+  tx.s = { ...tx.s, moments: returnHeld(tx.s.moments, model, at), focus: close(close(tx.s.focus, "inspector"), "sift") };
 }
 
 interface Queued {
@@ -567,13 +583,14 @@ function snapshot(s: AppState, m: Extract<TransportEvent, { t: "snapshot" }>): S
   // The commanders it last saw carry on within a game (a new game or a restart has no model here).
   const known = prev && prev.gen === (snap.gen ?? 0) ? prev.commanders : undefined;
   const next: TableModel | null = viewer ? modelOf(snap, tx.s.catalog, viewer, known) : null;
-  const model = next && prev && next.rev === prev.rev && next.gen === prev.gen ? prev : next;
+  const sameView = next && prev && next.rev === prev.rev && next.gen === prev.gen;
+  const model = sameView && next.decisionRev === prev.decisionRev ? prev : next;
   const stale = snap.build !== null && snap.build !== s.session.clientBuild;
   const cut = CUTS.has(continuity);
   let changes = tx.s.changes;
   let recaps: readonly Recap[] = [];
   let story = tx.s.narrative;
-  if (model && model !== prev) {
+  if (model && !sameView) {
     const q = queued(changes, prev, model, cut);
     ({ changes, recaps } = q);
     story = narrative.narrate(story, q.set, model); // its notices wait for the scene to play the set
@@ -640,10 +657,22 @@ function input(s: AppState, m: InputMsg): Step {
   if ((s.zoom.on !== null || s.zoom.drawn) && m.t !== "hover" && m.t !== "zoom")
     return { state: s.zoom.on === null ? s : { ...s, zoom: { ...s.zoom, on: null } }, effects: [] };
   switch (m.t) {
-    case "act":
-      toPlay(tx, { t: "act", stamp: m.stamp, stop: m.stop, act: m.act }, at);
+    case "act": {
+      const layer = top(s.focus), act = m.act;
+      const card = act.a === "tap" && "card" in act.on ? act.on : null;
+      if (card && card.chooser === undefined && m.stop === s.session.stop && readOnlyPlan(layer)) {
+        if (s.model?.cards.has(card.card)) inspect(tx, card.card);
+        return done(tx);
+      }
+      if (!card && layer?.layer === "sift") {
+        // A tap outside a set puts it back without reaching play.
+        if (act.a === "tap" && topKey(s.focus) === s.drawn.top) tx.s = { ...s, focus: close(s.focus, "sift") };
+        return done(tx);
+      }
+      toPlay(tx, { t: "act", stamp: m.stamp, stop: m.stop, act }, at);
       plan(tx, at); // a combat draft changes who is involved
       return done(tx);
+    }
     case "zoom":
       return { state: s.zoom.trial && zoomKey(s.zoom.on) !== zoomKey(m.to) ? { ...s, zoom: { ...s.zoom, on: m.to } } : s, effects: [] };
     case "dismiss": {
@@ -684,13 +713,24 @@ function input(s: AppState, m: InputMsg): Step {
       return { state: s, effects: [{ kind: "decks", epoch: s.epoch }] };
     case "dismissRecap":
       return { state: { ...s, narrative: narrative.dismissRecap(s.narrative) }, effects: [] };
+    case "battlePile": {
+      const at = tableTop(s.focus);
+      if (!isOpen(s.focus, "clash") || (at?.layer !== "clash" && at?.layer !== "stack")) return done(tx);
+      const seat = s.model?.seats.find((p) => String(p.id) === m.seat)?.id;
+      const battleSet = seat && battleSetOf(s, { seat, key: m.key, page: m.page });
+      if (!battleSet) return done(tx);
+      tx.s = { ...s, focus: open(s.focus, entry("sift", {
+        group: `battle:${seat}:${m.key}`, battleSet, restore: tx.origin ?? null,
+      })) };
+      return done(tx);
+    }
     case "zone": {
       // A zone of a nameplate opened in full: its sift, as a tap on its pile at the far strip opens it (the stack set
       // aside first). The nameplate closes under it; when the sift goes, keyboard focus goes back to the seat's plate.
       // (An opponent's graveyard and exile are not on the table: the model holds them, and the sift reads it.)
       const group = `zone:${m.zone}:${m.seat}`;
       const seat = s.model?.seats.find((x) => String(x.id) === m.seat)?.id;
-      if (!seat || !s.model?.zone(seat, m.zone).length) return done(tx);
+      if (!seat || !s.model || !s.plan || !pileCards(s.model, s.plan, group)?.ids.length) return done(tx);
       const f = close(s.focus, "seat");
       const under = isOpen(f, "stack") ? setAside(f, "stack") : f;
       tx.s = { ...s, focus: open(under, entry("sift", { group, restore: `plate:${m.seat}` })) };

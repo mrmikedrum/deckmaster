@@ -1,8 +1,8 @@
 // The table as play needs it, as plain data: what a TableModel says that a prompt, a mark or a tap reads, with the
 // model's readings (threat, the sweep) computed once per snapshot. Kept in play's state, so the state stays
 // JSON-serialisable while the model (maps, functions) does not.
-import type { CardId } from "../protocol";
-import type { Attack, Card, SeatId, StackItem, TableModel, Zone } from "../model";
+import type { CardId, View } from "../protocol";
+import type { Attack, SeatId, StackItem, TableModel, Zone } from "../model";
 import { asides, isCreatureSweep, threatens, topOf } from "../model";
 
 export interface CardFact {
@@ -14,9 +14,6 @@ export interface CardFact {
   readonly owner: SeatId;
   readonly controller: SeatId;
   readonly tapped: boolean;
-  /** All the client knows of it but its identity, what is attached to it included, deeply (`stateOf`): two cards with
-   *  the same `state` are interchangeable. */
-  readonly state: string;
   /** What sets it apart from others of its name, in words (model `asides`): "tapped", "owned by Atraxa", "with Rancor". */
   readonly asides: readonly string[];
   readonly commander: boolean;
@@ -50,6 +47,7 @@ export interface Facts {
   readonly over: boolean;
   readonly seats: readonly { readonly id: SeatId; readonly name: string; readonly out: boolean }[];
   readonly cards: Readonly<Record<number, CardFact>>;
+  readonly view: View;
   /** My hand, in the engine's order. */
   readonly hand: readonly CardId[];
   /** My commander, wherever it is. */
@@ -69,24 +67,6 @@ export interface Facts {
   readonly floating: string;
 }
 
-/**
- * A card as all the client knows of it, its identity aside (`CardFact.state`): every field of the model's card but its
- * id and what it is attached to, its face as shown, and what is attached to it, each by the same rule (a cycle cut
- * where it closes). Two cards with the same `state` are the same card to the eye and the rules.
- */
-function stateOf(m: TableModel, c: Card, seen: ReadonlySet<CardId> = new Set()): string {
-  const rest = Object.fromEntries(Object.entries(c).filter(([k]) => k !== "id" && k !== "attachedTo"));
-  const inner = new Set([...seen, c.id]);
-  const dressed = m.attachments(c.id).flatMap((a) => {
-    const x = m.cards.get(a);
-    return x && !inner.has(a) ? [stateOf(m, x, inner)] : [];
-  });
-  return JSON.stringify([canon(rest), dressed.sort()]);
-}
-/** Plain data with its keys in order, so equal data reads equal. */
-const canon = (v: unknown): unknown =>
-  Array.isArray(v) ? v.map(canon) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, canon(x)])) : v;
-
 export function factsOf(m: TableModel): Facts {
   const me = m.viewer.perspective;
   const cards: Record<number, CardFact> = {};
@@ -98,7 +78,6 @@ export function factsOf(m: TableModel): Facts {
       owner: c.owner,
       controller: c.controller,
       tapped: c.tapped,
-      state: stateOf(m, c),
       asides: asides(m, c),
       commander: c.commander,
       attachedTo: c.attachedTo ?? null,
@@ -136,6 +115,7 @@ export function factsOf(m: TableModel): Facts {
     over: m.over,
     seats: m.seats.map((s) => ({ id: s.id, name: s.name as string, out: s.out })),
     cards,
+    view: m.view,
     hand: m.zone(me, "hand"),
     stack: m.stack.map((s) => ({
       ...s,

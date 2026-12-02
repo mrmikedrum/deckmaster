@@ -11,6 +11,7 @@
 import type { SeatId, TableModel } from "../model";
 import type { CardId } from "../protocol";
 import type { SheetFocus } from "../layout";
+import type { BattleSet } from "../layout/focus";
 import type { FocusLayer, FocusTop, TableLayer, TableLayerId } from "../scene/stage/types";
 
 /** The scene's focus layers, and three of the chrome's own the scene sees as a sheet: the log ("What happened"), the
@@ -34,10 +35,15 @@ export interface FocusEntry {
   /** A sift play opened to choose one of its cards (a gesture that meant one of several), by that chooser's revision
    *  (play's `Controls.choosing.rev`): it goes with the gesture. */
   readonly choosing?: number;
+  readonly battleSet?: BattleSet;
   /** The battle focus opened to look at a plan (my picks against each defender, an attack coming at me): nothing in it
    *  is acted on, it closes rather than being set aside, and the combat neither raises nor lowers it. */
   readonly plan?: boolean;
 }
+
+/** A Plan and a set opened from it allow inspection only. */
+export const readOnlyPlan = (entry: FocusEntry | null): boolean =>
+  entry?.battleSet?.readOnly === true || (entry?.layer === "clash" && entry.plan === true);
 
 export interface FocusState {
   /** Open layers, bottom first: the last is the top. */
@@ -208,7 +214,7 @@ const siftPage = (e: FocusEntry): { page?: number } => ((e.layer === "sift" || e
 
 /** The sheet a table layer shows (a pile opened, a seat's spread), its page and the chooser it serves; null for others. */
 export function sheetFocusOf(e: FocusEntry | null): { focus: SheetFocus; page: number; choosing: number | null } | null {
-  if (e?.layer === "sift" && e.group !== null) return { focus: { kind: "pile", group: e.group }, page: e.page, choosing: e.choosing ?? null };
+  if (e?.layer === "sift" && e.group !== null) return { focus: { kind: "pile", group: e.group, ...(e.battleSet ? { battle: e.battleSet } : {}) }, page: e.page, choosing: e.choosing ?? null };
   if (e?.layer === "lean" && e.seat !== null) return { focus: { kind: "spread", seat: e.seat }, page: e.page, choosing: null };
   return null;
 }

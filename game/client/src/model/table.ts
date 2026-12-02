@@ -2,12 +2,12 @@
 // its zones and attachments indexed once, and the one thing it remembers: each seat's commanders as last seen. Ported from live.js `apply` (the view -> GAME transform), without its positional seat
 // ids: a seat is its name, and seats come from the bridge's `pilots` so a player who has lost keeps their place.
 import type { CardId, LogEntry, PlayerName, Snapshot, StackId, View } from "../protocol";
+import { contentHash } from "../protocol";
 import type { CardCatalog } from "./catalog";
 import { cardOf } from "./card";
 import type { Card } from "./card";
 import { seatId } from "./ids";
 import type { Phase, SeatId, Target, Zone } from "./ids";
-import { hash } from "./rev";
 
 /** Who is looking: three separate facts. */
 export interface Viewer {
@@ -102,6 +102,9 @@ export interface TableModel {
   readonly over: boolean;
   /** Every visible card, any zone. */
   readonly cards: ReadonlyMap<CardId, Card>;
+  readonly view: View;
+  readonly decision: Snapshot["decision"];
+  readonly decisionRev: string;
   /** Bottom first (the wire sends the top first). */
   readonly stack: readonly StackItem[];
   readonly combat: Combat | null;
@@ -156,7 +159,7 @@ function playerState(players: View["players"]): string {
     ...p,
     battlefield: [...p.battlefield].sort((a, b) => a.id - b.id),
   }));
-  return hash(JSON.stringify(ordered, (key, value: unknown) => {
+  return contentHash(JSON.stringify(ordered, (key, value: unknown) => {
     // The quoted casting cost can depend on the decision being shown.
     if (key === "castCost") return undefined;
     if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
@@ -283,9 +286,12 @@ export function modelOf(
   };
   return {
     ...content,
-    rev: hash(JSON.stringify(content)),
+    rev: contentHash(JSON.stringify([content, view])),
     seats,
     cards,
+    view,
+    decision: snap.decision,
+    decisionRev: contentHash(JSON.stringify(snap.decision)),
     seat: (id) => bySeat.get(id),
     zone: (seat, zone) => zones.get(zoneKey(seat, zone)) ?? NONE,
     attachments: (card) => attached.get(card) ?? NONE,

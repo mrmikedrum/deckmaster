@@ -43,12 +43,12 @@ export function collect(cards: readonly ArrCard[], keyOf: (c: ArrCard) => string
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([key, cs]) => {
       const members = cs.sort(memberOrder);
-      const look = members[0]!.lookKey, tapped = members[0]!.tapped;
+      const look = members[0]!.lookKey;
       return {
         key,
         members: members.map((c) => c.id),
         dressing: members.flatMap((c) => dressing.get(c.id) ?? []),
-        stacks: members.every((c) => c.lookKey === look && c.tapped === tapped),
+        stacks: members.every((c) => c.lookKey === look),
       };
     });
 }
