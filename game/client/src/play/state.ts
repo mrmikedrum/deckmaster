@@ -6,8 +6,9 @@ import type { Facts } from "./facts";
 import type { CombatWindow, Stated, Then } from "./intent";
 import type { AnswerToken, Carried, HitGroupId, Ms, State, StopId, Target } from "./types";
 
-/** An unverified payment can be submitted for the engine's final check. */
-export const canDeclare = (preview: WhatIf | null): boolean => !!(preview?.committable || preview?.paymentUnverified);
+/** An unverified draft can be submitted for Forge's live check. */
+export const canDeclare = (preview: WhatIf | null): boolean =>
+  !!(preview?.committable || preview?.paymentUnverified || preview?.validationUnverified);
 
 /** A hit group as play keeps it: what it holds, not where it is. */
 export interface Group {

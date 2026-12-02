@@ -14,6 +14,7 @@ import { fableStateOf, layoutFable, pileCopies } from "../../src/chrome/battle-l
 import { bounds } from "../../src/layout/shape";
 import { describe as describeTable } from "../../src/scene/stage";
 import * as play from "../../src/play";
+import { open, seal } from "../../src/play/state";
 import { envelope, rig } from "./rig";
 import type { Rig } from "./rig";
 import { admitsSwap } from "../protocol/copy-swap-oracle";
@@ -1245,6 +1246,40 @@ describe("the clash, a table layer", () => {
     r.send({ a: "press", button: "attack" });
     r.frame((r.now += 10));
     expect(r.transport.answers.at(-1)?.body).toMatchObject({ answer: [1] });
+  });
+
+  it.each([false, true])("moves a pile of assigned attackers as one draft (merged=%s)", (merged) => {
+    const env = guardedAttack(merged, [
+      { card: 30, to: "Atraxa" }, { card: 31, to: "Atraxa" },
+      { card: 30, to: "Dack" }, { card: 31, to: "Dack" },
+    ]);
+    const own = env.view.players[0]!;
+    own.battlefield = [creature(30, "Knight", "You"), creature(31, "Knight", "You")];
+    const preview = { committable: true, available: [1, 2], costs: [], limited: false, allAttack: { 1: [1, 2], 2: [1, 2] } };
+    const r = started(env, {
+      "": preview,
+      "1,2": { ...preview, available: [3, 4], allAttack: {} },
+    });
+    r.frame((r.now += 10));
+    r.send({ a: "press", button: "everyone" });
+    r.frame((r.now += 10));
+    r.send({ a: "tap", on: { seat: seatId("Atraxa") } });
+    r.frame((r.now += 10));
+    r.frame((r.now += 10));
+    const members = [30, 31] as CardId[];
+    const state = open(r.state.play);
+    const pile = { id: "pile:knights", kind: "pile", seat: seatId("You"), members };
+    const moved = play.step(seal({ ...state, groups: [...state.groups, pile] }), {
+      t: "act", stamp: { at: r.now, commit: r.state.commit }, stop: state.stop,
+      act: { a: "drag", from: { group: pile.id, members }, onto: { seat: seatId("Dack") } },
+    });
+    expect(play.present(moved.state).board.combat?.attacks).toEqual(
+      members.map((attacker) => ({ attacker, defender: { seat: seatId("Dack") } })),
+    );
+    expect(moved.effects.filter((effect) => effect.kind === "whatIf")).toEqual([
+      expect.objectContaining({ body: expect.objectContaining({ answer: [3, 4] }) }),
+    ]);
+    expect(play.present(moved.state).controls.prompt?.buttons.find((b) => b.id === "attack")?.enabled).toBe(false);
   });
 
   it("shows the same forecast on a table nameplate and in battle focus", () => {

@@ -261,19 +261,68 @@ class CombatWhatIfTest(unittest.TestCase):
             opponent = next(p for p in after["players"] if p["name"] == "Opponent")
             self.assertEqual(opponent["life"], 35)
 
-    def test_forecast_is_withheld_when_a_copied_permanent_differs(self):
+    def test_public_copy_divergence_leaves_the_legal_live_block_available(self):
         with table_engine(), scenario() as table:
-            who = table.setup({"You": ["Fencing Ace", "Coram, the Undertaker", "Skullbriar, the Walking Grave"]})
+            who = table.setup({"You": ["Outland Boar", "Skullbriar, the Walking Grave"],
+                               "Opponent": ["Coram, the Undertaker"]})
             table.run(who, "override", args=["counter", "Skullbriar, the Walking Grave", "+1/+1", "+3"])
             table.run(who, "override", args=["move", "Skullbriar, the Walking Grave", "graveyard"])
-            who, d, view, picks = table.attack(["Fencing Ace"])
-            coram = next(c for c in view["players"][0]["battlefield"] if c["name"] == "Coram, the Undertaker")
-            self.assertEqual(coram["power"], 4)
-            # The copier loses Skullbriar's graveyard counters, changing an unassigned permanent.
+            who, d, view = table.blocks(["Outland Boar"])
+            picks = table.block_pairs(d, view, ("Coram, the Undertaker", "Outland Boar"))
+            self.assertEqual(table.draft(who, d, [])["unverified"], picks)
+            result = table.draft(who, d, picks)
+            self.assertFalse(result["committable"])
+            self.assertTrue(result["validationUnverified"])
+            self.assertTrue(result["forecastUnavailable"])
+            self.assertNotIn("outcome", result)
+            table.answer(who, d, picks)
+            _, _, after = table.advance(lambda _, d, view: d["kind"] == "play" and view["phase"] == "MAIN2")
+            active = next(p for p in after["players"] if p["name"] == "You")
+            self.assertIn("Outland Boar", [c["name"] for c in active["graveyard"]])
+            defender = next(p for p in after["players"] if p["name"] == "Opponent")
+            self.assertEqual(defender["life"], 40)
+
+    def test_completed_dungeon_stops_forecast_at_barrowins_attack_trigger(self):
+        barrowin = "Barrowin of Clan Undurr"
+        with patch.dict(os.environ, DECKMASTER_TEST_DIAGNOSTICS="true"), table_engine(), scenario() as table:
+            table.setup({"You": [barrowin] + ["Plains"] * 4})
+            who, _, _ = table.advance(lambda who, d, view: who == "You" and d["kind"] == "play"
+                                      and view["phase"] == "MAIN1")
+            table.run(who, "override", args=["counter", barrowin, "+1/+1", "+8"])
+            table.run(who, "override", args=["create", "Benalish Marshal", "graveyard"])
+
+            def choose(_, d, _view):
+                if d["kind"] in ("choose", "targets"):
+                    for name in ("Lost Mine of Phandelver", "Goblin Lair", "Dark Pool", "Benalish Marshal"):
+                        for i, option in enumerate(d["options"], 1):
+                            if name in option:
+                                return [i]
+                return None
+
+            for _ in range(4):
+                table.run(who, "override", args=["create", "Radiant Solar", "hand"])
+                _, d, _ = table.advance(lambda who, d, _: who == "You" and d["kind"] == "play"
+                                        and any("Venture into the dungeon" in o for o in d["options"]), choose)
+                table.answer(who, d, [next(i for i, o in enumerate(d["options"], 1) if "Venture into the dungeon" in o)])
+                table.advance(lambda who, d, view: who == "You" and d["kind"] == "play"
+                              and view["phase"] == "MAIN1" and not view["stack"], choose)
+
+            who, d, view, picks = table.attack([barrowin])
+            self.assertIn("Lost Mine of Phandelver", table.run(who, "test_preview_state", id=d["id"])["dungeons"])
+            before = next(p for p in view["players"] if p["name"] == "Opponent")["life"]
+            power = next(c for p in view["players"] if p["name"] == "You"
+                         for c in p["battlefield"] if c["name"] == barrowin)["power"]
             result = table.draft(who, d, picks)
             self.assertTrue(result["committable"])
             self.assertTrue(result["forecastUnavailable"])
             self.assertNotIn("outcome", result)
+            table.answer(who, d, picks)
+            _, _, stack = table.advance(lambda _, d, view: d["kind"] == "play" and any(
+                "return up to one creature" in s["text"].lower() for s in view["stack"]), choose)
+            self.assertEqual(stack["phase"], "COMBAT_DECLARE_ATTACKERS")
+            _, _, after = table.advance(lambda _, d, view: d["kind"] == "play" and view["phase"] == "MAIN2", choose)
+            opponent = next(p for p in after["players"] if p["name"] == "Opponent")
+            self.assertEqual(opponent["life"], before - power - 1)  # Benalish Marshal buffs Barrowin.
 
     def test_taxed_attack_timeout_leaves_payment_for_the_commit(self):
         with patch.dict(os.environ, DECKMASTER_TEST_DIAGNOSTICS="true"), table_engine(), scenario() as table:

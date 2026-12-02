@@ -531,7 +531,8 @@ final class Session {
         }
         var libraries = game.getPlayers().stream().map(player -> player.getCardsIn(ZoneType.Library).stream()
                 .map(card -> List.of(card.getId(), card.getName())).toList()).toList();
-        return Map.of("ok", true, "libraries", libraries, "random", random.testState());
+        var dungeons = pilot.getCompletedDungeons().stream().map(Card::getName).toList();
+        return Map.of("ok", true, "libraries", libraries, "random", random.testState(), "dungeons", dungeons);
     }
 
     /** With ids, card ids are included: they are expected to differ, but when nothing else does they can explain a later drift. */

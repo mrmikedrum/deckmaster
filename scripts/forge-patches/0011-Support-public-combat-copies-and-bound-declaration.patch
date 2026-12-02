@@ -5,13 +5,16 @@ Subject: [PATCH] Support public combat copies and bound declaration validation
 
 Goldfish-Upstream: local
 ---
- .../java/forge/ai/simulation/GameCopier.java  | 39 +++++++++++++--
+ .../java/forge/ai/simulation/GameCopier.java  | 43 +++++++++++++++--
  .../forge/game/combat/AttackConstraints.java  |  7 +++
  .../java/forge/game/combat/CombatUtil.java    | 47 +++++++++++++++----
- 3 files changed, 81 insertions(+), 12 deletions(-)
+ .../java/forge/game/phase/PhaseHandler.java   | 16 +++++++
+ .../main/java/forge/game/player/Player.java   |  3 ++
+ .../forge/game/trigger/TriggerHandler.java    |  4 ++
+ 6 files changed, 108 insertions(+), 12 deletions(-)
 
 diff --git a/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java b/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java
-index 37e370dbaa..4a6ef7ca23 100644
+index 37e370dbaa..67b637b9bb 100644
 --- a/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java
 +++ b/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java
 @@ -38,6 +38,7 @@ import java.util.Collections;
@@ -60,7 +63,17 @@ index 37e370dbaa..4a6ef7ca23 100644
              // How do we advance to phase when using restores?
              return snapshot.makeCopy();
          }
-@@ -187,6 +205,9 @@ public class GameCopier {
+@@ -181,12 +199,19 @@ public class GameCopier {
+             Player newPlayer = playerMap.get(origPlayer);
+             origPlayer.copyCommandersToSnapshot(newPlayer, c -> (Card) commanderMap.map(c));
+             origPlayer.copyEffectCardsToSnapshot(newPlayer, c -> (Card) commanderMap.map(c));
++            for (Card dungeon : origPlayer.getCompletedDungeons()) {
++                newPlayer.addCompletedDungeon(createCardCopy(newGame, newPlayer, dungeon, aiPlayer));
++            }
++            newPlayer.setVenturedThisTurn(origPlayer.getVenturedThisTurn());
+             ((PlayerZoneBattlefield) newPlayer.getZone(ZoneType.Battlefield)).setTriggers(true);
+         }
+         newGame.getTriggerHandler().clearSuppression(TriggerType.ChangesZone);
  
          for (Card c : newGame.getCardsInGame()) {
              Card origCard = (Card) reverseFind(c);
@@ -70,7 +83,7 @@ index 37e370dbaa..4a6ef7ca23 100644
              // what a card holds on to other cards with: an imprint (Chrome Mox's colors), cards exiled with it (cast
              // from exile, returned when it leaves), encoded and chosen cards
              c.addImprintedCards(mapCards(origCard.getImprintedCards(), commanderMap));
-@@ -267,7 +288,7 @@ public class GameCopier {
+@@ -267,7 +292,7 @@ public class GameCopier {
  
          newGame.getAction().checkStaticAbilities(); // abilities statics grant, for the stack's entries to be found
  
@@ -79,7 +92,7 @@ index 37e370dbaa..4a6ef7ca23 100644
              copyStack(origGame, newGame, gameObjectMap);
          // after the stack: a Saga or dungeon whose last chapter or room is still on it stays
          newGame.getAction().checkStateEffects(true); //ensure state based effects and triggers are updated
-@@ -489,9 +510,9 @@ public class GameCopier {
+@@ -489,9 +514,9 @@ public class GameCopier {
      }
  
      private RegisteredPlayer clonePlayer(RegisteredPlayer p) {
@@ -91,7 +104,7 @@ index 37e370dbaa..4a6ef7ca23 100644
              // TODO should probably also override them if they're normal AI
              lp = new LobbyPlayerAi(p.getPlayer().getName(), Sets.newHashSet(AIOption.USE_FULL_SIMULATION));
          }
-@@ -529,6 +550,7 @@ public class GameCopier {
+@@ -529,6 +554,7 @@ public class GameCopier {
  
          for (ZoneType zone : ZONES) {
              for (Card card : origGame.getCardsIn(zone)) {
@@ -99,7 +112,7 @@ index 37e370dbaa..4a6ef7ca23 100644
                  addCard(newGame, zone, card, aiPlayer);
              }
              // TODO CardsAddedThisTurn is now messed up
-@@ -689,6 +711,17 @@ public class GameCopier {
+@@ -689,6 +715,17 @@ public class GameCopier {
      private void addCard(Game newGame, ZoneType zone, Card c, Player aiPlayer) {
          // an effect owned by a player who left the game works on from another player's command zone
          final Player owner = playerMap.containsKey(c.getOwner()) ? playerMap.get(c.getOwner()) : newGame.getPlayer(c.getOwner().getId());
@@ -318,3 +331,59 @@ index 5e50a0f11e..c2dd58ff6d 100644
              if (getBlockCost(blocker.getGame(), blocker, attacker) != null) {
                  continue;
              }
+diff --git a/forge-game/src/main/java/forge/game/phase/PhaseHandler.java b/forge-game/src/main/java/forge/game/phase/PhaseHandler.java
+index 7abfd388cb..0d5b05baa7 100644
+--- a/forge-game/src/main/java/forge/game/phase/PhaseHandler.java
++++ b/forge-game/src/main/java/forge/game/phase/PhaseHandler.java
+@@ -1284,6 +1284,22 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+         return true;
+     }
+ 
++    /** Advance a projection without handing queued abilities to the priority machinery. */
++    public final void devAdvanceToPhaseBeforePriority(PhaseType targetPhase, Runnable boundary) {
++        final boolean reversed = playerTurn.isPhasesReversed();
++        boundary.run();
++        while (!game.isGameOver() && phase.isBefore(targetPhase, reversed)) {
++            onPhaseEnd();
++            boundary.run();
++            if (game.isGameOver()) {
++                return;
++            }
++            advanceToNextPhase();
++            onPhaseBegin();
++            boundary.run();
++        }
++    }
++
+     // this is a hack for the setup game state mode, do not use outside of devSetupGameState code
+     // as it avoids calling any of the phase effects that may be necessary in a less enforced context
+     /**
+diff --git a/forge-game/src/main/java/forge/game/player/Player.java b/forge-game/src/main/java/forge/game/player/Player.java
+index 498578adc3..d3f4f6a795 100644
+--- a/forge-game/src/main/java/forge/game/player/Player.java
++++ b/forge-game/src/main/java/forge/game/player/Player.java
+@@ -1890,6 +1890,9 @@ public class Player extends GameEntity implements Comparable<Player> {
+     public final void incrementVenturedThisTurn() {
+         venturedThisTurn++;
+     }
++    public final void setVenturedThisTurn(int value) {
++        venturedThisTurn = value;
++    }
+     public final void resetVenturedThisTurn() {
+         venturedThisTurn = 0;
+     }
+diff --git a/forge-game/src/main/java/forge/game/trigger/TriggerHandler.java b/forge-game/src/main/java/forge/game/trigger/TriggerHandler.java
+index 686a7cd7fb..0d822bd50b 100644
+--- a/forge-game/src/main/java/forge/game/trigger/TriggerHandler.java
++++ b/forge-game/src/main/java/forge/game/trigger/TriggerHandler.java
+@@ -59,6 +59,10 @@ public class TriggerHandler {
+         delayedTriggers.add(trig);
+     }
+ 
++    public final boolean hasDelayedTriggers() {
++        return !delayedTriggers.isEmpty() || !playerDefinedDelayedTriggers.isEmpty();
++    }
++
+     public final void clearDelayedTrigger() {
+         delayedTriggers.clear();
+     }

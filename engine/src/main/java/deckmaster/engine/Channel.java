@@ -158,7 +158,6 @@ final class Channel {
     void answerIf(long id, Object answer, String by, Double confidence) throws InterruptedException {
         Object budget = AITimeoutTracker.arm(System.nanoTime() + 2_500_000_000L, true);
         try {
-            DraftPreview validation = null;
             List<Integer> picks = answer == DEFER ? null : (List<Integer>) answer;
             synchronized (captureGate) {
                 synchronized (this) {
@@ -166,20 +165,9 @@ final class Channel {
                     if (picks != null) {
                         refuse(parked.decision().check(picks));
                         if (parked.preview() != null && parked.decision().ahead() == null) {
-                            validation = parked.preview().capture();
+                            refuse(SeededRandom.isolated(() -> parked.preview().problem(picks)));
                         }
                     }
-                    if (validation == null) {
-                        claim(by, confidence);
-                    }
-                }
-            }
-            if (validation != null) {
-                DraftPreview work = validation;
-                String problem = SeededRandom.isolated(() -> work.problem(picks));
-                synchronized (this) {
-                    require(id);
-                    refuse(problem);
                     claim(by, confidence);
                 }
             }
@@ -211,7 +199,7 @@ final class Channel {
     Map<String, Object> whatIf(long id, List<Integer> picks, long searchNanos, long forecastNanos) {
         Object budget = AITimeoutTracker.arm(System.nanoTime() + 2_500_000_000L, true);
         try {
-            DraftPreview work;
+            DraftPreview.Captured work;
             synchronized (captureGate) {
                 synchronized (this) {
                     Parked parked = require(id);

@@ -41,14 +41,17 @@ final class CombatDraft implements DraftPreview {
     private final Game game;
     private final IEntityMap identity;
     private final boolean forecastAllowed;
+    private final boolean boardMatches;
     private final Player viewer;
 
     CombatDraft(Combat live, Player defender, List<Edge> edges, Player viewer) {
-        this(live, defender, edges, viewer, true);
+        this(live, defender, edges, viewer, true, true);
     }
 
-    private CombatDraft(Combat live, Player defender, List<Edge> edges, Player viewer, boolean forecastAllowed) {
+    private CombatDraft(Combat live, Player defender, List<Edge> edges, Player viewer, boolean forecastAllowed,
+                        boolean boardMatches) {
         this.forecastAllowed = forecastAllowed;
+        this.boardMatches = boardMatches;
         this.live = live;
         this.defender = defender;
         this.edges = edges;
@@ -61,18 +64,23 @@ final class CombatDraft implements DraftPreview {
     }
 
     @Override
-    public DraftPreview capture() {
+    public Captured capture() {
         return SeededRandom.isolated(() -> {
             boolean publicBoard = game.getStack().isEmpty() && !game.getStack().hasSimultaneousStackEntries()
                     && !game.getCardsIn(ZoneType.Battlefield).anyMatch(Card::isFaceDown);
+            // The Ring's command card copies, but its player links and effects assigning declarations do not.
+            boolean supportedPlayers = game.getPlayers().stream().noneMatch(p ->
+                    p.getTheRing() != null || p.getRingBearer() != null || p.getNumRingTemptedYou() != 0
+                            || p.getDeclaresAttackers() != null || p.getDeclaresBlockers() != null);
             var view = viewer.getView();
             GameCopier copier = new GameCopier(game).publicOnly(card ->
                     card.getView().canBeShownTo(view) && card.getView().canFaceDownBeShownTo(view));
             Game copy = copier.makeCopy();
             var pairs = edges.stream().map(e -> new Edge(copier.find(e.card()), copier.find(e.to()))).toList();
             Player seat = defender == null ? null : copier.find(defender);
-            boolean matches = publicBoard && board(game).equals(board(copy));
-            return new CombatDraft(copy.getCombat(), seat, pairs, copier.find(viewer), matches);
+            boolean matches = supportedPlayers && !game.getTriggerHandler().hasDelayedTriggers()
+                    && board(game).equals(board(copy));
+            return new CombatDraft(copy.getCombat(), seat, pairs, copier.find(viewer), publicBoard && matches, matches)::inspect;
         });
     }
 
@@ -177,20 +185,23 @@ final class CombatDraft implements DraftPreview {
         }
         Combat scratch = new Combat(live, identity);
         issue = addDraft(scratch, picks);
-        if (issue == null) {
-            issue = validate(scratch);
-        }
-        if (issue == null && !costs(picks).isEmpty() && !finish(picks, false).declared()) {
-            return "Forge could not verify payment for this declaration.";
-        }
-        return issue;
+        // Scratch assignments reference the live cards and players. Forge pays costs when it
+        // processes the accepted declaration through its normal turn-based action.
+        return issue == null ? validate(scratch) : issue;
     }
 
-    @Override
-    public Map<String, Object> inspect(List<Integer> picks, long searchNanos, long forecastNanos) {
+    private Map<String, Object> inspect(List<Integer> picks, long searchNanos, long forecastNanos) {
         String issue = shape(picks);
         if (issue != null) {
             throw new IllegalArgumentException(issue);
+        }
+        if (!boardMatches) {
+            Set<Integer> selected = Set.copyOf(picks);
+            return Map.of("committable", false, "validationUnverified", true, "forecastUnavailable", true,
+                    "reason", "Forge will check this declaration on the live board.",
+                    "available", List.of(), "unverified", java.util.stream.IntStream.rangeClosed(1, edges.size())
+                            .filter(n -> !selected.contains(n)).boxed().toList(),
+                    "costs", List.of(), "limited", false);
         }
         Combat scratch = new Combat(live, identity);
         issue = addDraft(scratch, picks);

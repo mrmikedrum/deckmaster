@@ -14,6 +14,7 @@ import forge.game.event.GameEvent;
 import forge.game.event.GameEventAttackersDeclared;
 import forge.game.event.GameEventBlockersDeclared;
 import forge.game.event.GameEventCardChangeZone;
+import forge.game.event.GameEventSpellAbilityCast;
 import forge.game.phase.PhaseHandler;
 import forge.game.phase.PhaseType;
 import forge.game.player.Player;
@@ -42,6 +43,7 @@ final class CombatForecast {
     private boolean triedAttack;
     private boolean declared;
     private boolean hidden;
+    private boolean stacked;
 
     private CombatForecast(Game game, Player defender, List<CombatDraft.Edge> edges) {
         this.game = game;
@@ -134,7 +136,7 @@ final class CombatForecast {
             if (defender != null) {
                 ph.devResumeBlockers(defender);
             } else if (ahead) {
-                ph.devAdvanceToPhase(PhaseType.COMBAT_DECLARE_ATTACKERS, this::resolve);
+                ph.devAdvanceToPhaseBeforePriority(PhaseType.COMBAT_DECLARE_ATTACKERS, this::checkBoundary);
             } else {
                 game.getStack().freezeStack(null);
                 ph.devDeclareAttackers();
@@ -143,9 +145,7 @@ final class CombatForecast {
             if (!outcome) {
                 return new Result(declared, null);
             }
-            resolve();
-            ph.devAdvanceToPhase(PhaseType.COMBAT_DAMAGE, this::resolve);
-            resolve();
+            ph.devAdvanceToPhaseBeforePriority(PhaseType.COMBAT_DAMAGE, this::checkBoundary);
         } catch (Unavailable stop) {
             return new Result(declared, null);
         }
@@ -184,6 +184,9 @@ final class CombatForecast {
 
     @Subscribe
     public void observe(GameEvent event) {
+        if (event instanceof GameEventSpellAbilityCast) {
+            stacked = true;
+        }
         facts.observe(game, event);
         Combat combat = game.getCombat();
         if (event instanceof GameEventAttackersDeclared && defender == null) {
@@ -212,16 +215,18 @@ final class CombatForecast {
         }
     }
 
-    private void resolve() {
+    private void checkBoundary() {
         AITimeoutTracker.check();
-        // Even whether an optional ability can be chosen can expose a hand. Stop at the stack boundary.
-        if (hidden || !game.getStack().isEmpty() || game.getStack().hasSimultaneousStackEntries()) {
-            throw new Unavailable();
-        }
+        checkStack();
         if (!game.isGameOver()) {
             game.getAction().checkStateEffects(false, new HashSet<>());
+            game.getTriggerHandler().runWaitingTriggers();
         }
-        if (hidden || !game.getStack().isEmpty() || game.getStack().hasSimultaneousStackEntries()) {
+        checkStack();
+    }
+
+    private void checkStack() {
+        if (hidden || stacked || !game.getStack().isEmpty() || game.getStack().hasSimultaneousStackEntries()) {
             throw new Unavailable();
         }
     }

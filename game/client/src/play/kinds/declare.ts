@@ -48,13 +48,18 @@ function aim(x: Declare, cards: readonly CardId[], to: string | number, keep: re
   if (x.guarded) {
     const assigned = assignedOf(x.draft.sel, x.refs);
     const atTarget = optionsOf(x).filter((n) => x.refs[n - 1]?.to === to);
-    const move = drag ? atTarget.find((n) => {
-      const card = x.refs[n - 1]!.card;
-      return assigned.has(card) && cards.includes(card);
-    }) : undefined;
-    if (move !== undefined) {
-      const card = x.refs[move - 1]!.card;
-      const sel = [...x.draft.sel.filter((n) => x.refs[n - 1]?.card !== card), move];
+    const moving = drag ? cards.filter((card) => assigned.has(card)) : [];
+    if (moving.length) {
+      const moves = atTarget.filter((n) => moving.includes(x.refs[n - 1]!.card));
+      const alreadyThere = x.draft.sel.filter((n) => {
+        const ref = x.refs[n - 1]!;
+        return moving.includes(ref.card) && ref.to === to;
+      });
+      if (moves.length + alreadyThere.length !== moving.length) {
+        return { toast: "Forge hasn't offered that attack for every assigned creature." };
+      }
+      const moved = moves.map((n) => x.refs[n - 1]!.card);
+      const sel = [...x.draft.sel.filter((n) => !moved.includes(x.refs[n - 1]!.card)), ...moves];
       return { draft: { ...x.draft, sel } };
     }
     const options = atTarget.filter((n) => !assigned.has(x.refs[n - 1]!.card));

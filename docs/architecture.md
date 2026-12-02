@@ -364,6 +364,8 @@ Attacks, blocks, and the beginning-of-combat editor expose a preview on their pa
 The channel captures a disposable Forge copy under the same gate as table teardown. Validation and
 simulation run outside that gate with cooperative deadlines in the copier and Forge's validators.
 The channel checks the decision again before returning, and the bridge rechecks the browser's game generation.
+An answer checks the declaration in a scratch combat over the parked live cards and players under the same
+gate. Forge pays any costs in its live declaration step.
 
 Forge checks pairs and whole declarations. When the completion search reaches its budget, eligible
 pairs that still need a proof are offered as unverified. Declare checks the whole draft and preserves
@@ -372,10 +374,13 @@ is checked with the original pair removed. All attack uses the largest set Forge
 chosen defender, or asks the player to choose individually if the search could not prove it.
 
 The copy preserves cards Forge makes visible to the asking seat, including revealed library cards.
-It replaces other private cards with opaque placeholders and uses its own random sample. The
-forecast is withheld if any permanent's power, toughness, keywords, or types differ from the live
-board. Otherwise the copy runs the Forge declaration and damage steps without priority and stops
-before resolving queued abilities. A completed forecast reports damage, net life and poison change,
+It replaces other private cards with opaque placeholders and uses its own random sample. Forge copies
+completed dungeons, initiative, monarch, day/night, player counters, commander designations, and
+command-zone cards including emblems and the city's blessing. With the Ring, a delegated declaration,
+a pending delayed trigger, or a difference in any permanent's power, toughness, keywords, or types,
+the preview returns live Forge pairs as unverified and withholds the outcome.
+Otherwise the copy runs the declaration and damage steps up to each priority boundary and withholds
+the forecast if an ability is queued. A completed forecast reports damage, net life and poison change,
 and the combatants' death and final zone. The table and battle focus share the result.
 
 ## Tables: agents playing with people
@@ -508,6 +513,7 @@ engine to them. The rules:
   `allAttack` maps an addition to the largest draft verified for its defender. If the projection
   times out while checking a taxed draft, `paymentUnverified` lets the editor submit it for the
   final payment check with `committable` still false.
+  When the copy cannot verify the position, `validationUnverified` likewise permits the live check.
   An optional `outcome` has `ifUnblocked`, `players` (damage and signed life/poison deltas),
   `creatures` (id, died, final zone), individual `damage` and `assumptions`.
   The browser debounces edits by 60 ms and drops stale replies. The engine caches up to 32 completed drafts per stop.
