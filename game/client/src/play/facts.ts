@@ -1,9 +1,10 @@
 // The table as play needs it, as plain data: what a TableModel says that a prompt, a mark or a tap reads, with the
 // model's readings (threat, the sweep) computed once per snapshot. Kept in play's state, so the state stays
 // JSON-serialisable while the model (maps, functions) does not.
-import type { CardId } from "../protocol";
+import type { CardId, Decision } from "../protocol";
+import { cardCopyKeys, contentHash } from "../protocol";
 import type { Attack, SeatId, StackItem, TableModel, Zone } from "../model";
-import { asides, cardState, isCreatureSweep, threatens, topOf } from "../model";
+import { asides, isCreatureSweep, threatens, topOf } from "../model";
 
 export interface CardFact {
   /** The card's identity (same-named cards are the same card): "Face-down" face down. */
@@ -14,9 +15,6 @@ export interface CardFact {
   readonly owner: SeatId;
   readonly controller: SeatId;
   readonly tapped: boolean;
-  /** All the client knows of it but its identity, what is attached to it included, deeply (`cardState`): two cards with
-   *  the same `state` are interchangeable. */
-  readonly state: string;
   /** What sets it apart from others of its name, in words (model `asides`): "tapped", "owned by Atraxa", "with Rancor". */
   readonly asides: readonly string[];
   readonly commander: boolean;
@@ -50,6 +48,7 @@ export interface Facts {
   readonly over: boolean;
   readonly seats: readonly { readonly id: SeatId; readonly name: string; readonly out: boolean }[];
   readonly cards: Readonly<Record<number, CardFact>>;
+  readonly copyKeys: TableModel["copyKeys"];
   /** My hand, in the engine's order. */
   readonly hand: readonly CardId[];
   /** My commander, wherever it is. */
@@ -69,7 +68,7 @@ export interface Facts {
   readonly floating: string;
 }
 
-export function factsOf(m: TableModel): Facts {
+export function factsOf(m: TableModel, decision: Decision | null): Facts {
   const me = m.viewer.perspective;
   const cards: Record<number, CardFact> = {};
   for (const c of m.cards.values()) {
@@ -80,7 +79,6 @@ export function factsOf(m: TableModel): Facts {
       owner: c.owner,
       controller: c.controller,
       tapped: c.tapped,
-      state: cardState(m, c),
       asides: asides(m, c),
       commander: c.commander,
       attachedTo: c.attachedTo ?? null,
@@ -118,6 +116,7 @@ export function factsOf(m: TableModel): Facts {
     over: m.over,
     seats: m.seats.map((s) => ({ id: s.id, name: s.name as string, out: s.out })),
     cards,
+    copyKeys: decision === m.decision || contentHash(JSON.stringify(decision)) === m.decisionRev ? m.copyKeys : cardCopyKeys(m.view, decision),
     hand: m.zone(me, "hand"),
     stack: m.stack.map((s) => ({
       ...s,

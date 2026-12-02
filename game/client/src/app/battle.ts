@@ -136,7 +136,7 @@ export function battleViewOf(
     // (a card the model no longer has, a token that left: as it was last seen, gone)
     if (!c) {
       const was = memory.seen.get(id);
-      return was ? { ...was, mark: null, fallen: true, gone: was.gone ?? "away" } : null;
+      return was ? { ...was, copyKey: String(id), mark: null, fallen: true, gone: was.gone ?? "away" } : null;
     }
     const { power, toughness } = c;
     const { basePower, baseToughness } = c.face;
@@ -145,6 +145,7 @@ export function battleViewOf(
       target: targets.has(id),
       gone: c.zone === "battlefield" ? null : c.zone,
       id,
+      copyKey: model.copyKeys[id] ?? String(id),
       copy: c.token || c.copy,
       creature: /Creature/.test(c.face.type),
       importance: importance.get(id) ?? memory.seen.get(id)?.importance ?? 0,

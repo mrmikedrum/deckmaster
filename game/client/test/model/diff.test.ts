@@ -36,9 +36,11 @@ describe("S1: an opponent's removal on one of my 5 identical tokens, countered",
   const b = tableOf({ ...base, seats: { You: { battlefield: tokens } }, stack: [bladeItem, counterItem], log: log2 });
   const c = tableOf({ ...base, seats: { You: { battlefield: tokens, graveyard: [counter] }, Atraxa: { graveyard: [blade] } }, stack: [], log: log3 });
 
-  it("the five tokens are one pile to the eye", () => {
+  it("the token the removal targets is distinct from the other four", () => {
     const pile = boardOf(a, "You" as never).cards;
-    expect(new Set(pile.map((x) => x.sig)).size).toBe(1);
+    const target = bladeItem.targets[0];
+    expect(new Set(pile.filter((x) => x.id !== target).map((x) => x.sig)).size).toBe(1);
+    expect(pile.find((x) => x.id === target)?.sig).not.toBe(pile.find((x) => x.id !== target)?.sig);
   });
 
   it("my counterspell goes on the stack: one cast moment, ordered by the log", () => {

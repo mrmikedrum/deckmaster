@@ -48,4 +48,5 @@ export type { Answer, AnswerRequest } from "./answer";
 export { CLIENT_LOG_LIMITS } from "./clientlog";
 export type { ClientLogEntry, ClientLogRequest } from "./clientlog";
 export type { AnswerOutcome, AnswerToken, CommitId, Continuity, Stamp, StopId } from "./client";
-export { viewCardRelations } from "./card-relations";
+export { cardCopyKeys } from "./card-identity";
+export { contentHash } from "./content-hash";

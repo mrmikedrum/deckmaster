@@ -583,13 +583,14 @@ function snapshot(s: AppState, m: Extract<TransportEvent, { t: "snapshot" }>): S
   // The commanders it last saw carry on within a game (a new game or a restart has no model here).
   const known = prev && prev.gen === (snap.gen ?? 0) ? prev.commanders : undefined;
   const next: TableModel | null = viewer ? modelOf(snap, tx.s.catalog, viewer, known) : null;
-  const model = next && prev && next.rev === prev.rev && next.gen === prev.gen ? prev : next;
+  const sameView = next && prev && next.rev === prev.rev && next.gen === prev.gen;
+  const model = sameView && next.decisionRev === prev.decisionRev ? prev : next;
   const stale = snap.build !== null && snap.build !== s.session.clientBuild;
   const cut = CUTS.has(continuity);
   let changes = tx.s.changes;
   let recaps: readonly Recap[] = [];
   let story = tx.s.narrative;
-  if (model && model !== prev) {
+  if (model && !sameView) {
     const q = queued(changes, prev, model, cut);
     ({ changes, recaps } = q);
     story = narrative.narrate(story, q.set, model); // its notices wait for the scene to play the set

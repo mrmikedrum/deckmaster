@@ -5,7 +5,7 @@
 // Acts are stamped here, with what the player saw as they acted. A control pressed with a pointer answers the control,
 // option and stop it was pressed on: its act carries the stop and commit drawn at pointer-down, and if by the release
 // the control under the pointer is another one (its button or option changed, or Preact reused the element for a new
-// stop) the press sends nothing. A control activated from the keyboard (Enter or Space: a click with no pointer) acts on
+// stop) most controls send nothing. Set prints dispatch the original member for play to validate. A control activated from the keyboard (Enter or Space: a click with no pointer) acts on
 // the stop drawn now. A hand gesture's act carries the stop and commit drawn when it was pressed, so a card held through
 // a new decision is let go under the old one and play drops it. A release says whether it was let go over the table:
 // on screen and outside the hand's and the prompt's reserves. They leave through `ports.emit`; the chrome never calls play or the
@@ -27,7 +27,7 @@ import { Hand } from "./hand";
 import { HandPrints } from "./frame/prints";
 import { Inspector } from "./inspector";
 import { LogSheet, LogStrip, LossSheet } from "./log";
-import { CardSet, Chips, GameButton, HandList, Menu, Mulligan, SheetMarks, SiftBar } from "./layers";
+import { CardSet, Chips, GameButton, HandList, Menu, Mulligan, SheetMarks, SiftBar, setPrintTap } from "./layers";
 import { Plates, SeatFocus } from "./plates";
 import { CombatFable, dragCombatPrint, plateSpots } from "./battle";
 import type { PlateSpots } from "./battle";
@@ -113,7 +113,7 @@ function zOf(modals: readonly ChromeLayer[], layer: ChromeLayer, held = false): 
 
 /** What a control answers as drawn now: its button or option (or its name, for the stepper and the stud). */
 const controlKey = (el: HTMLElement): string =>
-  [el.tagName, el.dataset["button"] ?? "", el.dataset["option"] ?? "", el.getAttribute("aria-label") ?? ""].join("|");
+  [el.tagName, el.dataset["button"] ?? "", el.dataset["option"] ?? "", el.dataset["setMember"] ?? "", el.dataset["setChooser"] ?? "", el.getAttribute("aria-label") ?? ""].join("|");
 
 /** A pointer press on a control, as drawn when it went down. */
 interface ControlPress {
@@ -121,6 +121,7 @@ interface ControlPress {
   readonly key: string;
   readonly commit: number;
   readonly stop: ChromeView["controls"]["stop"];
+  readonly print?: { readonly act: Act; readonly x: number; readonly y: number };
 }
 
 function pickCard(host: HTMLElement): (target: EventTarget | null) => CardId | null {
@@ -223,13 +224,32 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
   const presses = new Map<number, ControlPress>();
   const onControlDown = (e: PointerEvent): void => {
     const el = controlOf(e.target);
-    control = el ? { el, key: controlKey(el), commit: drawn.commit, stop: drawn.stop } : null;
+    const member = el?.dataset["setMember"];
+    const chooser = el?.dataset["setChooser"];
+    const print = member === undefined || e.button !== 0 ? undefined : {
+      act: setPrintTap(chooser === undefined ? null : Number(chooser), Number(member) as CardId),
+      x: e.clientX,
+      y: e.clientY,
+    };
+    control = el ? { el, key: controlKey(el), commit: drawn.commit, stop: drawn.stop, ...(print && { print }) } : null;
     if (control) presses.set(e.pointerId, control);
     else presses.delete(e.pointerId);
   };
   const onControlCancel = (e: PointerEvent): void => {
     control = null;
     presses.delete(e.pointerId);
+  };
+  const onPrintUp = (e: PointerEvent): void => {
+    const p = presses.get(e.pointerId);
+    if (!p?.print) return;
+    presses.delete(e.pointerId);
+    // A stationary release can belong to a print the next commit removed or redrew.
+    // The app owns stale-choice feedback, so send the card and chooser seen at press.
+    if (controlOf(e.target) !== p.el) {
+      if (p.el.isConnected && p.stop === drawn.stop && p.key === controlKey(p.el)) return;
+      if (Math.hypot(e.clientX - p.print.x, e.clientY - p.print.y) > 10) return;
+    }
+    stamped(p.commit, p.stop, originOf(p.el))(p.print.act, now());
   };
   const onClickStart = (e: MouseEvent): void => {
     clicking = { pointer: e.detail > 0, el: controlOf(e.target) };
@@ -239,7 +259,8 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
     clicking = null;
   };
   layer.addEventListener("pointerdown", onControlDown, true);
-  layer.addEventListener("pointercancel", onControlCancel, true);
+  doc.addEventListener("pointercancel", onControlCancel, true);
+  doc.addEventListener("pointerup", onPrintUp, true);
   layer.addEventListener("click", onClickStart, true);
   layer.addEventListener("click", onClickEnd);
   /** A control's act or order: under what was pressed, for a pointer; under what is drawn now, for the keyboard. */
@@ -253,6 +274,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
     }
     const c = clicking;
     if (!c?.pointer) return stamped(drawn.commit, drawn.stop, originOf(doc.activeElement))(what, now());
+    if (c.el?.dataset["setMember"] !== undefined) return; // the pointer release already dispatched it
     const p = control;
     if (!p || !c.el || p.el !== c.el || p.key !== controlKey(c.el) || p.stop !== drawn.stop) return; // changed since pointer-down
     stamped(p.commit, p.stop, originOf(p.el))(what, now());
@@ -536,7 +558,8 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
       binding.dispose();
       handHost.removeEventListener("pointerdown", wakeOnPress, true);
       layer.removeEventListener("pointerdown", onControlDown, true);
-      layer.removeEventListener("pointercancel", onControlCancel, true);
+      doc.removeEventListener("pointercancel", onControlCancel, true);
+      doc.removeEventListener("pointerup", onPrintUp, true);
       layer.removeEventListener("click", onClickStart, true);
       layer.removeEventListener("click", onClickEnd);
       render(null, handHost);

@@ -215,7 +215,7 @@ function Picked({ cards, max, zone, more, diceImage }: { cards: readonly PickedC
   const rest = cards.length - max;
   const shown = cards.slice(0, rest > 0 ? max - 1 : max);
   const top = cards[shown.length];
-  const copies = !!top?.image && cards.every((c) => c.name === top.name && c.image === top.image);
+  const copies = top?.copyKey !== undefined && cards.every((c) => c.copyKey === top.copyKey);
   return (
     <div class="l-picked">
       {shown.map((c, i) => (

@@ -344,7 +344,7 @@ describe("the battle focus's layout", () => {
   });
 
   it("identical unblocked tokens share a face and a count once the fight is crowded, and all of it fits one screen", () => {
-    const token = { copy: true, name: "Beast", stats: "4/4", power: 4 };
+    const token = { copy: true, copyKey: "beasts", name: "Beast", stats: "4/4", power: 4 };
     const v = view("Marath", [
       front("You", [
         ...Array.from({ length: 4 }, () => pair(1, token)),

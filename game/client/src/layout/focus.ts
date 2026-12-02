@@ -3,7 +3,6 @@
 // Both are arranged from the committed plan and the model, so a sheet's page never replans the table (the first one opened changes the chrome's mode, which does, moving nothing); the stack as the
 // focus is the plan's own `stackUp`. Pure.
 import type { TableModel } from "../model";
-import { cardSetState } from "../model";
 import { arrCardOf } from "./arrange/card";
 import type { ArrCard, CardPlace } from "./arrange/contract";
 import { pileUnits, spreadUnits } from "./arrange/policies/sheet";
@@ -136,9 +135,9 @@ function make(model: TableModel, plan: TablePlan, focus: SheetFocus, page: numbe
   const card = (id: CardId, zone: boolean): ArrCard | null => {
     const source = model.cards.get(id);
     if (!source) return null;
-    const c = arrCardOf(source);
+    const c = arrCardOf(source, plan.decision.copyKeys?.[id] ?? model.copyKeys[id]);
     if (focus.kind === "spread") return c;
-    return { ...c, tapped: !zone && c.tapped, lookKey: JSON.stringify([cardSetState(model, source), damage.get(id) ?? 0]) };
+    return { ...c, tapped: !zone && c.tapped };
   };
   let seat: SeatId | null, zone: PileCards["zone"] = null, id: string, units;
   if (focus.kind === "pile") {
@@ -150,7 +149,6 @@ function make(model: TableModel, plan: TablePlan, focus: SheetFocus, page: numbe
       ...ctx,
       offered: plan.decision.pileOffered ?? ctx.offered,
       ordered: pc.zone !== null,
-      ...(plan.decision.copyKeys ? { copyKeys: plan.decision.copyKeys } : {}),
       ...(plan.decision.pileSelected ? { selected: plan.decision.pileSelected } : {}),
     });
   } else {

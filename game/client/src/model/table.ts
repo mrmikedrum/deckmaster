@@ -2,13 +2,12 @@
 // its zones and attachments indexed once, and the one thing it remembers: each seat's commanders as last seen. Ported from live.js `apply` (the view -> GAME transform), without its positional seat
 // ids: a seat is its name, and seats come from the bridge's `pilots` so a player who has lost keeps their place.
 import type { CardId, LogEntry, PlayerName, Snapshot, StackId, View } from "../protocol";
-import { viewCardRelations } from "../protocol";
+import { cardCopyKeys, contentHash } from "../protocol";
 import type { CardCatalog } from "./catalog";
 import { cardOf } from "./card";
 import type { Card } from "./card";
 import { seatId } from "./ids";
 import type { Phase, SeatId, Target, Zone } from "./ids";
-import { hash } from "./rev";
 
 /** Who is looking: three separate facts. */
 export interface Viewer {
@@ -103,8 +102,10 @@ export interface TableModel {
   readonly over: boolean;
   /** Every visible card, any zone. */
   readonly cards: ReadonlyMap<CardId, Card>;
-  readonly cardViews: ReadonlyMap<CardId, Parameters<typeof cardOf>[0]>;
-  readonly cardRelations: ReadonlyMap<CardId, readonly string[]>;
+  readonly view: View;
+  readonly decision: Snapshot["decision"];
+  readonly decisionRev: string;
+  readonly copyKeys: Readonly<Record<number, string>>;
   /** Bottom first (the wire sends the top first). */
   readonly stack: readonly StackItem[];
   readonly combat: Combat | null;
@@ -159,7 +160,7 @@ function playerState(players: View["players"]): string {
     ...p,
     battlefield: [...p.battlefield].sort((a, b) => a.id - b.id),
   }));
-  return hash(JSON.stringify(ordered, (key, value: unknown) => {
+  return contentHash(JSON.stringify(ordered, (key, value: unknown) => {
     // The quoted casting cost can depend on the decision being shown.
     if (key === "castCost") return undefined;
     if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
@@ -182,12 +183,10 @@ export function modelOf(
   if (!view) return null;
   const perspective = viewer.perspective;
   const cards = new Map<CardId, Card>();
-  const cardViews = new Map<CardId, Parameters<typeof cardOf>[0]>();
   const zones = new Map<string, CardId[]>();
   const put = (seat: SeatId, zone: Zone, c: Parameters<typeof cardOf>[0]) => {
     if (cards.has(c.id)) return; // a card the engine lists twice is drawn once, where it was first listed
     cards.set(c.id, cardOf(c, zone, catalog, perspective));
-    cardViews.set(c.id, c);
     const k = zoneKey(seat, zone);
     const list = zones.get(k);
     if (list) list.push(c.id);
@@ -286,14 +285,16 @@ export function modelOf(
     log: view.log,
     commanders: [...commanders].map(([seat, list]) => [seat, list.map((c) => c.id)]),
   };
-  const cardRelations = viewCardRelations(view);
+  let copies: TableModel["copyKeys"] | undefined;
   return {
     ...content,
-    rev: hash(JSON.stringify([content, [...cardViews.values()], [...cardRelations]])),
+    rev: contentHash(JSON.stringify([content, view])),
     seats,
     cards,
-    cardViews,
-    cardRelations,
+    view,
+    decision: snap.decision,
+    decisionRev: contentHash(JSON.stringify(snap.decision)),
+    get copyKeys() { return (copies ??= cardCopyKeys(view, snap.decision)); },
     seat: (id) => bySeat.get(id),
     zone: (seat, zone) => zones.get(zoneKey(seat, zone)) ?? NONE,
     attachments: (card) => attached.get(card) ?? NONE,

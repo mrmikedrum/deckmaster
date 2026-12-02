@@ -33,6 +33,10 @@ const decisionKeyText = v.pipe(v.string(), v.brand("DecisionKey"));
 const decisionId = v.pipe(v.number(), v.integer(), v.minValue(1), v.brand("DecisionId"));
 /** A card or a player: targets, defenders. Numbers are card ids, strings player names. */
 const cardOrPlayer = v.union([cardId, playerName]);
+// The identity comparison follows these schema types, so an id-looking count or
+// a player's name never becomes a card reference.
+const cardIdKey = v.pipe(v.string(), v.regex(/^-?\d+$/), v.brand("CardIdKey"));
+const sequence = <T extends v.GenericSchema>(item: T) => v.pipe(v.array(item), v.metadata({ ordered: true }));
 const counts = v.optional(v.record(v.string(), count), () => ({}));
 
 // ---- The view ----------------------------------------------------------------------------------------------------
@@ -90,7 +94,7 @@ export const PlayerSchema = v.object({
   graveyard: cards,
   exile: cards,
   /** Commander damage taken, keyed by the commander's card id as a string. */
-  commanderDamage: counts,
+  commanderDamage: v.optional(v.record(cardIdKey, count), () => ({})),
 });
 
 export const StackItemSchema = v.object({
@@ -170,12 +174,12 @@ export const ViewSchema = v.object({
   /** The viewer. After the viewer loses, `players` no longer lists them. */
   me: playerName,
   /** Turn order from the viewer while they are in the game. Players who have lost are gone. */
-  players: v.array(PlayerSchema),
+  players: sequence(PlayerSchema),
   /** Top of the stack first. */
-  stack: v.array(StackItemSchema),
+  stack: sequence(StackItemSchema),
   combat: v.nullish(CombatSchema, null),
   /** The last entries of Forge's game log (up to 60), oldest first. */
-  log: v.optional(v.array(LogEntrySchema), () => []),
+  log: v.optional(sequence(LogEntrySchema), () => []),
   over: flag,
 });
 
@@ -325,6 +329,12 @@ const KINDS = {
   attack: AttackSchema,
   block: BlockSchema,
 } as const;
+
+/** The wire object beneath a decision's checks and defaulting transforms. */
+export const decisionShape = (kind: string) => {
+  if (!Object.hasOwn(KINDS, kind)) return undefined;
+  return KINDS[kind as keyof typeof KINDS].pipe[0] as { readonly entries: { readonly refs?: v.GenericSchema } };
+};
 
 export type KnownKind = keyof typeof KINDS;
 export const KNOWN_KINDS = Object.keys(KINDS) as readonly KnownKind[];

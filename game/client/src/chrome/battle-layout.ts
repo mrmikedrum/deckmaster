@@ -126,10 +126,10 @@ interface Grp {
   readonly walker: CombatFighter | null;
 }
 
-const twin = (a: CombatFighter): string => JSON.stringify([a.name, a.image, a.stats, a.statInk, a.keywords, a.tapped]);
+const copyKey = (a: CombatFighter): string => a.copyKey ?? String(a.id);
 
 export const pileCopies = (cards: readonly CombatFighter[]): boolean =>
-  cards.length > 1 && cards.every((c) => twin(c) === twin(cards[0]!) && c.damage === cards[0]!.damage && c.gone === cards[0]!.gone);
+  cards.length > 1 && cards.every((c) => copyKey(c) === copyKey(cards[0]!));
 
 /** Identical unblocked copies share a face and count. Distinct assignments keep their own columns. */
 function columnsOf(front: CombatFront, resolved: boolean): Col[] {
@@ -138,7 +138,7 @@ function columnsOf(front: CombatFront, resolved: boolean): Col[] {
   for (const pair of front.pairings) {
     const a = pair.attacker;
     const plain = !resolved && !pair.blocked && a.copy && !a.damage && !a.fallen;
-    const key = plain ? twin(a) + (a.mark ?? "") : null;
+    const key = plain ? copyKey(a) + (a.mark ?? "") : null;
     const at = key === null ? undefined : twins.get(key);
     const power = a.gone ? 0 : Math.max(0, a.power ?? 0);
     if (at !== undefined) {
@@ -396,7 +396,7 @@ function row(fighters: readonly CombatFighter[]): CopyGroup[] {
   const out: CopyGroup[] = [];
   const twins = new Map<string, CopyGroup>();
   for (const fighter of fighters) {
-    const key = fighter.copy ? twin(fighter) + (fighter.mark ?? "") : null;
+    const key = fighter.copy ? copyKey(fighter) + (fighter.mark ?? "") : null;
     const group = key === null ? undefined : twins.get(key);
     if (group) group.copies.push(fighter);
     else {

@@ -57,14 +57,15 @@ describe("moments: light, in place", () => {
     const p = swords(1089);
     expect(unitWith(p, "You", 1089).light).toBe("forward");
     expect(unitsOf(p, "You").filter((u) => u.light).map((u) => u.id)).toEqual([unitWith(p, "You", 1089).id]);
-    // aimed at a Beast under the top of Marath's stack of Beasts, where no place is free: it stays in its stack, which
-    // is lit and cued; nothing that stands sits down for it
+    // The targeted Beast is the only one the stack singles out. Its old copies still have one representation.
     const beasts = unitWith(before, "Marath", 1066), id = beasts.members.at(-1)!;
     const q = swords(id);
     const lit = unitWith(q, "Marath", id);
-    expect(lit.id).toBe(beasts.id);
-    expect([lit.light, lit.cue]).toEqual(["forward", "act"]);
-    for (const u of unitsOf(before, "Marath")) expect(unitsOf(q, "Marath").find((v) => v.id === u.id)?.members, u.id).toEqual(u.members);
+    expect(lit.members).toEqual([id]);
+    expect(lit.light).toBe("forward");
+    const copies = beasts.members.filter((member) => member !== id);
+    expect(copies.length).toBeGreaterThan(1);
+    expect(unitWith(q, "Marath", copies[0]!).members).toEqual(copies);
   });
 
   it("no moment moves anything: every unit keeps its members and place", () => {

@@ -27,7 +27,6 @@ export interface SheetUnit {
 export interface SheetCtx {
   readonly offered: ReadonlySet<CardId>;
   readonly choosing: boolean;
-  readonly copyKeys?: ReadonlyMap<CardId, string>;
   readonly selected?: ReadonlySet<CardId>;
   readonly ordered?: boolean;
 }
@@ -64,7 +63,7 @@ export function spreadUnits(cards: readonly ArrCard[], rank: (id: CardId) => num
     const stacks = new Map<string, CardId[]>();
     for (const id of hosts) {
       const c = by.get(id)!, alone = dressing.has(id) || (ctx.choosing && ctx.offered.has(id));
-      const key = `${c.lookKey}|${c.tapped}`;
+      const key = c.lookKey;
       const same = alone ? undefined : stacks.get(key);
       if (same) {
         same.push(id);
@@ -90,9 +89,8 @@ export function pileUnits(cards: readonly ArrCard[], ctx: SheetCtx): SheetUnit[]
   let previousKey = "";
   for (const c of cards) {
     const offered = ctx.offered.has(c.id);
-    const choice = offered ? (ctx.copyKeys?.get(c.id) ?? (ctx.choosing ? c.id : "")) : "";
     const selected = ctx.selected?.has(c.id) ?? false;
-    const key = JSON.stringify([c.lookKey, c.owner, c.controller, c.attachedTo, c.tapped, offered, choice, selected]);
+    const key = JSON.stringify([c.lookKey, offered, selected]);
     const ids = ctx.ordered && previousKey !== key ? undefined : stacks.get(key);
     previousKey = key;
     if (ids) {

@@ -266,8 +266,8 @@ export function SiftBar({ view, send }: { view: SiftView; send: Send }): JSX.Ele
   );
 }
 
-export function setPrintTap(view: SiftView, member: CardId): Extract<Act, { a: "tap" }> {
-  return { a: "tap", on: view.chooser === null ? { card: member } : { card: member, chooser: view.chooser } };
+export function setPrintTap(chooser: number | null, member: CardId): Extract<Act, { a: "tap" }> {
+  return { a: "tap", on: chooser === null ? { card: member } : { card: member, chooser } };
 }
 
 export function CardSet({ view, send, diceImage, boardCard }: { view: SiftView; send: Send; diceImage: ChromePorts["diceImage"]; boardCard: ChromePorts["boardCard"] }): JSX.Element {
@@ -281,8 +281,8 @@ export function CardSet({ view, send, diceImage, boardCard }: { view: SiftView; 
             {tapped ? <span class="tap-badge" aria-hidden="true">↷</span> : null}
             {count > 1 ? <span class={die ? "copy-die" : "copy-count"} aria-hidden="true">{die ? <img src={die} alt="" /> : `×${count}`}</span> : null}
             {damage ? <span class="hit"><b aria-label={`${damage} combat damage`}>{damage}</b></span> : null}
-            <button type="button" class="set-tap" data-set-card={card.id} data-fk={`sift:card:${card.id}`}
-              aria-label={label} onClick={() => send(setPrintTap(view, member))} />
+            <button type="button" class="set-tap" data-set-card={card.id} data-set-member={member} data-set-chooser={view.chooser ?? undefined} data-fk={`sift:card:${card.id}`}
+              aria-label={label} onClick={() => send(setPrintTap(view.chooser, member))} />
           </CardPrint>
         );
       })}

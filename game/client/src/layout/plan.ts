@@ -165,7 +165,7 @@ export interface TablePlan {
     readonly declaring?: boolean;
     /** The whole decision, including options on other leaves. */
     readonly pileOffered?: ReadonlySet<CardId>;
-    readonly copyKeys?: ReadonlyMap<CardId, string>;
+    readonly copyKeys?: Readonly<Record<number, string>>;
     readonly pileSelected?: ReadonlySet<CardId>;
   };
 }

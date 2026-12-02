@@ -146,7 +146,7 @@ function onSnapshot(s: S, e: Extract<Event, { t: "snapshot" }>): Out {
     effects.push(...cancelAuto(cur));
     cur = reset(cur);
   }
-  const facts = factsOf(e.model), d = e.decision, prev = cur.decision;
+  const facts = factsOf(e.model, e.decision), d = e.decision, prev = cur.decision;
   const fresh =
     !cur.facts ||
     e.continuity === "rewind" ||

@@ -82,22 +82,6 @@ export const typeWord = (c: Card): string =>
 /** The old `c.card`: what makes two cards the same card (mixed piles, wells). */
 export const cardKey = (c: Card): string => c.name;
 
-/** live.js `conv`'s counters, as common.js `groupKey` stringified them: loyalty folded in as LOYALTY. */
-function lookCounters(c: Card): Record<string, number> {
-  const out: Record<string, number> = { ...c.counters };
-  if (c.loyalty !== null) out["LOYALTY"] = c.loyalty;
-  return out;
-}
-
-/**
- * common.js `groupKey`: cards identical to the eye (same card, copy-of, tapped, face down, summoning sick, counters,
- * power and toughness). `transformed` and `goaded` are empty, as in the live client.
- */
-export const sig = (c: Card): string =>
-  [c.name, c.copy ? c.name : "", "", c.tapped, c.faceDown, c.sick, "", JSON.stringify(lookCounters(c)), c.power ?? "", c.toughness ?? ""].join(
-    "|",
-  );
-
 /**
  * What sets a card apart from others of its name, in words, for a name a list or a screen reader gives it: tapped, a
  * token, a commander, whose it is when another player controls it, its counters, power and toughness changed, and what

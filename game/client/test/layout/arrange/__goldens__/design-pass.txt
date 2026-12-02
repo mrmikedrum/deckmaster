@@ -48,7 +48,7 @@ policy ready-tapped · row 0 stand (quarter) v0.8 4 places · row 1 stand (notch
   ready  1.0.1 u0.9 card    Chrome Host Seedshark          stand 
   ready  1.0.3 u2.6 card    Thopter                        stand 
   rest   0.0.0 u-1.8 fan     Thopter                        lie notch fan 3 · 1 power
-  works  0.0.1 u-0.1 fan     Incubator                      lie fan 3 · 0 power
+  works  0.0.1 u-0.1 fan     Incubator                      lie notch fan 3 · 0 power
   lands  0.0.2 u1.8 stack   Island                         lie well 9 lands 8 open · die 12
   seat {"creatures":9,"power":21,"flyingPower":0,"keywords":[],"lands":9,"open":8,"works":3}
 

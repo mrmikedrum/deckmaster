@@ -108,6 +108,7 @@ export interface PlateTally {
 }
 
 export interface CombatFighter {
+  readonly copyKey?: string;
   readonly copy: boolean;
   readonly creature: boolean;
   readonly importance: number;
@@ -192,6 +193,7 @@ export interface BattleView {
 }
 
 export interface PickedCard {
+  readonly copyKey?: string;
   readonly id: CardId | null;
   readonly name: string;
   readonly image: string | null;

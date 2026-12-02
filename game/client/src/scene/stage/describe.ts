@@ -10,7 +10,6 @@ import type { Card, SeatId, TableModel } from "../../model";
 import type { CardId } from "../../protocol";
 import { combatLanes, designUnit, engineCombat, mergeCombat, sheetOf } from "../../layout";
 import type { SheetFocus, TablePlan, Unit } from "../../layout";
-import { arrCardOf } from "../../layout/arrange";
 import type { BoardCues, Mark } from "../../play";
 import { canonical, faceKey, materials, shortName } from "../../theme";
 import type { FaceSpec } from "../../theme";
@@ -548,7 +547,7 @@ function copiesOf(model: TableModel, u: Unit, small = false): { copies: { face: 
   const cs = u.members.map((id) => model.cards.get(id)).filter((c): c is Card => !!c);
   const n = cs.length, k = Math.max(1, Math.min(n, u.kind === "well" ? PILE_COPIES.well : PILE_COPIES.pile));
   const tapped = cs.filter((c) => c.tapped), t = tapped.length, kt = tappedCopies(k, n, t);
-  const keys = new Map(u.mixed ? cs.map((c) => [c.id, arrCardOf(c).lookKey]) : []);
+  const keys = new Map(cs.map((c) => [c.id, model.copyKeys[c.id] ?? String(c.id)]));
   const mixed = u.kind === "summary" || new Set(keys.values()).size > 1;
   // Put distinct faces first so the exposed edges belong to the cards the pile actually holds.
   const distinct = (cards: Card[]): Card[] => {

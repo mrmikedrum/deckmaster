@@ -42,40 +42,10 @@ export function meaningful(r: Reaction | null, draft: Draft): boolean {
 
 const refsOf = (d: Decision): readonly Record<string, unknown>[] => ("refs" in d && Array.isArray(d.refs) ? (d.refs as readonly Record<string, unknown>[]) : []);
 
-function optionOf(d: Decision, ref: Record<string, unknown>, i: number, id: CardId, own: RegExp): string {
-  const shape = Object.entries(ref).map(([k, v]) => [k, v === id ? "*" : v]);
-  return JSON.stringify([shape, (d.options[i] ?? "").replace(own, "*"), (d.details?.[i] ?? "").replace(own, "*")]);
-}
-
-/** A card's state, ordered options and, for a set print, drafted options, with its own id removed. */
-export function standing(d: Decision, f: Facts, id: CardId, sel: readonly number[] = []): string {
-  const c = f.cards[id];
-  const own = new RegExp(`\\b${id}\\b`, "g");
-  const refs = refsOf(d);
-  const opts = refs.flatMap((ref, i) => {
-    if (!ref || !Object.values(ref).includes(id)) return [];
-    return [optionOf(d, ref, i, id, own)];
-  });
-  const preview = d.kind === "play" ? d.ahead?.refs : undefined;
-  const attack = preview?.flatMap(({ card, to, defending }) =>
-    card === id || to === id ? [JSON.stringify([card === id ? "*" : card, to === id ? "*" : to, defending])] : [],
-  );
-  const picks = attackRefs(d);
-  const chosen = sel.flatMap((o) => {
-    if (picks) {
-      const ref = picks[o - 1];
-      return ref && (ref.card === id || ref.to === id) ? [JSON.stringify([ref.card === id ? "*" : ref.card, ref.to === id ? "*" : ref.to, ref.defending])] : [];
-    }
-    const ref = refs[o - 1];
-    return ref && Object.values(ref).includes(id) ? [optionOf(d, ref, o - 1, id, own)] : [];
-  });
-  return JSON.stringify([c?.name ?? id, c?.state ?? "", opts, attack, chosen]);
-}
-
-/** A reaction with each of `ids` as the card it is (`standing`) and each option as what it does: twins read the same. */
+/** A reaction with each of `ids` as its interchangeable representative and each option as what it does: twins read the same. */
 function canonical(r: Reaction | null, d: Decision, f: Facts, ids: readonly CardId[]): string {
   if (!r) return "null";
-  const card = (v: unknown): unknown => (typeof v === "number" && ids.includes(v as CardId) ? standing(d, f, v as CardId) : v);
+  const card = (v: unknown): unknown => (typeof v === "number" && ids.includes(v as CardId) ? f.copyKeys[v] ?? v : v);
   const opt = (o: number): string => {
     const ref = refsOf(d)[o - 1];
     const label = (d.options[o - 1] ?? "").replace(/\b\d+\b/g, (n) => String(card(+n)));
@@ -117,9 +87,9 @@ export function resolve(g: Gesture, d: Decision, f: Facts, draft: Draft, reach: 
     const meant = at.ids.filter((_, i) => meaningful(alone[i]!, draft));
     if (!meant.length) continue;
     const spread = at.group.startsWith("sheet:");
-    const sel = spread ? draft.sel : undefined;
-    const one = standing(d, f, meant[0]!, sel), name = f.cards[meant[0]!]?.name;
-    const twins = meant.every((m) => standing(d, f, m, sel) === one) && at.ids.every((m) => meant.includes(m) || f.cards[m]?.name === name);
+    const one = f.copyKeys[meant[0]!] ?? String(meant[0]!);
+    const name = f.cards[meant[0]!]?.name;
+    const twins = meant.every((m) => (f.copyKeys[m] ?? String(m)) === one) && at.ids.every((m) => meant.includes(m) || f.cards[m]?.name === name);
     const same = (k: number): boolean => canonical(run({ ...ends, [end]: { ...at, ids: [...at.ids.slice(k), ...at.ids.slice(0, k)] } }), d, f, at.ids) === canonical(run(ends), d, f, at.ids);
     if (!twins || !at.ids.every((_, k) => k === 0 || same(k))) {
       // A spread's stack is already on a sheet and cannot open another chooser.

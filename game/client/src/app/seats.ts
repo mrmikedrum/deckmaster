@@ -373,7 +373,7 @@ const picked = (model: TableModel, ids: readonly number[]): PickedCard[] =>
   ids
     .map((id) => model.cards.get(id as never))
     .filter((c): c is Card => !!c)
-    .map((c) => ({ id: c.id, name: c.face.name, image: c.faceDown ? null : c.face.img, art: c.faceDown ? null : c.face.art }));
+    .map((c) => ({ id: c.id, copyKey: model.copyKeys[c.id] ?? String(c.id), name: c.face.name, image: c.faceDown ? null : c.face.img, art: c.faceDown ? null : c.face.art }));
 
 /** "9 Beast 4/4, 8 Elemental 3/3 and 10 others": the biggest groups of like creatures. */
 function groupsLine(t: Tally): string | null {
