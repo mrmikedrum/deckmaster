@@ -5,7 +5,6 @@ import forge.util.AITimeoutTracker;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.SynchronousQueue;
 
 /**
@@ -45,8 +44,6 @@ final class Channel {
     record Parked(Decision decision, long id, Map<Integer, Map<String, Object>> castCosts, DraftPreview preview) {
     }
 
-    private record Submission(List<Integer> picks, CompletableFuture<String> result) {}
-
     /** All seats sharing a live Forge game also share its capture and teardown gate. */
     static final class CaptureGate {
         volatile boolean closed;
@@ -69,55 +66,25 @@ final class Channel {
 
     @SuppressWarnings("unchecked")
     List<Integer> ask(Decision decision, Map<Integer, Map<String, Object>> castCosts, DraftPreview preview) {
-        Parked parked;
         synchronized (this) {
             previews.clear();
-            pending = parked = new Parked(decision, ++asked, castCosts, preview);
+            pending = new Parked(decision, ++asked, castCosts, preview);
             notifyAll();
         }
-        while (true) {
-            Object answer;
-            try {
-                answer = answers.take();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new Interrupt(false);
-            }
-            if (answer instanceof Interrupt interrupt) {
-                throw interrupt;
-            }
-            if (answer == DEFER) {
-                return null;
-            }
-            if (!(answer instanceof Submission submission)) {
-                return (List<Integer>) answer;
-            }
-            String reason;
-            try {
-                synchronized (captureGate) {
-                    if (captureGate.closed) {
-                        throw new Interrupt(false);
-                    }
-                    reason = preview.pay(submission.picks());
-                    if (reason != null) {
-                        synchronized (this) {
-                            previews.clear();
-                            // The client keeps its decision id, but pre-payment captures are stale.
-                            pending = new Parked(parked.decision(), parked.id(), parked.castCosts(), parked.preview());
-                            notifyAll();
-                        }
-                    }
-                }
-            } catch (RuntimeException | Error error) {
-                submission.result().complete("Forge could not complete declaration payment.");
-                throw error;
-            }
-            if (reason == null) {
-                submission.result().complete(null);
-                return submission.picks();
-            }
-            submission.result().complete(reason);
+        Object answer;
+        try {
+            answer = answers.take();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new Interrupt(false);
         }
+        if (answer instanceof Interrupt interrupt) {
+            throw interrupt;
+        }
+        if (answer == DEFER) {
+            return null;
+        }
+        return (List<Integer>) answer;
     }
 
     synchronized void finish() {
@@ -192,7 +159,6 @@ final class Channel {
         Object budget = AITimeoutTracker.arm(System.nanoTime() + 2_500_000_000L, true);
         try {
             List<Integer> picks = answer == DEFER ? null : (List<Integer>) answer;
-            Submission submission = null;
             synchronized (captureGate) {
                 synchronized (this) {
                     Parked parked = require(id);
@@ -200,18 +166,12 @@ final class Channel {
                         refuse(parked.decision().check(picks));
                         if (parked.preview() != null && parked.decision().ahead() == null) {
                             refuse(SeededRandom.isolated(() -> parked.preview().problem(picks)));
-                            submission = new Submission(picks, new CompletableFuture<>());
                         }
                     }
                     claim(by, confidence);
                 }
             }
-            if (submission == null) {
-                answers.put(answer);
-            } else {
-                answers.put(submission);
-                refuse(submission.result().join());
-            }
+            answers.put(answer);
         } finally {
             AITimeoutTracker.disarm(budget);
         }
@@ -240,10 +200,9 @@ final class Channel {
         Object budget = AITimeoutTracker.arm(System.nanoTime() + 2_500_000_000L, true);
         try {
             DraftPreview.Captured work;
-            Parked parked;
             synchronized (captureGate) {
                 synchronized (this) {
-                    parked = require(id);
+                    Parked parked = require(id);
                     if (parked.preview() == null) {
                         throw new IllegalArgumentException("No preview is available for this decision");
                     }
@@ -256,9 +215,7 @@ final class Channel {
             }
             Map<String, Object> result = SeededRandom.isolated(() -> work.inspect(forecastNanos));
             synchronized (this) {
-                if (require(id) != parked) {
-                    throw new IllegalStateException("that preview has passed");
-                }
+                require(id);
                 if (!Boolean.TRUE.equals(result.get("limited"))) {
                     if (previews.size() == 32) {
                         previews.remove(previews.keySet().iterator().next());

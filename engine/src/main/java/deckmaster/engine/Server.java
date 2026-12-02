@@ -230,7 +230,7 @@ public final class Server {
                 if (searchMillis < 0 || searchMillis > 90) {
                     throw new IllegalArgumentException("searchMs must be between 0 and 90");
                 }
-                // The isolated integration engine can force the payment-check timeout without relying on wall time.
+                // The isolated integration engine can force the experimental forecast timeout without relying on wall time.
                 long forecastMillis = testDiagnostics() && request.has("forecastMs")
                         ? request.get("forecastMs").getAsLong() : 2500;
                 if (forecastMillis < 0 || forecastMillis > 2500) {

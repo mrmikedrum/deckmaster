@@ -366,11 +366,11 @@ combat over the live cards and players. Only the live checks can certify a draft
 The bounded search marks eligible pairs unverified when it cannot finish. Both attack editors use
 these results for additions, replacements, and bulk attacks.
 
-The preview quotes required costs using Forge's `getAttackCost` and `getBlockCost`. Payment stays
-unverified until a live answer. The game thread attempts required costs through Forge's combat
-payment path before recording the answer. A refusal returns the reason and leaves the same decision
-parked for edits. Payments Forge completed before a later refusal stay spent and can be
-reused for the same pair in that combat. Forge's controller chooses how to pay.
+The preview quotes required costs using Forge's `getAttackCost` and `getBlockCost` and marks them
+unverified. Forge validates the declaration before payment. A validation refusal keeps the same
+decision parked for edits. Accepted declarations continue through Forge's normal payment flow,
+which can drop unpaid assignments and proceed with the rest. The browser surfaces these drops
+from Forge's game log. The decision record and replay use the submitted declaration.
 
 The table and battle focus share one tally. Before the damage step they sum Forge's current
 `Card.getNetCombatDamage()` for unblocked attackers aimed at each player, including assignments

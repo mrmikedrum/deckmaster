@@ -63,6 +63,21 @@ describe("settling an answer", () => {
     expect(r.state.answer.pending?.phase).toBe("queued");
   });
 
+  it("notices unpaid combat costs once after Forge applies the declaration", () => {
+    const r = playing();
+    r.reply(0, { t: "queued" });
+    const text = "Fencing Ace stayed home because its attack cost wasn't paid.";
+    const next = envelope({ v: 2, decision: 2, answer: { id: 1, state: "applied" } });
+    next.view = { ...(next.view as Record<string, unknown>), log: [{ i: 11, type: "COMBAT_COST_UNPAID", text }] };
+    r.transport.push(next);
+    r.frame(30);
+    expect(r.state.answer.last?.how).toBe("applied");
+    expect(toast(r)).toBe(text);
+    r.transport.push({ ...next, v: 3 });
+    r.frame(40);
+    expect(r.state.narrative.toasts.map((notice) => notice.text)).toEqual([text]);
+  });
+
   it("refused: play frees the prompt and says why", () => {
     const r = playing();
     r.reply(0, { t: "refused", reason: "not your priority" });

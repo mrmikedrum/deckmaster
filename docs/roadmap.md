@@ -28,8 +28,11 @@ separate repository, is expected to replace the heuristic policies behind the sa
   Check fidelity through the next stack boundary and through damage.
 - Bring per-creature outcomes into the full-card blocker focus once forecasts are reliable.
   Extend forecasts to priority and damage-assignment choices in combat.
-- Drive stated-attack reconfirmation from engine state and use stable follow-up option identity. Expose
-  conditional combat payments where the player can choose how to pay.
+- Drive stated-attack reconfirmation from engine state and use stable follow-up option identity.
+- Pay attack and block taxes through the player's own payment decision using the spell payment UI.
+  Follow Forge's human flow so unpaid attackers are removed and the rest proceed, with the
+  result reported to the player. The current automatic payer skips the creature as its own mana
+  source, even when it could legally tap to pay.
 - Consolidate targeting and casting/payment in Forge so partial selections and mana sequences use its rules.
 - Use Forge's Commander conformance checks on resolved decks.
 

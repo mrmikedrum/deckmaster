@@ -5,15 +5,15 @@ Subject: [PATCH] Support public combat copies and bound declaration validation
 
 Goldfish-Upstream: local
 ---
- .../java/forge/ai/simulation/GameCopier.java  | 56 +++++++++++++++--
+ .../java/forge/ai/simulation/GameCopier.java  | 56 +++++++++++++++++--
+ .../java/forge/game/GameLogEntryType.java     |  3 +-
  .../forge/game/combat/AttackConstraints.java  |  7 +++
- .../main/java/forge/game/combat/Combat.java   | 12 ++++
- .../java/forge/game/combat/CombatUtil.java    | 60 +++++++++++++++----
- .../java/forge/game/phase/PhaseHandler.java   | 19 +++++-
+ .../java/forge/game/combat/CombatUtil.java    | 47 +++++++++++++---
+ .../java/forge/game/phase/PhaseHandler.java   | 25 +++++++++
  .../main/java/forge/game/player/Player.java   |  3 +
  .../StaticAbilityCantAttackBlock.java         | 11 ++--
  .../forge/game/trigger/TriggerHandler.java    |  4 ++
- 8 files changed, 150 insertions(+), 22 deletions(-)
+ 8 files changed, 135 insertions(+), 21 deletions(-)
 
 diff --git a/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java b/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java
 index 37e370dbaa..24cb3b415b 100644
@@ -168,6 +168,20 @@ index 37e370dbaa..24cb3b415b 100644
              if (c.hasNamedCard()) {
                  newCard.setNamedCards(Lists.newArrayList(c.getNamedCards()));
              }
+diff --git a/forge-game/src/main/java/forge/game/GameLogEntryType.java b/forge-game/src/main/java/forge/game/GameLogEntryType.java
+index 687c71ac3a..5682d14bff 100644
+--- a/forge-game/src/main/java/forge/game/GameLogEntryType.java
++++ b/forge-game/src/main/java/forge/game/GameLogEntryType.java
+@@ -20,7 +20,8 @@ public enum GameLogEntryType {
+     STACK_ADD("Add To Stack"),
+     EFFECT_REPLACED("Replacement Effect"),
+     MANA("Mana"),
+-    PHASE("Phase");
++    PHASE("Phase"),
++    COMBAT_COST_UNPAID("Unpaid Combat Cost");
+     
+     private final String caption; 
+     GameLogEntryType(String name) {
 diff --git a/forge-game/src/main/java/forge/game/combat/AttackConstraints.java b/forge-game/src/main/java/forge/game/combat/AttackConstraints.java
 index 0f9a2fb72a..4b031b07b1 100644
 --- a/forge-game/src/main/java/forge/game/combat/AttackConstraints.java
@@ -228,47 +242,11 @@ index 0f9a2fb72a..4b031b07b1 100644
              final AttackRequirement requirement = requirements.get(possibleAttacker);
              if (requirement != null) {
                  violations += requirement.countViolations(attackers.get(possibleAttacker), attackers);
-diff --git a/forge-game/src/main/java/forge/game/combat/Combat.java b/forge-game/src/main/java/forge/game/combat/Combat.java
-index e7ca71c2c4..30d39e0454 100644
---- a/forge-game/src/main/java/forge/game/combat/Combat.java
-+++ b/forge-game/src/main/java/forge/game/combat/Combat.java
-@@ -46,6 +46,7 @@ import forge.util.collect.FCollectionView;
- import org.apache.commons.lang3.tuple.Pair;
- 
- import java.util.*;
-+import java.util.Map;
- import java.util.Map.Entry;
- 
- /**
-@@ -57,6 +58,17 @@ import java.util.Map.Entry;
-  * @version $Id$
-  */
- public class Combat {
-+    // A host can pay required declaration costs before recording the declaration.
-+    // Keep receipts across retries in this combat so an earlier payment isn't charged twice.
-+    private final Map<Card, java.util.Set<GameEntity>> paidDeclarationCosts = new java.util.HashMap<>();
-+
-+    public boolean hasPaidDeclarationCost(Card creature, GameEntity target) {
-+        return paidDeclarationCosts.getOrDefault(creature, java.util.Set.of()).contains(target);
-+    }
-+
-+    public void markDeclarationCostPaid(Card creature, GameEntity target) {
-+        paidDeclarationCosts.computeIfAbsent(creature, ignored -> new java.util.HashSet<>()).add(target);
-+    }
-     private final Player playerWhoAttacks;
-     private boolean legacyOrderCombatants;
-     private AttackConstraints attackConstraints;
 diff --git a/forge-game/src/main/java/forge/game/combat/CombatUtil.java b/forge-game/src/main/java/forge/game/combat/CombatUtil.java
-index 5e50a0f11e..804073eae8 100644
+index 5e50a0f11e..c2dd58ff6d 100644
 --- a/forge-game/src/main/java/forge/game/combat/CombatUtil.java
 +++ b/forge-game/src/main/java/forge/game/combat/CombatUtil.java
-@@ -30,11 +30,13 @@ import forge.game.phase.PhaseType;
- import forge.game.player.Player;
- import forge.game.spellability.SpellAbility;
- import forge.game.staticability.StaticAbility;
-+import forge.game.staticability.StaticAbilityMode;
- import forge.game.staticability.StaticAbilityBlockRestrict;
- import forge.game.staticability.StaticAbilityCantAttackBlock;
+@@ -35,6 +35,7 @@ import forge.game.staticability.StaticAbilityCantAttackBlock;
  import forge.game.staticability.StaticAbilityMustBlock;
  import forge.game.trigger.TriggerType;
  import forge.game.zone.ZoneType;
@@ -276,38 +254,7 @@ index 5e50a0f11e..804073eae8 100644
  import forge.util.TextUtil;
  import forge.util.collect.FCollection;
  import forge.util.collect.FCollectionView;
-@@ -248,7 +250,9 @@ public class CombatUtil {
-      *            a {@link forge.game.card.Card} object.
-      */
-     public static boolean checkPropagandaEffects(final Game game, final Card attacker, final Combat combat, final List<Card> attackersWithOptionalCost) {
--        final Cost attackCost = getAttackCost(game, attacker,  combat.getDefenderByAttacker(attacker), attackersWithOptionalCost);
-+        final GameEntity target = combat.getDefenderByAttacker(attacker);
-+        final Cost attackCost = getAttackCost(game, attacker, target, attackersWithOptionalCost,
-+                combat.hasPaidDeclarationCost(attacker, target));
-         if (attackCost == null) {
-             return true;
-         }
-@@ -282,11 +286,19 @@ public class CombatUtil {
-      *         cost.
-      */
-     public static Cost getAttackCost(final Game game, final Card attacker, final GameEntity defender, final List<Card> attackersWithOptionalCost) {
-+        return getAttackCost(game, attacker, defender, attackersWithOptionalCost, false);
-+    }
-+
-+    private static Cost getAttackCost(final Game game, final Card attacker, final GameEntity defender,
-+                                      final List<Card> attackersWithOptionalCost, boolean requiredAlreadyPaid) {
-         final Cost attackCost = new Cost(ManaCost.ZERO, true);
-         boolean hasCost = false;
-         // Sort abilities to apply them in proper order
-         for (final Card card : game.getCardsIn(ZoneType.STATIC_ABILITIES_SOURCE_ZONES)) {
-             for (final StaticAbility stAb : card.getStaticAbilities()) {
-+                if (requiredAlreadyPaid && !stAb.checkMode(StaticAbilityMode.OptionalAttackCost)) {
-+                    continue;
-+                }
-                 final Cost additionalCost = stAb.getAttackCost(attacker, defender, attackersWithOptionalCost);
-                 if (null != additionalCost) {
-                     attackCost.add(additionalCost);
-@@ -332,6 +344,7 @@ public class CombatUtil {
+@@ -332,6 +333,7 @@ public class CombatUtil {
          // Sort abilities to apply them in proper order
          boolean noCost = true;
          for (Card card : game.getCardsIn(ZoneType.STATIC_ABILITIES_SOURCE_ZONES)) {
@@ -315,7 +262,7 @@ index 5e50a0f11e..804073eae8 100644
              for (final StaticAbility stAb : card.getStaticAbilities()) {
                  Cost c1 = stAb.getBlockCost(blocker, attacker);
                  if (c1 != null) {
-@@ -425,11 +438,14 @@ public class CombatUtil {
+@@ -425,11 +427,14 @@ public class CombatUtil {
              return false;
          }
  
@@ -335,7 +282,7 @@ index 5e50a0f11e..804073eae8 100644
          }
  
          return canBlock(blocker);
-@@ -564,6 +580,7 @@ public class CombatUtil {
+@@ -564,6 +569,7 @@ public class CombatUtil {
      public static boolean canBeBlocked(final Card attacker, final List<Card> blockers, final Combat combat) {
          int blocks = 0;
          for (final Card blocker : blockers) {
@@ -343,7 +290,7 @@ index 5e50a0f11e..804073eae8 100644
              if (canBlock(attacker, blocker)) {
                  blocks++;
              }
-@@ -600,15 +617,30 @@ public class CombatUtil {
+@@ -600,15 +606,30 @@ public class CombatUtil {
      // TODO according to 509.1c, this should really check if the maximum possible is already fulfilled
      public static List<Card> findFreeBlockers(List<Card> defendersArmy, Combat combat) {
          final CardCollection freeBlockers = new CardCollection();
@@ -378,7 +325,7 @@ index 5e50a0f11e..804073eae8 100644
                          blockChange = true;
                          break;
                      }
-@@ -639,6 +671,7 @@ public class CombatUtil {
+@@ -639,6 +660,7 @@ public class CombatUtil {
  
          // if a creature does not block but should, return false
          for (final Card blocker : defendersArmy) {
@@ -386,7 +333,7 @@ index 5e50a0f11e..804073eae8 100644
              if (!blocker.getMustBlockCards().isEmpty()) {
                  final CardCollectionView blockedSoFar = combat.getAttackersBlockedBy(blocker);
                  for (Card cardToBeBlocked : blocker.getMustBlockCards()) {
-@@ -651,7 +684,9 @@ public class CombatUtil {
+@@ -651,7 +673,9 @@ public class CombatUtil {
                      int potentialBlockers = 0;
                      // if the attacker can only be blocked with multiple creatures check if that's possible
                      for (int i = 0; i < additionalBlockers; i++) {
@@ -396,7 +343,7 @@ index 5e50a0f11e..804073eae8 100644
                              if (freeBlocker != blocker && canBlock(cardToBeBlocked, freeBlocker)) {
                                  freeBlockers.remove(freeBlocker);
                                  potentialBlockers++;
-@@ -696,6 +731,7 @@ public class CombatUtil {
+@@ -696,6 +720,7 @@ public class CombatUtil {
  
          // Creatures that aren't allowed to block unless certain restrictions are met.
          for (final Card blocker : blockers) {
@@ -404,7 +351,7 @@ index 5e50a0f11e..804073eae8 100644
              boolean cantBlockAlone = blocker.hasKeyword("CARDNAME can't attack or block alone.") || blocker.hasKeyword("CARDNAME can't block alone.");
              if (blockers.size() < 2 && cantBlockAlone) {
                  return TextUtil.concatWithSpace(blocker.toString(), "can't block alone.");
-@@ -706,6 +742,7 @@ public class CombatUtil {
+@@ -706,6 +731,7 @@ public class CombatUtil {
                  int power = blocker.getNetPower();
                  // Note: This is O(n^2), but there shouldn't generally be many creatures with the above keyword.
                  for (Card blocker2 : blockers) {
@@ -412,7 +359,7 @@ index 5e50a0f11e..804073eae8 100644
                      if (blocker2.getNetPower() > power) {
                          found = true;
                          break;
-@@ -723,6 +760,7 @@ public class CombatUtil {
+@@ -723,6 +749,7 @@ public class CombatUtil {
          }
  
          for (final Card attacker : attackers) {
@@ -420,7 +367,7 @@ index 5e50a0f11e..804073eae8 100644
              int cntBlockers = combat.getBlockers(attacker).size();
              // don't accept blocker amount for attackers with keyword defining valid blockers amount
              if (cntBlockers > 0 && !canAttackerBeBlockedWithAmount(attacker, cntBlockers, combat))
-@@ -754,6 +792,7 @@ public class CombatUtil {
+@@ -754,6 +781,7 @@ public class CombatUtil {
          final CardCollection requirementCards = new CardCollection();
          final Player defender = blocker.getController();
          for (final Card attacker : attackers) {
@@ -428,7 +375,7 @@ index 5e50a0f11e..804073eae8 100644
              // the lure check reads the attacker's own keywords; getBlockCost walks every card in the game
              if (attackerLureSatisfied(attacker, blocker, combat.getBlockers(attacker))) {
                  continue;
-@@ -778,6 +817,7 @@ public class CombatUtil {
+@@ -778,6 +806,7 @@ public class CombatUtil {
          }
  
          for (final Card attacker : blocker.getMustBlockCards()) {
@@ -437,20 +384,40 @@ index 5e50a0f11e..804073eae8 100644
                  continue;
              }
 diff --git a/forge-game/src/main/java/forge/game/phase/PhaseHandler.java b/forge-game/src/main/java/forge/game/phase/PhaseHandler.java
-index 7abfd388cb..d7d4aea3e7 100644
+index 7abfd388cb..b0f2121153 100644
 --- a/forge-game/src/main/java/forge/game/phase/PhaseHandler.java
 +++ b/forge-game/src/main/java/forge/game/phase/PhaseHandler.java
-@@ -696,7 +696,8 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
-             for (Card blocker : CardLists.filterControlledBy(combat.getAllBlockers(), p)) {
-                 final List<Card> attackers = combat.getAttackersBlockedBy(blocker);
-                 for (Card attacker : attackers) {
--                    boolean hasPaid = CombatUtil.payRequiredBlockCosts(game, blocker, attacker);
-+                    boolean hasPaid = combat.hasPaidDeclarationCost(blocker, attacker)
-+                            || CombatUtil.payRequiredBlockCosts(game, blocker, attacker);
+@@ -533,6 +533,10 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+         }
+     }
+ 
++    private static String combatantName(Card card) {
++        return card.isFaceDown() ? "A face-down creature" : card.getName();
++    }
++
+     private void declareAttackersTurnBasedAction() {
+         final Player whoDeclares = Objects.requireNonNullElse(playerTurn.getDeclaresAttackers(), playerTurn);
+ 
+@@ -583,6 +587,8 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+                     final boolean canAttack = CombatUtil.checkPropagandaEffects(game, attacker, combat, possibleExerters);
+ 
+                     if (!canAttack) {
++                        game.fireEvent(new GameEventAddLog(GameLogEntryType.COMBAT_COST_UNPAID,
++                                combatantName(attacker) + " stayed home because its attack cost wasn't paid.", attacker));
+                         combat.removeFromCombat(attacker);
+                         if (untapFromCancel.contains(attacker)) {
+                             attacker.setTapped(false);
+@@ -699,6 +705,9 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+                     boolean hasPaid = CombatUtil.payRequiredBlockCosts(game, blocker, attacker);
  
                      if (!hasPaid) {
++                        game.fireEvent(new GameEventAddLog(GameLogEntryType.COMBAT_COST_UNPAID,
++                                combatantName(blocker) + " did not block " + combatantName(attacker)
++                                        + " because its block cost wasn't paid.", blocker));
                          combat.removeBlockAssignment(attacker, blocker);
-@@ -1284,6 +1285,22 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+                     }
+                 }
+@@ -1284,6 +1293,22 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
          return true;
      }
  

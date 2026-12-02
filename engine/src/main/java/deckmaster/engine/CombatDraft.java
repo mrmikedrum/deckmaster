@@ -148,10 +148,7 @@ final class CombatDraft implements DraftPreview {
         return issue;
     }
 
-    private Cost unpaidCost(Edge edge) {
-        if (live.hasPaidDeclarationCost(edge.card(), edge.to())) {
-            return null;
-        }
+    private Cost requiredCost(Edge edge) {
         Cost cost = attacking() ? CombatUtil.getAttackCost(game, edge.card(), edge.to())
                 : CombatUtil.getBlockCost(game, edge.card(), (Card) edge.to());
         return cost == null || cost.isFree() ? null : cost;
@@ -172,43 +169,6 @@ final class CombatDraft implements DraftPreview {
         return issue == null ? validate(scratch) : issue;
     }
 
-    @Override
-    public String pay(List<Integer> picks) {
-        List<Edge> draft = picks.stream().map(i -> edges.get(i - 1)).toList();
-        if (draft.stream().noneMatch(edge -> unpaidCost(edge) != null)) {
-            return null;
-        }
-        List<Card> tapped = new ArrayList<>();
-        apply(live, picks);
-        try {
-            if (attacking()) {
-                // As in Forge's declaration, attackers without vigilance cannot tap for payment.
-                for (Card attacker : live.getAttackers()) {
-                    if (!attacker.isTapped() && !attacker.attackVigilance()) {
-                        attacker.setTapped(true);
-                        tapped.add(attacker);
-                    }
-                }
-            }
-            for (Edge edge : draft) {
-                Cost cost = unpaidCost(edge);
-                if (cost == null) {
-                    continue;
-                }
-                boolean paid = attacking() ? CombatUtil.checkPropagandaEffects(game, edge.card(), live, List.of())
-                        : CombatUtil.payRequiredBlockCosts(game, edge.card(), (Card) edge.to());
-                if (!paid) {
-                    return "Forge couldn't pay " + quote(edge, cost) + ".";
-                }
-                live.markDeclarationCostPaid(edge.card(), edge.to());
-            }
-        } finally {
-            tapped.forEach(card -> card.setTapped(false));
-            draft.forEach(edge -> remove(live, edge));
-        }
-        return problem(picks);
-    }
-
     private Map<String, Object> inspect(List<Integer> picks, long searchNanos) {
         Combat scratch = new Combat(live, identity);
         String issue = addDraft(scratch, picks);
@@ -219,7 +179,7 @@ final class CombatDraft implements DraftPreview {
         for (int pick : picks) {
             AITimeoutTracker.check();
             Edge edge = edges.get(pick - 1);
-            Cost cost = unpaidCost(edge);
+            Cost cost = requiredCost(edge);
             if (cost != null) {
                 costs.add(quote(edge, cost));
             }
