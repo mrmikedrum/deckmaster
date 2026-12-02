@@ -261,7 +261,7 @@ export function pageRenderer(ports: PagePorts): PageRenderer {
       case "hold": {
         // A long press on a card or pile, or on a seat's page: the zoom's trial composes the camera on it (the app
         // ignores it otherwise).
-        if (!g.on) return;
+        if (!g.on || g.on.cardSet) return;
         const seat = g.on.group ? null : seatAt(g.x, g.y);
         const to = g.on.group ? { group: g.on.group.id } : seat !== null ? { seat } : null;
         if (to) ports.emit({ t: "zoom", stamp: { at: g.at, commit: g.on.commit }, to });

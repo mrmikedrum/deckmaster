@@ -346,6 +346,44 @@ test("a combat target on another opponent's page is chosen with the focus open",
   expect((await table.answered(1))[0].answer).toEqual([1]);
 });
 
+const touchControl = async (table, selector) => {
+  const box = await table.page.locator(selector).boundingBox();
+  expect(box).not.toBeNull();
+  await table.tap({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+};
+
+for (const decision of ["target", "attack"]) {
+  test(`graveyard set consumes real plate and table taps during ${decision === "attack" ? "an attack draft" : "a target decision"}`, async ({ table }) => {
+    test.setTimeout(90_000);
+    const s = snapshot(decision === "target" ? "main" : "attack");
+    const d = decision === "target"
+      ? { kind: "targets", prompt: "Choose one player", options: ["Dack"], refs: [{ player: "Dack" }], min: 1, max: 1 }
+      : s.decision;
+    await table.open(withDecision(s, d, (v) => {
+      v.players.find((p) => p.name === "You").graveyard = [{ ...find(s, "You", ATTACKERS[0]), id: 9876 }];
+    }));
+    if (decision === "attack") await table.tapCard(idOf(s, ATTACKERS[0]));
+    const putBack = table.page.getByRole("button", { name: "Put back" });
+    const open = async () => {
+      await touchControl(table, '[data-plate="You"] [data-zone="graveyard"]');
+      await expect(putBack).toBeVisible();
+    };
+    await open();
+    await touchControl(table, '[data-plate="Dack"]');
+    expect(table.answers()).toEqual([]);
+    if (decision === "attack") expect(await table.buttons()).not.toContain("Attack (1)");
+    await expect(putBack).toBeHidden();
+    await open();
+    await table.tap(await table.locate({ open: true }));
+    expect(table.answers()).toEqual([]);
+    await expect(putBack).toBeHidden();
+    // The next ordinary tap still targets Dack or assigns the creature that is still held.
+    await table.tapPlate("cy");
+    if (decision === "attack") await table.press("Attack (1)");
+    expect(await table.answered(1)).toMatchObject([{ answer: decision === "target" ? [1] : [3] }]);
+  });
+}
+
 test("plate and blank taps close a plan’s card set without changing the attack picks", async ({ table }) => {
   const s = snapshot("attack");
   const chosen = idOf(s, ATTACKERS[0]);

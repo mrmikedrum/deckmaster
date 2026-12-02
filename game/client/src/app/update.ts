@@ -656,15 +656,35 @@ function input(s: AppState, m: InputMsg): Step {
   if ((s.zoom.on !== null || s.zoom.drawn) && m.t !== "hover" && m.t !== "zoom")
     return { state: s.zoom.on === null ? s : { ...s, zoom: { ...s.zoom, on: null } }, effects: [] };
   switch (m.t) {
-    case "act":
-      if (top(s.focus)?.battleSet?.readOnly) {
-        // Set controls use their own messages. A table tap puts the set back without reaching the draft beneath.
-        if (m.act.a === "tap" && topKey(s.focus) === s.drawn.top) tx.s = { ...s, focus: close(s.focus, "sift") };
+    case "act": {
+      const layer = top(s.focus);
+      let act = m.act;
+      if (act.a === "tap" && act.set !== undefined) {
+        if (layer?.layer !== "sift" || layer.group !== act.set || !("card" in act.on) || !s.model || !s.plan) return done(tx);
+        const { card, chooser } = act.on;
+        const sheet = sheetFocusOf(layer)!;
+        if ((chooser ?? null) !== sheet.choosing) return done(tx);
+        const print = sheetOf(s.model, s.plan, sheet.focus, sheet.page)?.places.find((p) => p.top === card);
+        if (!print) return done(tx);
+        if (layer.battleSet?.readOnly) {
+          inspect(tx, card);
+          return done(tx);
+        }
+        const chosen = s.plan.decision.pileSelected?.has(card);
+        const revision = chooser === undefined ? {} : { chooser };
+        const on: play.Target = print.cards.length === 1 ? { card, ...revision }
+          : chosen ? { card: print.cards.at(-1)!, takeBack: true, ...revision }
+          : { group: `sheet:${card}`, members: print.cards, ...revision };
+        act = { a: "tap", on };
+      } else if (layer?.layer === "sift") {
+        // A tap outside a set puts it back without reaching play.
+        if (act.a === "tap" && topKey(s.focus) === s.drawn.top) tx.s = { ...s, focus: close(s.focus, "sift") };
         return done(tx);
       }
-      toPlay(tx, { t: "act", stamp: m.stamp, stop: m.stop, act: m.act }, at);
+      toPlay(tx, { t: "act", stamp: m.stamp, stop: m.stop, act }, at);
       plan(tx, at); // a combat draft changes who is involved
       return done(tx);
+    }
     case "zoom":
       return { state: s.zoom.trial && zoomKey(s.zoom.on) !== zoomKey(m.to) ? { ...s, zoom: { ...s.zoom, on: m.to } } : s, effects: [] };
     case "dismiss": {

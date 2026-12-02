@@ -42,20 +42,39 @@ export function meaningful(r: Reaction | null, draft: Draft): boolean {
 
 const refsOf = (d: Decision): readonly Record<string, unknown>[] => ("refs" in d && Array.isArray(d.refs) ? (d.refs as readonly Record<string, unknown>[]) : []);
 
+function optionOf(d: Decision, ref: Record<string, unknown>, i: number, id: CardId, own: RegExp): string {
+  const shape = Object.entries(ref).map(([k, v]) => [k, v === id ? "*" : v]);
+  return JSON.stringify([shape, (d.options[i] ?? "").replace(own, "*"), (d.details?.[i] ?? "").replace(own, "*")]);
+}
+
 /** A card as the decision sees it: its state, and every option that names it, with its own id left out. */
 export function standing(d: Decision, f: Facts, id: CardId): string {
   const c = f.cards[id];
   const own = new RegExp(`\\b${id}\\b`, "g");
   const opts = refsOf(d).flatMap((ref, i) => {
     if (!ref || !Object.values(ref).includes(id)) return [];
-    const shape = Object.entries(ref).map(([k, v]) => [k, v === id ? "*" : v]);
-    return [JSON.stringify([shape, (d.options[i] ?? "").replace(own, "*"), (d.details?.[i] ?? "").replace(own, "*")])];
+    return [optionOf(d, ref, i, id, own)];
   });
   const preview = d.kind === "play" ? d.ahead?.refs : undefined;
   const attack = preview?.flatMap(({ card, to, defending }) =>
     card === id || to === id ? [JSON.stringify([card === id ? "*" : card, to === id ? "*" : to, defending])] : [],
   );
   return JSON.stringify([c?.name ?? id, c?.state ?? "", opts.sort(), attack?.sort()]);
+}
+
+/** A set distinguishes copies by the drafted options that mention each card, as well as by all options offered. */
+export function draftedStanding(d: Decision, f: Facts, id: CardId, sel: readonly number[]): string {
+  const own = new RegExp(`\\b${id}\\b`, "g");
+  const picks = attackRefs(d), refs = refsOf(d);
+  const chosen = sel.flatMap((o) => {
+    if (picks) {
+      const ref = picks[o - 1];
+      return ref && (ref.card === id || ref.to === id) ? [JSON.stringify([ref.card === id ? "*" : ref.card, ref.to === id ? "*" : ref.to, ref.defending])] : [];
+    }
+    const ref = refs[o - 1];
+    return ref && Object.values(ref).includes(id) ? [optionOf(d, ref, o - 1, id, own)] : [];
+  });
+  return JSON.stringify([standing(d, f, id), chosen]);
 }
 
 /** A reaction with each of `ids` as the card it is (`standing`) and each option as what it does: twins read the same. */
@@ -128,7 +147,7 @@ export const still = (p: Pending, f: Facts): boolean => Object.entries(p.where).
  */
 export function completed(p: Pending, target: Target, members: readonly CardId[] | undefined): { done: Gesture } | "stale" | "other" {
   if ("card" in target) {
-    if (members?.includes(target.card)) return { done: withEnd(p.gesture, p.end, { card: target.card }) };
+    if (members?.includes(target.card)) return { done: withEnd(p.gesture, p.end, p.gesture.a === "tap" ? target : { card: target.card }) };
     return p.members.includes(target.card) ? "stale" : "other";
   }
   if (!("group" in target) || target.chooser !== p.rev) return "other";

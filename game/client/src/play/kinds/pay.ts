@@ -96,7 +96,13 @@ export const pay: Kind<PayDecision> = {
     }
     return null;
   },
-  tap: (c, at) => tapSources(c, at.ids),
+  tap(c, at) {
+    if (!at.takeBack) return tapSources(c, at.ids);
+    const { draft, d } = c;
+    const chosen = draft.sel.map((o) => d.refs[o - 1]?.card).lastIndexOf(at.ids[0]);
+    if (chosen < 0) return null;
+    return { draft: { ...draft, sel: draft.sel.filter((_, i) => i !== chosen) }, sheet: null };
+  },
   pick(c, o) {
     const open = c.s.sheet;
     if (open?.k === "sources") {

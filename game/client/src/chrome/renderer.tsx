@@ -348,7 +348,8 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
         const layerStyle = (l: ChromeLayer): string => `z-index:${zOf(modals, l, held)}`;
         el.classList.toggle("sheet-open", topModal !== null && SHEETS.has(topModal));
         el.classList.toggle("watching", view.watch !== null); // the hand's plays are not lit while the table moves
-        handHost.inert = topModal !== null && topModal !== "sheet" && !(topModal === "inspector" && held);
+        const setOpen = view.sift?.prints !== undefined;
+        handHost.inert = setOpen || (topModal !== null && topModal !== "sheet" && !(topModal === "inspector" && held));
 
         binding.tick(t);
         let handActive = false;
@@ -404,7 +405,6 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
         const overlaid = shows.mulligan || view.chips.some((x) => x.layer === "mulligan");
         const bar = prompt && !(prompt.style === "overlay" && overlaid) ? prompt : null;
         const base = topModal !== null; // the fixtures and the prompt sit under any modal layer
-        const readOnlySet = view.sift?.readOnly === true;
         const hold = c.mayAnswer ? (c.prompt?.buttons.find((b) => b.role === "hold") ?? null) : null;
         // Auto-pass's countdown, for the layers that cover the prompt (the hand's list, the inspector).
         const fill = hold && c.prompt?.countdown ? progress(c.prompt.countdown, t) : null;
@@ -468,7 +468,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
         render(
           <>
             <div class="l-base" inert={base}>
-              <div inert={readOnlySet} style={{ display: "contents" }}>
+              <div inert={setOpen} style={{ display: "contents" }}>
                 {view.waiting !== null ? <WaitingPrompt text={view.waiting} inset={inset} newGame={view.newGame} send={send} /> : null}
                 {bar ? (
                   <Prompt
@@ -509,7 +509,7 @@ export function chromeRenderer(root: HTMLElement, ports: ChromePorts): ChromeRen
               </div>
             ) : null}
             {view.waiting === null ? (
-              <Plates plates={view.plates} open={view.seatFocus?.seat ?? null} inert={readOnlySet || (topModal !== null && topModal !== "seat")} send={send}
+              <Plates plates={view.plates} open={view.seatFocus?.seat ?? null} inert={setOpen || (topModal !== null && topModal !== "seat")} send={send}
                 fight={battleState?.tabs ?? null}
                 onTab={(seat) => {
                   battleTab = seat;

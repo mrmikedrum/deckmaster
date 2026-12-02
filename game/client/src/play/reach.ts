@@ -23,6 +23,8 @@ export interface Reached {
   readonly table: boolean;
   /** The group it was (a pile's id), for a choice among its members; null for a card, a seat or nothing. */
   readonly group?: string;
+  /** A selected print represents several sources. Take back one pick from the card it named. */
+  readonly takeBack?: true;
 }
 
 /** Null when the target is a group whose members changed since it was drawn (or is gone): the act is dropped. */
@@ -30,7 +32,7 @@ export function reached(t: Target, groups: readonly Group[], f: Facts): Reached 
   if ("nothing" in t) return { ids: [], seat: null, table: true };
   if ("seat" in t) return { ids: [], seat: t.seat, table: true };
   // (a card the table no longer holds anywhere: dropped)
-  if ("card" in t) return f.cards[t.card] ? { ids: [t.card], seat: null, table: f.cards[t.card]?.zone !== "hand" } : null;
+  if ("card" in t) return f.cards[t.card] ? { ids: [t.card], seat: null, table: f.cards[t.card]?.zone !== "hand", ...(t.takeBack ? { takeBack: true } : {}) } : null;
   const g = groups.find((x) => x.id === t.group);
   if (!g || g.members.length !== t.members.length || g.members.some((m, i) => m !== t.members[i])) return null;
   if (g.kind === "plate") return { ids: [], seat: g.seat, table: true };

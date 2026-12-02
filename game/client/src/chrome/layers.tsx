@@ -278,9 +278,7 @@ export function CardSet({ view, send, diceImage, boardCard }: { view: SiftView; 
             {count > 1 ? <span class={die ? "copy-die" : "copy-count"} aria-hidden="true">{die ? <img src={die} alt="" /> : `×${count}`}</span> : null}
             {damage ? <span class="hit"><b aria-label={`${damage} combat damage`}>{damage}</b></span> : null}
             <button type="button" class="set-tap" data-set-card={card.id} data-fk={`sift:card:${card.id}`}
-              aria-label={label} onClick={() => send(view.readOnly
-                ? { t: "open", layer: "inspector", card: card.id }
-                : { a: "tap", on: count > 1 ? { group: `sheet:${card.id}`, members, ...chooser } : { card: card.id, ...chooser } })} />
+              aria-label={label} onClick={() => send({ a: "tap", set: view.group, on: { card: card.id, ...chooser } })} />
           </CardPrint>
         );
       })}

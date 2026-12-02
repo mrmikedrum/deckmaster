@@ -34,9 +34,9 @@ function pairsKey(cues: BoardCues): string {
   return [...d.attacks.map((a) => `${a.attacker}>${to(a.defender)}`), ...d.blocks.map((b) => `${b.blocker}|${b.attacker}`)].join(",");
 }
 
-function keyOf(model: TableModel, s: AppState, mode: ChromeMode, pairs: string, settling: boolean, d: DecisionFacts, selected: ReadonlySet<CardId>): string {
+function keyOf(model: TableModel, s: AppState, mode: ChromeMode, pairs: string, settling: boolean, d: DecisionFacts, selected: ReadonlySet<CardId>, copies: ReadonlyMap<CardId, string> | null): string {
   const { w, h, safe } = s.viewport;
-  return `${model.gen}|${model.rev}|${w}x${h}|${safe.top},${safe.right},${safe.bottom},${safe.left}|${mode}|${pairs}|${stackHeldOf(s, model) ? "held" : ""}|${blockedOf(model).join(",")}|${s.session.stop ?? ""}|${isOpen(s.focus, "sift")}|${d.kind ?? ""}:${d.options.join(",")}:${d.draft.join(",")}|${[...selected].join(",")}|${settling ? "settling" : ""}`;
+  return `${model.gen}|${model.rev}|${w}x${h}|${safe.top},${safe.right},${safe.bottom},${safe.left}|${mode}|${pairs}|${stackHeldOf(s, model) ? "held" : ""}|${blockedOf(model).join(",")}|${s.session.stop ?? ""}|${d.kind ?? ""}:${d.options.join(",")}:${d.draft.join(",")}|${[...selected].join(",")}|${copies ? JSON.stringify([...copies.values()]) : ""}|${settling ? "settling" : ""}`;
 }
 
 /**
@@ -97,7 +97,8 @@ export function replan(s: AppState, cues: BoardCues, settling = false): Replanne
   const setOpen = isOpen(s.focus, "sift");
   const pileSelected = new Set<CardId>();
   if (setOpen) for (const [id, mark] of cues.marks.cards) if (mark === "selected") pileSelected.add(id);
-  const key = keyOf(model, s, mode, pairsKey(cues), settling, decision, pileSelected);
+  const copyKeys = setOpen ? copyStandings(s.play, decision.options) : null;
+  const key = keyOf(model, s, mode, pairsKey(cues), settling, decision, pileSelected, copyKeys);
   if (key === s.planKey) return { state: s, error: null };
   try {
     const plan = planTable(
@@ -119,7 +120,6 @@ export function replan(s: AppState, cues: BoardCues, settling = false): Replanne
       }),
     );
     const pileOffered = new Set(decision.options);
-    const copyKeys = setOpen ? copyStandings(s.play, decision.options) : null;
     const choices = { ...plan.decision, pileOffered, pileSelected, ...(copyKeys ? { copyKeys } : {}) };
     return { state: { ...s, plan: { ...plan, decision: choices }, planKey: key, layoutMemory: plan.memory, reserve: plan.reserve }, error: null };
   } catch (e) {
