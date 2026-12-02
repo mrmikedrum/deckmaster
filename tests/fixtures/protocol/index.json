@@ -97,6 +97,7 @@
    "optional": [
     "attachedTo",
     "castCost",
+    "combatPower",
     "commander",
     "copy",
     "cost",
