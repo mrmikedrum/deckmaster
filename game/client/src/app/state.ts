@@ -38,6 +38,8 @@ export interface SessionState {
   readonly continuity: Continuity | null;
   /** The last snapshot taken (the model is made again from it when card data arrives). */
   readonly snap: Snapshot | null;
+  /** Latest declaration notice seen in this game, even when a reconnect interrupts its view. */
+  readonly lastUnpaidCombatCost: number;
   /** The pending decision, and the stop play adopted for it (play's `controls.stop`). */
   readonly decision: Decision | null;
   readonly stop: StopId | null;
@@ -154,6 +156,7 @@ export function initialSession(clientBuild: string, lastGame: NewGameRequest | n
     over: null,
     continuity: null,
     snap: null,
+    lastUnpaidCombatCost: 0,
     decision: null,
     stop: null,
     started: null,

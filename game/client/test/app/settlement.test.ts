@@ -79,6 +79,10 @@ describe("settling an answer", () => {
     expect(toast(r)).toBe(text);
     r.transport.push({ ...next, v: 3 });
     r.frame(40);
+    r.transport.push({ ...next, v: 4, state: "reconnecting", view: null, decision: null });
+    r.frame(50);
+    r.transport.push({ ...next, v: 5 });
+    r.frame(60);
     expect(r.state.narrative.toasts.map((notice) => notice.text)).toEqual([text]);
   });
 

@@ -109,7 +109,6 @@ export interface TableModel {
   readonly stack: readonly StackItem[];
   readonly combat: Combat | null;
   /** The engine's latest log entries, oldest first. */
-  readonly unpaidCombatCosts: Readonly<View["unpaidCombatCosts"]>;
   readonly log: readonly LogEntry[];
   seat(id: SeatId): Seat | undefined;
   /** A seat's cards in a zone, in the engine's order: battlefield and stack by controller, the rest by owner. */
@@ -282,7 +281,6 @@ export function modelOf(
     cards: [...cards.values()],
     stack,
     combat,
-    unpaidCombatCosts: view.unpaidCombatCosts,
     log: view.log,
     commanders: [...commanders].map(([seat, list]) => [seat, list.map((c) => c.id)]),
   };

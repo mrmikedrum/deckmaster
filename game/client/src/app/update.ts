@@ -506,6 +506,7 @@ function freshGame(s: AppState, epoch: number, at: Ms, restart = false): AppStat
   return {
     ...s,
     epoch,
+    session: { ...s.session, lastUnpaidCombatCost: 0 },
     model: null,
     changes: { sets: [], seq: s.changes.seq, cut: true, overflow: false },
     plan: null,
@@ -598,8 +599,9 @@ function snapshot(s: AppState, m: Extract<TransportEvent, { t: "snapshot" }>): S
   let changes = tx.s.changes;
   let recaps: readonly Recap[] = [];
   let story = tx.s.narrative;
-  const lastUnpaid = prev?.unpaidCombatCosts.at(-1)?.id ?? 0;
-  const unpaidCombatCosts = cut ? [] : model?.unpaidCombatCosts.filter((declaration) => declaration.id > lastUnpaid) ?? [];
+  const lastUnpaid = tx.s.session.lastUnpaidCombatCost;
+  const declarations = snap.view?.unpaidCombatCosts ?? [];
+  const unpaidCombatCosts = cut ? [] : declarations.filter((declaration) => declaration.id > lastUnpaid);
   if (model && !sameView) {
     const q = queued(changes, prev, model, cut);
     ({ changes, recaps } = q);
@@ -619,6 +621,7 @@ function snapshot(s: AppState, m: Extract<TransportEvent, { t: "snapshot" }>): S
       over: snap.over,
       continuity,
       snap,
+      lastUnpaidCombatCost: Math.max(lastUnpaid, declarations.at(-1)?.id ?? 0),
       decision: snap.decision,
     },
     model,
