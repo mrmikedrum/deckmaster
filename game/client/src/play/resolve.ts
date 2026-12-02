@@ -90,6 +90,18 @@ function cyclingMembers(d: Decision, draft: Draft, ids: readonly CardId[]): read
   return free.length ? free : ids;
 }
 
+/** Moving an entire attacking pile preserves its membership even though each pick has its own draft position. */
+function shareAttackTarget(d: Decision, draft: Draft, ids: readonly CardId[]): boolean {
+  const refs = attackRefs(d);
+  if (!refs) return false;
+  const assigned = new Map(draft.sel.flatMap((n) => {
+    const ref = refs[n - 1];
+    return ref ? [[ref.card, ref.to] as const] : [];
+  }));
+  const target = assigned.get(ids[0]!);
+  return target !== undefined && ids.every((id) => assigned.get(id) === target);
+}
+
 /**
  * The gesture's reaction, or a choice: the first end that is a group whose meaning hangs on which member was meant
  * opens that group, and the gesture waits for the card chosen (`pending`). Null: a target is stale.
@@ -112,7 +124,8 @@ export function resolve(g: Gesture, d: Decision, f: Facts, draft: Draft, reach: 
     if (!meant.length) continue;
     const spread = at.group.startsWith("sheet:");
     identity ??= cardIdentity(f.view, d, draft.sel);
-    const keys = identity.keys;
+    const movingPile = g.a === "drag" && end === "from" && shareAttackTarget(d, draft, at.ids);
+    const keys = movingPile ? identity.undrafted : identity.keys;
     const active = g.a === "tap" ? cyclingMembers(d, draft, meant) : meant;
     const one = keys[active[0]!] ?? String(active[0]!);
     const name = f.cards[meant[0]!]?.name;
