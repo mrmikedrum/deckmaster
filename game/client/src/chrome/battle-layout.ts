@@ -25,9 +25,6 @@ export interface FableFight {
   readonly order: number;
   readonly mine: boolean;
   readonly fronts: readonly CombatFront[];
-  /** Unblocked power headed at the player, and the damage Forge has reported dealt to them. */
-  readonly unblocked: number;
-  readonly dealt: number;
 }
 
 export interface FableCard {
@@ -51,14 +48,14 @@ export interface Strike {
   /** A branch off another mark of its group: it has no root of its own. */
   readonly branch?: boolean;
   /**
-   * raised: declared, nothing yet stands against it (my attack before blocks). set: it runs to what it meets.
+   * raised: declared, before blockers. set: it runs to what it meets.
    * possible: trample that may yet go through. dealt: Forge reported its damage.
    */
   readonly state: "raised" | "set" | "possible" | "dealt";
   readonly pts: readonly Pt[];
   readonly width: number;
   readonly heads: 1 | 2;
-  /** The power it carries, or the damage it dealt. */
+  /** Damage forecast or damage dealt, from Forge. */
   readonly figure?: { readonly at: Pt; readonly n: number; readonly dealt: boolean; readonly r: number };
   /** It is stopped here by a blocker. */
   readonly shield?: { readonly at: Pt; readonly size: number };
@@ -101,15 +98,12 @@ export function fableFights(view: BattleView): FableFight[] {
   for (const f of view.fronts) {
     const seat = f.targetSeat ?? f.key;
     const at = by.get(seat);
-    const player = f.targetCard ? null : f;
     by.set(seat, {
       seat,
       name: at?.name ?? f.name,
       order: f.seatOrder,
       mine: f.incoming,
       fronts: [...(at?.fronts ?? []), f],
-      unblocked: (at?.unblocked ?? 0) + (player?.unblocked ?? 0),
-      dealt: (at?.dealt ?? 0) + (player?.dealt ?? 0),
     });
   }
   return [...by.values()].sort((a, b) => a.order - b.order);
@@ -118,7 +112,7 @@ export function fableFights(view: BattleView): FableFight[] {
 interface Col {
   readonly pair: CombatPairing;
   readonly copies: readonly CombatFighter[];
-  readonly power: number;
+  readonly damage: number | null;
 }
 interface Grp {
   readonly front: CombatFront;
@@ -140,13 +134,13 @@ function columnsOf(front: CombatFront, resolved: boolean): Col[] {
     const plain = !resolved && !pair.blocked && !a.damage && !a.fallen;
     const key = plain ? copyKey(a) + (a.mark ?? "") : null;
     const at = key === null ? undefined : twins.get(key);
-    const power = a.gone ? 0 : Math.max(0, a.power ?? 0);
+    const damage = resolved ? pair.dealt : pair.predicted;
     if (at !== undefined) {
       const c = out[at]!;
-      out[at] = { ...c, copies: [...c.copies, a], power: c.power + power };
+      out[at] = { ...c, copies: [...c.copies, a], damage: damage === null ? c.damage : (c.damage ?? 0) + damage };
     } else {
       if (key !== null) twins.set(key, out.length);
-      out.push({ pair, copies: [a], power });
+      out.push({ pair, copies: [a], damage });
     }
   }
   return out;
@@ -182,7 +176,7 @@ interface Metrics {
 }
 
 const hasLane = (p: CombatPairing, resolved: boolean): boolean =>
-  p.blocked && !p.attacker.gone && (resolved ? p.dealt > 0 : p.attacker.keywords.includes("Trample"));
+  p.blocked && !p.attacker.gone && (resolved ? p.dealt > 0 : p.predicted === null ? p.attacker.keywords.includes("Trample") : p.predicted > 0);
 
 interface PlacedCol {
   readonly col: Col;
@@ -283,7 +277,7 @@ function emit(line: { groups: PlacedGrp[] }, m: Metrics, flow: Flow, origin: Pt,
       // A creature that has left the fight strikes nothing: its place is kept, its mark is not.
       if (a.gone && !(m.resolved && (p.dealt > 0 || p.blockers.some((b) => b.damage > 0)))) continue;
       if (m.raised) {
-        // Declared and unopposed so far: a raised point over the attacker, its power on it, and the planeswalker it
+        // Declared and unopposed so far: a raised point over the attacker, its forecast on it, and the planeswalker it
         // is aimed at when it is not at the player.
         out.strikes.push({
           key,
@@ -293,14 +287,14 @@ function emit(line: { groups: PlacedGrp[] }, m: Metrics, flow: Flow, origin: Pt,
           width: s,
           ...tag,
           pts: [pt(pc.ca, root), pt(pc.ca, m.cf + Math.min(m.G - 8, s * 2.9))],
-          figure: { at: pt(pc.ca, m.cf + r * 1.25), n: pc.col.power, dealt: false, r },
+          ...(pc.col.damage === null ? {} : { figure: { at: pt(pc.ca, m.cf + r * 1.25), n: pc.col.damage, dealt: false, r } }),
           ...(pg.grp.front.targetCard ? { aimed: pg.grp.front.targetCard } : {}),
         });
         continue;
       }
       if (!p.blocked) {
         const dealt = m.resolved;
-        const n = dealt ? p.dealt : pc.col.power;
+        const n = pc.col.damage;
         const state = dealt ? "dealt" : "set";
         if (pg.walkerC !== null) {
           // Onto the planeswalker it attacks: straight when it stands opposite, else by a yoke through the gap.
@@ -316,7 +310,7 @@ function emit(line: { groups: PlacedGrp[] }, m: Metrics, flow: Flow, origin: Pt,
             pts: straight
               ? [pt(pc.ca, root), pt(pc.ca, rank - 3)]
               : [pt(pc.ca, root), pt(pc.ca, mid), pt(pg.walkerC, mid), pt(pg.walkerC, rank - 3)],
-            figure: { at: pt(pc.ca, m.cf + (straight ? m.G * 0.36 : m.G * 0.27)), n, dealt, r },
+            ...(n === null ? {} : { figure: { at: pt(pc.ca, m.cf + (straight ? m.G * 0.36 : m.G * 0.27)), n, dealt, r } }),
           });
         } else
           out.strikes.push({
@@ -327,7 +321,7 @@ function emit(line: { groups: PlacedGrp[] }, m: Metrics, flow: Flow, origin: Pt,
             width: s,
             ...tag,
             pts: [pt(pc.ca, root), pt(pc.ca, edge)],
-            figure: { at: figureAt(pc.ca, 0.4), n, dealt, r },
+            ...(n === null ? {} : { figure: { at: figureAt(pc.ca, 0.4), n, dealt, r } }),
           });
         continue;
       }
@@ -364,8 +358,8 @@ function emit(line: { groups: PlacedGrp[] }, m: Metrics, flow: Flow, origin: Pt,
           heads: 1,
           width: Math.max(13, s * 0.78),
           pts: [pt(pc.ca, bend), pt(pc.cl, bend), pt(pc.cl, edge)],
-          ...(dealt
-            ? { figure: { at: figureAt(pc.cl, 0.46), n: p.dealt, dealt: true, r: r * 0.92 } }
+          ...(pc.col.damage !== null
+            ? { figure: { at: figureAt(pc.cl, 0.46), n: pc.col.damage, dealt, r: r * 0.92 } }
             : { label: { at: figureAt(pc.cl, 0.46), text: "Trample", along: true } }),
         });
       }
@@ -606,13 +600,13 @@ export function fableStateOf(view: BattleView, seats: readonly string[], tab: st
     );
   for (const f of fights) {
     const on = page.fights.includes(f);
-    const dealt = view.resolved;
+    const n = view.tallyBySeat.get(f.seat);
     tabs.set(f.seat, {
       role: "defender",
       shown: on,
       switchable: !on,
       // The defending plate holds the total.
-      seal: { n: dealt ? f.dealt : f.unblocked, dealt },
+      seal: n === undefined ? null : { n, label: view.tallyLabel },
     });
   }
   if (view.targeting || view.stackSeats.size) {

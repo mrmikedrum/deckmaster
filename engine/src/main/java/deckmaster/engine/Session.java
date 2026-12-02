@@ -194,8 +194,9 @@ final class Session {
     /** A person plays this seat through a client: priority stops on what the others put on the stack (see ManualController). */
     volatile boolean watching;
 
-    static Session atTable(String id, Setup setup, Path runsDir, String name) throws IOException {
+    static Session atTable(String id, Setup setup, Path runsDir, String name, Channel.CaptureGate gate) throws IOException {
         Session session = new Session(id, setup, runsDir, null, null);
+        session.channel.captureGate = gate;
         session.seatName = name;
         session.atTable = true;
         return session;
@@ -522,6 +523,18 @@ final class Session {
         return fingerprint(false);
     }
 
+    /** Exact state for the isolated integration engine, which has no browser bridge. */
+    Map<String, Object> testPreviewState(long id) {
+        Channel.Parked parked = channel.parked();
+        if (parked == null || parked.id() != id || channel.captureGate.closed) {
+            throw new IllegalStateException("that decision has passed");
+        }
+        var libraries = game.getPlayers().stream().map(player -> player.getCardsIn(ZoneType.Library).stream()
+                .map(card -> List.of(card.getId(), card.getName())).toList()).toList();
+        var dungeons = pilot.getCompletedDungeons().stream().map(Card::getName).toList();
+        return Map.of("ok", true, "libraries", libraries, "random", random.testState(), "dungeons", dungeons);
+    }
+
     /** With ids, card ids are included: they are expected to differ, but when nothing else does they can explain a later drift. */
     String fingerprint(boolean ids) {
         StringBuilder text = new StringBuilder(turnLabel()).append('\n');
@@ -697,11 +710,16 @@ final class Session {
             over = reason;
         }
         checkpoint = null; // a copy of the whole game: let it go with the game
-        if (game != null) {
-            game.setGameOver(GameEndReason.Draw);
-        }
-        if (channel.pending() != null) {
-            channel.resume(new Channel.Interrupt(false));
+        synchronized (channel.captureGate) {
+            synchronized (channel) {
+                channel.captureGate.closed = true;
+                if (game != null) {
+                    game.setGameOver(GameEndReason.Draw);
+                }
+                if (channel.pending() != null) {
+                    channel.resume(new Channel.Interrupt(false));
+                }
+            }
         }
     }
 
@@ -712,6 +730,9 @@ final class Session {
     String override(List<String> args) throws InterruptedException {
         if (channel.pending() == null) {
             throw new IllegalStateException("overrides happen while the game waits for a decision");
+        }
+        if (channel.pending().kind().equals("attack") || channel.pending().kind().equals("block")) {
+            throw new IllegalStateException("finish the combat declaration before changing the game state");
         }
         if (args.isEmpty()) {
             throw new IllegalArgumentException("override what?");
@@ -1024,6 +1045,9 @@ final class Session {
         if (card.isCreature()) {
             c.put("power", card.getNetPower());
             c.put("toughness", card.getNetToughness());
+            if (card.isInPlay()) {
+                c.put("combatPower", card.getNetCombatDamage());
+            }
             if (card.isSick()) {
                 c.put("sick", true);
             }
@@ -1240,6 +1264,11 @@ final class Session {
             log.add(e);
         }
         view.put("log", log);
+        var unpaidCombatCosts = combatFacts.unpaidCombatCosts();
+        if (!unpaidCombatCosts.isEmpty()) {
+            view.put("unpaidCombatCosts", unpaidCombatCosts);
+            view.put("combatCostToken", combatFacts.noticeToken);
+        }
         if (game.isGameOver()) {
             view.put("over", true);
         }

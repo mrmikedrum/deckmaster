@@ -154,6 +154,7 @@ export interface Rig {
 }
 
 export interface RigOptions {
+  readonly previews?: Readonly<Record<string, unknown>>;
   readonly update?: (s: AppState, m: Msg) => Step;
   readonly clientBuild?: string;
   /** Draw with the real stage, whose reports (consumed sets, landed moments) go back to the app. */
@@ -171,7 +172,7 @@ export interface RigOptions {
 
 export function rig(o: RigOptions = {}): Rig {
   let now = 0;
-  const transport = scriptedTransport({ clock: () => now, ...(o.catalog ? { catalog: o.catalog } : {}) });
+  const transport = scriptedTransport({ clock: () => now, ...(o.previews ? { previews: o.previews } : {}), ...(o.catalog ? { catalog: o.catalog } : {}) });
   const stage = o.stage ? new Stage() : null;
   const inputs = new Queue<InputMsg>();
   const motion = new Queue<MotionReading>(true);

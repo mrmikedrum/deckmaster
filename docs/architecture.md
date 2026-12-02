@@ -56,10 +56,10 @@ In manual mode, the agent decides:
   from a short list, and two-way choices such as heads or tails;
 - `order`: simultaneous triggers, and cards going back to the library;
 - `attack`: attackers, each with a defender;
-- `block`: blockers, each with the attacker it blocks (at a table).
+- `block`: blocker–attacker pairs (at a table). A blocker can occur in several pairs when Forge allows it.
 
-Attacks and blocks the rules refuse (goaded creatures kept home, a menace creature blocked by one) go to
-Forge's AI, on the record: Forge would otherwise ask again for ever.
+Forge validates an attack or block as a whole before the channel accepts the answer. The parked decision stays open
+with the reason if validation fails. Choosing Auto delegates explicitly and records Forge's answer.
 
 Every decision passes through one method (`ManualController.decide`), whoever answers it, and is logged with
 its options and answer: the agent's, a forced one, Forge's AI's (`by: ai`, including the ones the agent hands
@@ -358,6 +358,37 @@ the game, and needs no record of the other players' decisions, which is what mak
 table where people play. A copy that fails costs that stop its lookahead, never the game: its forks are refused
 with the error. `bench/fidelity.py --forks copy` and `bench/table_fidelity.py` measure it.
 
+### Combat what-if
+
+Attacks, blocks, and the beginning-of-combat editor expose a preview on their parked decision. While
+the channel holds the same gate as table teardown, Forge checks pairs and whole drafts using a scratch
+combat over the live cards and players. Only the live checks can certify a draft or prune an option.
+The bounded search marks eligible pairs unverified when it cannot finish. Both attack editors use
+these results for additions, replacements, and bulk attacks.
+
+The preview quotes required costs using Forge's `getAttackCost` and `getBlockCost` and marks them
+unverified. Forge validates the declaration before payment. A validation refusal keeps the same
+decision parked for edits. Accepted declarations continue through Forge's normal payment flow,
+which can drop unpaid assignments and proceed with the rest. A re-ask keeps the assignments Forge
+retained. Its preview reports any validation issue, and the answer follows the same continuation as
+main. Forge reports dropped assignments to the declaring seat per declaration. That seat keeps
+unacknowledged reports outside the game log window. After 31 individual reports, further reports
+are counted in one summary. The browser acknowledges each rendered notice using a token unique to
+its Forge session. The decision record and replay use the submitted declaration.
+
+The table and battle focus share one tally. Before the damage step they sum Forge's current
+`Card.getNetCombatDamage()` for unblocked attackers aimed at each player, including assignments
+from the draft. They display it as “N power unblocked.” Forge accounts for effects that assign
+damage using toughness. During damage the tally reports Forge's recorded hits.
+
+Forecasts are experimental and off by default. Set `DECKMASTER_COMBAT_FORECASTS=true` when starting
+the engine to enable them. A disposable copy can contribute an outcome after live legality is checked.
+It keeps cards visible to the asking seat, masks private cards, samples its own random sequence,
+and checks the live and copy positions for parity. It withholds the outcome at a known divergence
+or stack boundary. The copy simulates outside the capture gate. The channel and bridge recheck
+decision and game identity on return. Known fidelity gaps are tracked in the
+[roadmap](roadmap.md#forge-owned-game-choices).
+
 ## Tables: agents playing with people
 
 `deckmaster table DECK[,PLAN[,PILOT]]... --people N` hosts a Commander game over Forge's network play: one agent
@@ -479,6 +510,20 @@ engine to them. The rules:
   (`protocol/key.ts`); it is not unique (the same question asked twice shares a key), which is why the id is the
   guard. Each game's watcher reads its own seat's session and publishes a view only while its gen is the newest, so
   a late view from the last game never replaces the next one's snapshot.
+- **What-if** (`POST /api/what-if`): `{gen, id, revision, answer: [1-based option numbers]}` for a decision
+  with `whatIf: true` (a merged play stop uses its `ahead.refs` indices). The bridge guards the generation and
+  decision id before and after forwarding `what_if` to the parked engine session. The reply echoes `id` and `revision`
+  and includes `committable`, an optional player-facing `reason`, verified `available` pairs,
+  eligible `unverified` pairs, `costs`, and `limited` when search or experimental projection reached its budget.
+  Copy identity uses each pair's verified or unverified status alongside the ordered draft.
+  An attack pair for an assigned creature replaces its assignment. During attack planning,
+  `allAttack` maps an addition to the largest draft verified for its defender.
+  A pile drag sends optional `attackCandidates` with the unchanged draft. Forge replies with `attackSubset.additions`,
+  the largest verified subset of those candidates, and a `reason` when the full pile could not be added.
+  `paymentUnverified` and `validationUnverified` permit a final live check with `committable` false.
+  With experimental forecasts enabled, an optional `outcome` has `ifUnblocked`, `players` (damage and signed life/poison deltas),
+  `creatures` (id, died, final zone), individual `damage` and `assumptions`.
+  The browser debounces edits by 60 ms and drops stale replies. The engine caches up to 32 completed drafts per stop.
 - **Answer status**: every snapshot carries `answer`, null or `{key, id, attempt, state, error?}` for the last answer
   forwarded: `working` while the engine plays on to the next decision, then `applied`, or `refused` with the engine's
   reason. A second answer in the same game while an answer is still working is refused ("an answer is already being

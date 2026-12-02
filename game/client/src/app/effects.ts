@@ -1,12 +1,14 @@
 // Effects: what update asks the edges to do. Each carries the epoch it was made in; the loop runs them after the fold
 // and before the commit, and their results come back as messages through the sources, never as callbacks.
-import type { AnswerRequest, ClientLogEntry } from "../protocol";
+import type { AnswerRequest, ClientLogEntry, WhatIfRequest } from "../protocol";
 import type { Ack, AnswerToken, ClientLog, NewGameRequest, Transport } from "../transport";
+import { previewRevision } from "../play";
 import { mayGo } from "./answers";
 import type { AppState } from "./state";
 
 export type Effect =
   | { readonly kind: "answer"; readonly epoch: number; readonly token: AnswerToken; readonly body: AnswerRequest }
+  | { readonly kind: "whatIf"; readonly epoch: number; readonly body: WhatIfRequest }
   | { readonly kind: "ack"; readonly epoch: number; readonly v: number; readonly ack: Ack }
   | { readonly kind: "newGame"; readonly epoch: number; readonly req: NewGameRequest }
   | { readonly kind: "decks"; readonly epoch: number }
@@ -31,6 +33,9 @@ export function perform(e: Effect, ports: EffectPorts, s: AppState): void {
   switch (e.kind) {
     case "answer":
       if (e.epoch === epoch && mayGo(s.answer, e.token, s.session.stop)) ports.transport.answer(e.token, e.epoch, e.body);
+      return;
+    case "whatIf":
+      if (e.epoch === epoch && previewRevision(s.play) === e.body.revision) ports.transport.whatIf(epoch, e.body);
       return;
     case "ack":
       ports.transport.ack(e.epoch, e.v, e.ack);

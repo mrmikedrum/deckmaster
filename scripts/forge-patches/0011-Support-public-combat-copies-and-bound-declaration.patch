@@ -1,0 +1,600 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Deckmaster <deckmaster@localhost>
+Date: Tue, 1 Dec 2026 16:39:27 -0700
+Subject: [PATCH] Support public combat copies and bound declaration validation
+
+Goldfish-Upstream: local
+---
+ .../java/forge/ai/simulation/GameCopier.java  | 56 +++++++++++++++++--
+ .../java/forge/game/GameLogEntryType.java     |  3 +-
+ .../forge/game/combat/AttackConstraints.java  |  7 +++
+ .../java/forge/game/combat/CombatUtil.java    | 47 +++++++++++++---
+ .../forge/game/event/GameEventAddLog.java     |  8 ++-
+ .../java/forge/game/phase/PhaseHandler.java   | 55 +++++++++++++++++-
+ .../main/java/forge/game/player/Player.java   |  3 +
+ .../StaticAbilityCantAttackBlock.java         | 11 ++--
+ .../forge/game/trigger/TriggerHandler.java    |  4 ++
+ 9 files changed, 171 insertions(+), 23 deletions(-)
+
+diff --git a/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java b/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java
+index 37e370dbaa..24cb3b415b 100644
+--- a/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java
++++ b/forge-ai/src/main/java/forge/ai/simulation/GameCopier.java
+@@ -38,6 +38,7 @@ import java.util.Collections;
+ import java.util.HashMap;
+ import java.util.List;
+ import java.util.Map;
++import java.util.function.Predicate;
+ 
+ public class GameCopier {
+     private static final ZoneType[] ZONES = new ZoneType[] {
+@@ -56,6 +57,8 @@ public class GameCopier {
+     private CopiedGameObjectMap gameObjectMap;
+     private GameSnapshot snapshot = null;
+     /** Copy the spells on the stack too (see {@link GameSimulator#COPY_STACK}); decided per copier. */
++    private boolean publicOnly;
++    private Predicate<Card> visible;
+     private boolean copyStack = GameSimulator.COPY_STACK;
+     private final Map<SpellAbility, SpellAbility> stackMap = new HashMap<>();
+ 
+@@ -72,6 +75,18 @@ public class GameCopier {
+         return this;
+     }
+ 
++    /** Keep visible cards and private zone counts while withholding the other cards and deck lists. */
++    public GameCopier publicOnly(Predicate<Card> visible) {
++        publicOnly = true;
++        this.visible = visible;
++        return this;
++    }
++
++    private boolean privateCard(ZoneType zone, Card card) {
++        return publicOnly && (zone.isHidden() || zone == ZoneType.Exile && card.isFaceDown())
++                && !visible.test(card);
++    }
++
+     public Game getOriginalGame() {
+         return origGame;
+     }
+@@ -104,6 +119,9 @@ public class GameCopier {
+     }
+     public Game makeCopy(PhaseType advanceToPhase, Player aiPlayer) {
+         if (origGame.EXPERIMENTAL_RESTORE_SNAPSHOT) {
++            if (publicOnly) {
++                throw new IllegalStateException("A public copy requires the game copier");
++            }
+             // How do we advance to phase when using restores?
+             return snapshot.makeCopy();
+         }
+@@ -179,14 +197,23 @@ public class GameCopier {
+         final IEntityMap commanderMap = lenientMap(newGame);
+         for (Player origPlayer : playerMap.keySet()) {
+             Player newPlayer = playerMap.get(origPlayer);
++            newPlayer.setAttackedPlayersMyLastTurn(origPlayer.getAttackedPlayersMyLastTurn().stream()
++                    .map(playerMap::get).filter(Objects::nonNull).toList());
+             origPlayer.copyCommandersToSnapshot(newPlayer, c -> (Card) commanderMap.map(c));
+             origPlayer.copyEffectCardsToSnapshot(newPlayer, c -> (Card) commanderMap.map(c));
++            for (Card dungeon : origPlayer.getCompletedDungeons()) {
++                newPlayer.addCompletedDungeon(createCardCopy(newGame, newPlayer, dungeon, aiPlayer));
++            }
++            newPlayer.setVenturedThisTurn(origPlayer.getVenturedThisTurn());
+             ((PlayerZoneBattlefield) newPlayer.getZone(ZoneType.Battlefield)).setTriggers(true);
+         }
+         newGame.getTriggerHandler().clearSuppression(TriggerType.ChangesZone);
+ 
+         for (Card c : newGame.getCardsInGame()) {
+             Card origCard = (Card) reverseFind(c);
++            if (privateCard(c.getZone().getZoneType(), origCard)) {
++                continue;
++            }
+             // what a card holds on to other cards with: an imprint (Chrome Mox's colors), cards exiled with it (cast
+             // from exile, returned when it leaves), encoded and chosen cards
+             c.addImprintedCards(mapCards(origCard.getImprintedCards(), commanderMap));
+@@ -209,6 +236,12 @@ public class GameCopier {
+             // what exiled it decides whether it may be cast from exile later (warp)
+             c.setExiledSA(origCard.getExiledSA());
+             c.setClassLevel(origCard.getClassLevel());
++            if (origCard.hasChosenColor()) {
++                c.setChosenColors(Lists.newArrayList(origCard.getChosenColors()));
++            }
++            if (origCard.hasChosenNumber() && origCard.getChosenNumber().toString().equals(origCard.getView().getChosenNumber())) {
++                c.setChosenNumber(origCard.getChosenNumber());
++            }
+             if (origCard.isPlotted()) {
+                 newGame.getTriggerHandler().setSuppressAllTriggers(true);
+                 c.setPlotted(true); // becoming plotted already triggered in the original game
+@@ -267,7 +300,7 @@ public class GameCopier {
+ 
+         newGame.getAction().checkStaticAbilities(); // abilities statics grant, for the stack's entries to be found
+ 
+-        if (copyStack)
++        if (copyStack && !publicOnly)
+             copyStack(origGame, newGame, gameObjectMap);
+         // after the stack: a Saga or dungeon whose last chapter or room is still on it stays
+         newGame.getAction().checkStateEffects(true); //ensure state based effects and triggers are updated
+@@ -489,9 +522,9 @@ public class GameCopier {
+     }
+ 
+     private RegisteredPlayer clonePlayer(RegisteredPlayer p) {
+-        RegisteredPlayer clone = new RegisteredPlayer(p.getDeck());
++        RegisteredPlayer clone = new RegisteredPlayer(publicOnly ? new forge.deck.Deck("Public position") : p.getDeck());
+         LobbyPlayer lp = p.getPlayer();
+-        if (!(lp instanceof LobbyPlayerAi)) {
++        if (publicOnly || !(lp instanceof LobbyPlayerAi)) {
+             // TODO should probably also override them if they're normal AI
+             lp = new LobbyPlayerAi(p.getPlayer().getName(), Sets.newHashSet(AIOption.USE_FULL_SIMULATION));
+         }
+@@ -529,6 +562,7 @@ public class GameCopier {
+ 
+         for (ZoneType zone : ZONES) {
+             for (Card card : origGame.getCardsIn(zone)) {
++                forge.util.AITimeoutTracker.check();
+                 addCard(newGame, zone, card, aiPlayer);
+             }
+             // TODO CardsAddedThisTurn is now messed up
+@@ -674,6 +708,8 @@ public class GameCopier {
+         for (StaticAbility stAb : c.getStaticAbilities()) {
+             newCard.addStaticAbility(stAb.copy(newCard, true));
+         }
++        c.getTriggers().forEach(trigger -> newCard.addTrigger(trigger.copy(newCard, true)));
++        c.getReplacementEffects().forEach(effect -> newCard.addReplacementEffect(effect.copy(newCard, true)));
+         for (SpellAbility sa : c.getSpellAbilities()) {
+             SpellAbility saCopy = sa.copy(newCard, true);
+             if (saCopy != null) {
+@@ -689,6 +725,17 @@ public class GameCopier {
+     private void addCard(Game newGame, ZoneType zone, Card c, Player aiPlayer) {
+         // an effect owned by a player who left the game works on from another player's command zone
+         final Player owner = playerMap.containsKey(c.getOwner()) ? playerMap.get(c.getOwner()) : newGame.getPlayer(c.getOwner().getId());
++        if (privateCard(zone, c)) {
++            final Card placeholder = new Card(c.getId(), hidden_info_card, newGame);
++            placeholder.setOwner(owner);
++            if (zone == ZoneType.Exile) {
++                placeholder.turnFaceDownNoUpdate();
++            }
++            cardMap.put(c, placeholder);
++            final Player zoneOwner = playerMap.getOrDefault(c.getZone().getPlayer(), owner);
++            zoneOwner.getZone(zone).add(placeholder);
++            return;
++        }
+         final Card newCard = createCardCopy(newGame, owner, c, aiPlayer);
+         cardMap.put(c, newCard);
+         if (c.getCurrentRoom() != null) {
+@@ -786,9 +833,6 @@ public class GameCopier {
+             if (c.hasChosenType2()) {
+                 newCard.setChosenType2(c.getChosenType2());
+             }
+-            if (c.hasChosenColor()) {
+-                newCard.setChosenColors(Lists.newArrayList(c.getChosenColors()));
+-            }
+             if (c.hasNamedCard()) {
+                 newCard.setNamedCards(Lists.newArrayList(c.getNamedCards()));
+             }
+diff --git a/forge-game/src/main/java/forge/game/GameLogEntryType.java b/forge-game/src/main/java/forge/game/GameLogEntryType.java
+index 687c71ac3a..5682d14bff 100644
+--- a/forge-game/src/main/java/forge/game/GameLogEntryType.java
++++ b/forge-game/src/main/java/forge/game/GameLogEntryType.java
+@@ -20,7 +20,8 @@ public enum GameLogEntryType {
+     STACK_ADD("Add To Stack"),
+     EFFECT_REPLACED("Replacement Effect"),
+     MANA("Mana"),
+-    PHASE("Phase");
++    PHASE("Phase"),
++    COMBAT_COST_UNPAID("Unpaid Combat Cost");
+     
+     private final String caption; 
+     GameLogEntryType(String name) {
+diff --git a/forge-game/src/main/java/forge/game/combat/AttackConstraints.java b/forge-game/src/main/java/forge/game/combat/AttackConstraints.java
+index 0f9a2fb72a..4b031b07b1 100644
+--- a/forge-game/src/main/java/forge/game/combat/AttackConstraints.java
++++ b/forge-game/src/main/java/forge/game/combat/AttackConstraints.java
+@@ -44,6 +44,7 @@ public class AttackConstraints {
+ 
+         // TODO extend for "SharedTurnModes"
+         for (final Card possibleAttacker : possibleAttackers) {
++            forge.util.AITimeoutTracker.check();
+             restrictions.put(possibleAttacker, new AttackRestriction(possibleAttacker, possibleDefenders));
+ 
+             final Multimap<Card, StaticAbility> causesToAttack = StaticAbilityMustAttack.getAttackRequirements(possibleAttacker,
+@@ -87,6 +88,7 @@ public class AttackConstraints {
+         // First, remove all requirements of creatures that aren't going attack this combat anyway
+         final CardCollection attackersToRemove = new CardCollection();
+         for (final Card attacker : myPossibleAttackers) {
++            forge.util.AITimeoutTracker.check();
+             final Set<AttackRestrictionType> types = restrictions.get(attacker).getTypes();
+             if ((types.contains(AttackRestrictionType.NEED_TWO_OTHERS)     && myMax <= 2
+                     ) || (
+@@ -105,6 +107,7 @@ public class AttackConstraints {
+ 
+         // Next, remove creatures with constraints that can't be fulfilled.
+         for (final Card attacker : myPossibleAttackers) {
++            forge.util.AITimeoutTracker.check();
+             final Set<AttackRestrictionType> types = restrictions.get(attacker).getTypes();
+             if (types.contains(AttackRestrictionType.NEED_BLACK_OR_GREEN)) {
+                 if (!myPossibleAttackers.anyMatch(AttackRestrictionType.NEED_BLACK_OR_GREEN.getPredicate(attacker))) {
+@@ -123,6 +126,7 @@ public class AttackConstraints {
+ 
+         // First, successively try each creature that must attack alone.
+         for (final Card attacker : myPossibleAttackers) {
++            forge.util.AITimeoutTracker.check();
+             if (restrictions.get(attacker).getTypes().contains(AttackRestrictionType.ONLY_ALONE)) {
+                 final Attack attack = findFirst(reqs, attacker);
+                 if (attack == null) {
+@@ -146,6 +150,7 @@ public class AttackConstraints {
+         // i.e. per-JVM-random - which made the AI's attack nondeterministic.
+         final FCollection<Map<Card, GameEntity>> legalAttackers = collectLegalAttackers(reqs, myMax);
+         for (final Map<Card, GameEntity> attackMap : legalAttackers) {
++            forge.util.AITimeoutTracker.check();
+             possible.put(attackMap, countViolations(attackMap));
+         }
+         int empty = countViolations(Collections.emptyMap());
+@@ -165,6 +170,7 @@ public class AttackConstraints {
+                 (collectLegalAttackers(Collections.emptyMap(), deepClone(reqs), new CardCollection(), maximum));
+     }
+     private List<Map<Card, GameEntity>> collectLegalAttackers(final Map<Card, GameEntity> attackers, final List<Attack> reqs, final CardCollection reserved, final int maximum) {
++        forge.util.AITimeoutTracker.check();
+         final List<Map<Card, GameEntity>> result = Lists.newLinkedList();
+ 
+         int localMaximum = maximum;
+@@ -388,6 +394,7 @@ public class AttackConstraints {
+ 
+         int violations = 0;
+         for (final Card possibleAttacker : possibleAttackers) {
++            forge.util.AITimeoutTracker.check();
+             final AttackRequirement requirement = requirements.get(possibleAttacker);
+             if (requirement != null) {
+                 violations += requirement.countViolations(attackers.get(possibleAttacker), attackers);
+diff --git a/forge-game/src/main/java/forge/game/combat/CombatUtil.java b/forge-game/src/main/java/forge/game/combat/CombatUtil.java
+index 5e50a0f11e..c2dd58ff6d 100644
+--- a/forge-game/src/main/java/forge/game/combat/CombatUtil.java
++++ b/forge-game/src/main/java/forge/game/combat/CombatUtil.java
+@@ -35,6 +35,7 @@ import forge.game.staticability.StaticAbilityCantAttackBlock;
+ import forge.game.staticability.StaticAbilityMustBlock;
+ import forge.game.trigger.TriggerType;
+ import forge.game.zone.ZoneType;
++import forge.util.AITimeoutTracker;
+ import forge.util.TextUtil;
+ import forge.util.collect.FCollection;
+ import forge.util.collect.FCollectionView;
+@@ -332,6 +333,7 @@ public class CombatUtil {
+         // Sort abilities to apply them in proper order
+         boolean noCost = true;
+         for (Card card : game.getCardsIn(ZoneType.STATIC_ABILITIES_SOURCE_ZONES)) {
++            AITimeoutTracker.check();
+             for (final StaticAbility stAb : card.getStaticAbilities()) {
+                 Cost c1 = stAb.getBlockCost(blocker, attacker);
+                 if (c1 != null) {
+@@ -425,11 +427,14 @@ public class CombatUtil {
+             return false;
+         }
+ 
+-        CardCollection allOtherBlockers = combat.getAllBlockers();
+-        allOtherBlockers.remove(blocker);
+-        final int blockersFromOnePlayer = CardLists.count(allOtherBlockers, CardPredicates.isController(blocker.getController()));
+-        if (blockersFromOnePlayer >= StaticAbilityBlockRestrict.blockRestrictNum(blocker.getController())) {
+-            return false;
++        final int limit = StaticAbilityBlockRestrict.blockRestrictNum(blocker.getController());
++        if (limit != Integer.MAX_VALUE) {
++            CardCollection allOtherBlockers = combat.getAllBlockers();
++            allOtherBlockers.remove(blocker);
++            final int blockersFromOnePlayer = CardLists.count(allOtherBlockers, CardPredicates.isController(blocker.getController()));
++            if (blockersFromOnePlayer >= limit) {
++                return false;
++            }
+         }
+ 
+         return canBlock(blocker);
+@@ -564,6 +569,7 @@ public class CombatUtil {
+     public static boolean canBeBlocked(final Card attacker, final List<Card> blockers, final Combat combat) {
+         int blocks = 0;
+         for (final Card blocker : blockers) {
++            AITimeoutTracker.check();
+             if (canBlock(attacker, blocker)) {
+                 blocks++;
+             }
+@@ -600,15 +606,30 @@ public class CombatUtil {
+     // TODO according to 509.1c, this should really check if the maximum possible is already fulfilled
+     public static List<Card> findFreeBlockers(List<Card> defendersArmy, Combat combat) {
+         final CardCollection freeBlockers = new CardCollection();
++        final Map<Card, CardCollection> eligibleBlockers = new HashMap<>();
+         for (Card blocker : defendersArmy) {
++            AITimeoutTracker.check();
+             if (canBlock(blocker) && !mustBlockAnAttacker(blocker, combat, null)) {
+                 CardCollection blockedAttackers = combat.getAttackersBlockedBy(blocker);
+                 boolean blockChange = blockedAttackers.isEmpty();
+                 for (Card attacker : blockedAttackers) {
+-                    // check if we could unblock something
+-                    List<Card> blockersReduced = combat.getBlockers(attacker);
+-                    blockersReduced.remove(blocker);
+-                    if (canBlockMoreCreatures(blocker, blockedAttackers) || canBeBlocked(attacker, blockersReduced, combat)) {
++                    if (canBlockMoreCreatures(blocker, blockedAttackers)) {
++                        blockChange = true;
++                        break;
++                    }
++                    // The simulated removal changes only which blockers count. Reuse their pair checks.
++                    CardCollection eligible = eligibleBlockers.computeIfAbsent(attacker, a -> {
++                        CardCollection cards = new CardCollection();
++                        for (Card assigned : combat.getBlockers(a)) {
++                            AITimeoutTracker.check();
++                            if (canBlock(a, assigned)) {
++                                cards.add(assigned);
++                            }
++                        }
++                        return cards;
++                    });
++                    int remaining = eligible.size() - (eligible.contains(blocker) ? 1 : 0);
++                    if (canAttackerBeBlockedWithAmount(attacker, remaining, combat)) {
+                         blockChange = true;
+                         break;
+                     }
+@@ -639,6 +660,7 @@ public class CombatUtil {
+ 
+         // if a creature does not block but should, return false
+         for (final Card blocker : defendersArmy) {
++            AITimeoutTracker.check();
+             if (!blocker.getMustBlockCards().isEmpty()) {
+                 final CardCollectionView blockedSoFar = combat.getAttackersBlockedBy(blocker);
+                 for (Card cardToBeBlocked : blocker.getMustBlockCards()) {
+@@ -651,7 +673,9 @@ public class CombatUtil {
+                     int potentialBlockers = 0;
+                     // if the attacker can only be blocked with multiple creatures check if that's possible
+                     for (int i = 0; i < additionalBlockers; i++) {
++                        AITimeoutTracker.check();
+                         for (Card freeBlocker: new CardCollection(freeBlockers)) {
++                            AITimeoutTracker.check();
+                             if (freeBlocker != blocker && canBlock(cardToBeBlocked, freeBlocker)) {
+                                 freeBlockers.remove(freeBlocker);
+                                 potentialBlockers++;
+@@ -696,6 +720,7 @@ public class CombatUtil {
+ 
+         // Creatures that aren't allowed to block unless certain restrictions are met.
+         for (final Card blocker : blockers) {
++            AITimeoutTracker.check();
+             boolean cantBlockAlone = blocker.hasKeyword("CARDNAME can't attack or block alone.") || blocker.hasKeyword("CARDNAME can't block alone.");
+             if (blockers.size() < 2 && cantBlockAlone) {
+                 return TextUtil.concatWithSpace(blocker.toString(), "can't block alone.");
+@@ -706,6 +731,7 @@ public class CombatUtil {
+                 int power = blocker.getNetPower();
+                 // Note: This is O(n^2), but there shouldn't generally be many creatures with the above keyword.
+                 for (Card blocker2 : blockers) {
++                    AITimeoutTracker.check();
+                     if (blocker2.getNetPower() > power) {
+                         found = true;
+                         break;
+@@ -723,6 +749,7 @@ public class CombatUtil {
+         }
+ 
+         for (final Card attacker : attackers) {
++            AITimeoutTracker.check();
+             int cntBlockers = combat.getBlockers(attacker).size();
+             // don't accept blocker amount for attackers with keyword defining valid blockers amount
+             if (cntBlockers > 0 && !canAttackerBeBlockedWithAmount(attacker, cntBlockers, combat))
+@@ -754,6 +781,7 @@ public class CombatUtil {
+         final CardCollection requirementCards = new CardCollection();
+         final Player defender = blocker.getController();
+         for (final Card attacker : attackers) {
++            AITimeoutTracker.check();
+             // the lure check reads the attacker's own keywords; getBlockCost walks every card in the game
+             if (attackerLureSatisfied(attacker, blocker, combat.getBlockers(attacker))) {
+                 continue;
+@@ -778,6 +806,7 @@ public class CombatUtil {
+         }
+ 
+         for (final Card attacker : blocker.getMustBlockCards()) {
++            AITimeoutTracker.check();
+             if (getBlockCost(blocker.getGame(), blocker, attacker) != null) {
+                 continue;
+             }
+diff --git a/forge-game/src/main/java/forge/game/event/GameEventAddLog.java b/forge-game/src/main/java/forge/game/event/GameEventAddLog.java
+index 262b62beb2..751d0546df 100644
+--- a/forge-game/src/main/java/forge/game/event/GameEventAddLog.java
++++ b/forge-game/src/main/java/forge/game/event/GameEventAddLog.java
+@@ -3,8 +3,14 @@ package forge.game.event;
+ import forge.game.GameLogEntryType;
+ import forge.game.card.Card;
+ import forge.game.card.CardView;
++import forge.game.player.PlayerView;
+ 
+-public record GameEventAddLog(GameLogEntryType type, String message, CardView sourceCard) implements GameEvent {
++public record GameEventAddLog(GameLogEntryType type, String message, CardView sourceCard,
++                              PlayerView noticeFor) implements GameEvent {
++
++    public GameEventAddLog(GameLogEntryType type, String message, CardView sourceCard) {
++        this(type, message, sourceCard, null);
++    }
+ 
+     public GameEventAddLog(GameLogEntryType type, String message) {
+         this(type, message, (CardView) null);
+diff --git a/forge-game/src/main/java/forge/game/phase/PhaseHandler.java b/forge-game/src/main/java/forge/game/phase/PhaseHandler.java
+index 7abfd388cb..9a3931c8f5 100644
+--- a/forge-game/src/main/java/forge/game/phase/PhaseHandler.java
++++ b/forge-game/src/main/java/forge/game/phase/PhaseHandler.java
+@@ -68,6 +68,7 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+ 
+     // Start turn at 0, since we start even before first untap
+     private PhaseType phase = null;
++    private transient boolean retryingAttackDeclaration;
+     private int turn = 0;
+ 
+     private final transient Stack<ExtraTurn> extraTurns = new Stack<>();
+@@ -533,11 +534,33 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+         }
+     }
+ 
++    private static String combatantName(Card card) {
++        return card.isFaceDown() ? "A face-down creature" : card.getName();
++    }
++
++    private void reportUnpaidCombatCosts(Map<String, Integer> dropped, String action, Player declarer) {
++        if (dropped.isEmpty()) {
++            return;
++        }
++        String message = dropped.entrySet().stream()
++                .map(entry -> entry.getKey() + (entry.getValue() == 1 ? "" : " (×" + entry.getValue() + ")"))
++                .collect(java.util.stream.Collectors.joining(", "));
++        game.fireEvent(new GameEventAddLog(GameLogEntryType.COMBAT_COST_UNPAID,
++                message + " because " + (dropped.size() == 1 && dropped.values().iterator().next() == 1
++                        ? "its " + action + " cost wasn't paid." : "their " + action + " costs weren't paid."),
++                null, declarer.getView()));
++    }
++
++    public final boolean isRetryingAttackDeclaration() {
++        return retryingAttackDeclaration;
++    }
++
+     private void declareAttackersTurnBasedAction() {
+         final Player whoDeclares = Objects.requireNonNullElse(playerTurn.getDeclaresAttackers(), playerTurn);
+ 
+         if (CombatUtil.canAttack(playerTurn)) {
+             boolean success = false;
++            boolean retry = false;
+             do {
+                 if (game.isGameOver()) { // they just like to close window at any moment
+                     return;
+@@ -546,7 +569,13 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+                 if (!game.getUndoManager().isOwner(whoDeclares)) {
+                     game.getUndoManager().barrier("Opponent declared attackers");
+                 }
+-                whoDeclares.getController().declareAttackers(playerTurn, combat);
++                retryingAttackDeclaration = retry;
++                try {
++                    whoDeclares.getController().declareAttackers(playerTurn, combat);
++                } finally {
++                    retryingAttackDeclaration = false;
++                }
++                retry = true;
+                 combat.removeAbsentCombatants();
+ 
+                 success = CombatUtil.validateAttackers(combat);
+@@ -578,11 +607,13 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+                     possibleExerters.addAll(possibleEnlisters);
+                 }
+ 
++                Map<String, Integer> unpaid = new LinkedHashMap<>();
+                 for (final Card attacker : combat.getAttackers()) {
+                     // TODO currently doesn't refund previous attackers (can really only happen if you cancel paying for a creature with an attack requirement that could be satisfied without a tax)
+                     final boolean canAttack = CombatUtil.checkPropagandaEffects(game, attacker, combat, possibleExerters);
+ 
+                     if (!canAttack) {
++                        unpaid.merge(combatantName(attacker) + " stayed home", 1, Integer::sum);
+                         combat.removeFromCombat(attacker);
+                         if (untapFromCancel.contains(attacker)) {
+                             attacker.setTapped(false);
+@@ -599,6 +630,7 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+                         }
+                     }
+                 }
++                reportUnpaidCombatCosts(unpaid, "attack", whoDeclares);
+             } while (!success);
+ 
+             CardCollection tapped = new CardCollection();
+@@ -693,17 +725,22 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+             }
+ 
+             // Handles removing cards like Mogg Flunkies from combat if group block didn't occur
++            Map<String, Integer> unpaid = new LinkedHashMap<>();
+             for (Card blocker : CardLists.filterControlledBy(combat.getAllBlockers(), p)) {
+                 final List<Card> attackers = combat.getAttackersBlockedBy(blocker);
+                 for (Card attacker : attackers) {
+                     boolean hasPaid = CombatUtil.payRequiredBlockCosts(game, blocker, attacker);
+ 
+                     if (!hasPaid) {
++                        unpaid.merge(combatantName(blocker) + " did not block " + combatantName(attacker),
++                                1, Integer::sum);
+                         combat.removeBlockAssignment(attacker, blocker);
+                     }
+                 }
+             }
+ 
++            reportUnpaidCombatCosts(unpaid, "block", whoDeclaresBlockers);
++
+             // We may need to do multiple iterations removing blockers, since removing one may invalidate
+             // others. The loop below is structured so that if no blockers were removed, no extra passes
+             // are needed.
+@@ -1284,6 +1321,22 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+         return true;
+     }
+ 
++    /** Advance a projection without handing queued abilities to the priority machinery. */
++    public final void devAdvanceToPhaseBeforePriority(PhaseType targetPhase, Runnable boundary) {
++        final boolean reversed = playerTurn.isPhasesReversed();
++        boundary.run();
++        while (!game.isGameOver() && phase.isBefore(targetPhase, reversed)) {
++            onPhaseEnd();
++            boundary.run();
++            if (game.isGameOver()) {
++                return;
++            }
++            advanceToNextPhase();
++            onPhaseBegin();
++            boundary.run();
++        }
++    }
++
+     // this is a hack for the setup game state mode, do not use outside of devSetupGameState code
+     // as it avoids calling any of the phase effects that may be necessary in a less enforced context
+     /**
+diff --git a/forge-game/src/main/java/forge/game/player/Player.java b/forge-game/src/main/java/forge/game/player/Player.java
+index 498578adc3..d3f4f6a795 100644
+--- a/forge-game/src/main/java/forge/game/player/Player.java
++++ b/forge-game/src/main/java/forge/game/player/Player.java
+@@ -1890,6 +1890,9 @@ public class Player extends GameEntity implements Comparable<Player> {
+     public final void incrementVenturedThisTurn() {
+         venturedThisTurn++;
+     }
++    public final void setVenturedThisTurn(int value) {
++        venturedThisTurn = value;
++    }
+     public final void resetVenturedThisTurn() {
+         venturedThisTurn = 0;
+     }
+diff --git a/forge-game/src/main/java/forge/game/staticability/StaticAbilityCantAttackBlock.java b/forge-game/src/main/java/forge/game/staticability/StaticAbilityCantAttackBlock.java
+index f0554b1e64..0b8fa9b51a 100644
+--- a/forge-game/src/main/java/forge/game/staticability/StaticAbilityCantAttackBlock.java
++++ b/forge-game/src/main/java/forge/game/staticability/StaticAbilityCantAttackBlock.java
+@@ -25,6 +25,7 @@ import forge.game.GameEntity;
+ import forge.game.ability.AbilityUtils;
+ import forge.game.card.Card;
+ import forge.game.card.CardCollection;
++import forge.game.card.CardCopyService;
+ import forge.game.cost.Cost;
+ import forge.game.keyword.Keyword;
+ import forge.game.player.Player;
+@@ -345,18 +346,18 @@ public class StaticAbilityCantAttackBlock {
+         String costString = stAb.getParam("Cost");
+         if (stAb.hasSVar(costString)) {
+             boolean remember = stAb.hasParam("RememberingAttacker");
++            // Bind the remembered attacker to a temporary host, leaving the live trait untouched.
++            final Card costHost = remember ? CardCopyService.getLKICopy(hostCard) : hostCard;
+             if (remember) {
+-                hostCard.addRemembered(attacker);
++                costHost.addRemembered(attacker);
+             }
++            final StaticAbility costAbility = remember ? stAb.copy(costHost, true) : stAb;
+             // keep X shards
+             boolean addX = costString.startsWith("X");
+-            costString = Integer.toString(AbilityUtils.calculateAmount(hostCard, stAb.getSVar(costString), stAb));
++            costString = Integer.toString(AbilityUtils.calculateAmount(costHost, costAbility.getSVar(costString), costAbility));
+             if (addX) {
+                 costString += " X";
+             }
+-            if (remember) {
+-                hostCard.removeRemembered(attacker);
+-            }
+         }
+ 
+         Cost cost = new Cost(costString, true);
+diff --git a/forge-game/src/main/java/forge/game/trigger/TriggerHandler.java b/forge-game/src/main/java/forge/game/trigger/TriggerHandler.java
+index 686a7cd7fb..0d822bd50b 100644
+--- a/forge-game/src/main/java/forge/game/trigger/TriggerHandler.java
++++ b/forge-game/src/main/java/forge/game/trigger/TriggerHandler.java
+@@ -59,6 +59,10 @@ public class TriggerHandler {
+         delayedTriggers.add(trig);
+     }
+ 
++    public final boolean hasDelayedTriggers() {
++        return !delayedTriggers.isEmpty() || !playerDefinedDelayedTriggers.isEmpty();
++    }
++
+     public final void clearDelayedTrigger() {
+         delayedTriggers.clear();
+     }

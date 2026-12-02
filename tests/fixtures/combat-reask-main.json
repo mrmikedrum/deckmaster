@@ -1,0 +1,66 @@
+{
+  "main": "5aea78057ac7944d43fc4b6c7b6b4ccafecf0d25",
+  "traces": {
+    "pass": {
+      "retry": {
+        "shown": [
+          "Mogg Flunkies"
+        ],
+        "accepted": [],
+        "offered": [
+          "Mogg Flunkies 3/3 -> Opp 1",
+          "Qal Sisma Behemoth 5/5 -> Opp 1"
+        ]
+      },
+      "phase": "MAIN2",
+      "life": {
+        "You": 40,
+        "Opp 1": 40
+      },
+      "tapped": []
+    },
+    "supplement": {
+      "retry": {
+        "shown": [
+          "Juggernaut",
+          "Orcish Conscripts"
+        ],
+        "accepted": [
+          "Grizzly Bears 2/2 -> Opp 1"
+        ],
+        "offered": [
+          "Orcish Conscripts 2/2 -> Opp 1",
+          "Juggernaut 5/3 -> Opp 1",
+          "Qal Sisma Behemoth 5/5 -> Opp 1",
+          "Grizzly Bears 2/2 -> Opp 1"
+        ]
+      },
+      "phase": "MAIN2",
+      "life": {
+        "You": 40,
+        "Opp 1": 31
+      },
+      "tapped": [
+        "Orcish Conscripts",
+        "Juggernaut",
+        "Grizzly Bears"
+      ]
+    },
+    "empty": {
+      "retry": {
+        "shown": [],
+        "accepted": [],
+        "offered": [
+          "Juggernaut 5/3 -> Opponent",
+          "Juggernaut 5/3 -> Dack"
+        ]
+      },
+      "phase": "MAIN2",
+      "life": {
+        "You": 40,
+        "Opponent": 40,
+        "Dack": 35
+      }
+    }
+  }
+}

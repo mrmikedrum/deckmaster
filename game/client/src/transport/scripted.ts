@@ -1,3 +1,4 @@
+import { decodeWhatIf } from "../protocol";
 // The scripted adapter, for Vitest, the workbench and recordings: the script pushes bridge envelopes and replies, and
 // every event (answer outcomes included) is delivered inside a drain, never through fetch, so no microtask decides
 // what a frame shows. Snapshots go through the same feed as the long poll's (decode, continuity, epochs, acks): one
@@ -32,11 +33,14 @@ export interface ScriptedTransport extends Transport {
   readonly newGames: readonly NewGameRequest[];
   readonly deckRequests: number;
   readonly acks: readonly { readonly v: number; readonly ack: Ack }[];
+  readonly combatCostAcks: readonly { readonly gen: number; readonly token: string; readonly through: number }[];
   /** Envelopes pushed and not yet released. */
   readonly backlog: number;
 }
 
 export interface ScriptedOptions {
+  /** Recorded preview replies keyed by the picked option numbers joined by commas. */
+  readonly previews?: Readonly<Record<string, unknown>>;
   /** The clock events are stamped with (a test's virtual clock). */
   readonly clock: () => Ms;
   /** Answer every sent answer with this at once (the workbench); undefined leaves replies to the script. */
@@ -52,6 +56,7 @@ export function scriptedTransport(opts: ScriptedOptions): ScriptedTransport {
   const answers: SentAnswer[] = [];
   const newGames: NewGameRequest[] = [];
   const acks: { v: number; ack: Ack }[] = [];
+  const combatCostAcks: { gen: number; token: string; through: number }[] = [];
   const cardRequests: (readonly string[])[] = [];
   let unanswered: { epoch: number; names: readonly string[] }[] = [];
   let running = false;
@@ -95,10 +100,20 @@ export function scriptedTransport(opts: ScriptedOptions): ScriptedTransport {
       if (!feed.ack(epoch, v, ack)) return;
       release();
     },
+    ackCombatCosts(gen, token, through) {
+      combatCostAcks.push({ gen, token, through });
+    },
+    combatCostAcks,
     answer(token, epoch, body) {
       feed.note(epoch);
       answers.push({ token, epoch, body, at: opts.clock() });
       if (opts.autoReply) emit({ t: "answered", ...base(), epoch, token, outcome: opts.autoReply });
+    },
+    whatIf(epoch, body) {
+      const key = body.attackCandidates ? `${body.answer.join(",")}|${body.attackCandidates.join(",")}` : body.answer.join(",");
+      const recorded = opts.previews?.[key];
+      const json = recorded && typeof recorded === "object" ? { ...recorded, ok: true, id: body.id, revision: body.revision } : null;
+      emit({ t: "whatIf", ...base(), epoch, revision: body.revision, result: decodeWhatIf(json, body) });
     },
     newGame(epoch, req) {
       feed.note(epoch);

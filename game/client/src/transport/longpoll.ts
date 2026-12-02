@@ -1,6 +1,7 @@
 // The production adapter: GET api/view?v=N long polls (the bridge answers when its version passes N, after 20 s with
 // the same snapshot, or at once when N is ahead of a restarted bridge), answers and requests over POST. Time comes only
 // from platform. The client never resends an answer on its own.
+import { decodeWhatIf } from "../protocol";
 import type { AnswerRequest } from "../protocol";
 import { after, now, Queue } from "../platform";
 import type { Cancel } from "../platform";
@@ -30,9 +31,11 @@ export function longPollTransport(opts: LongPollOptions = {}): Transport {
   let run = 0; // bumps on start and stop: replies to an older run are dropped
   let poll: { id: number; ctrl: AbortController; watchdog: Cancel } | null = null;
   let pollId = 0;
+  let cancelPreview: Cancel | null = null;
   let retry: Cancel | null = null;
   let failures = 0;
   let link: boolean | null = null;
+  let shownCombatCosts = "";
 
   const emit = (r: number, e: TransportEvent): void => {
     if (r === run && running) out.push(e);
@@ -57,7 +60,7 @@ export function longPollTransport(opts: LongPollOptions = {}): Transport {
     const asked = now();
     const watchdog = after(watchdogMs, () => ctrl.abort());
     poll = { id, ctrl, watchdog };
-    request(fetch, `api/view?v=${feed.next()}`, { signal: ctrl.signal })
+    request(fetch, `api/view?v=${feed.next()}${shownCombatCosts}`, { signal: ctrl.signal })
       .then((reply) => {
         if (reply.status !== 200 || reply.json === undefined) throw new Error(`HTTP ${reply.status}`);
         return reply.json;
@@ -70,6 +73,7 @@ export function longPollTransport(opts: LongPollOptions = {}): Transport {
           failures = 0;
           setLink(true);
           const { event, then } = feed.receive(json, asked, now());
+          if (event.t === "snapshot" && (event.continuity === "newGame" || event.continuity === "restart")) shownCombatCosts = "";
           emit(r, event);
           if (then === "poll") startPoll();
           else if (then === "backoff") wait();
@@ -108,7 +112,10 @@ export function longPollTransport(opts: LongPollOptions = {}): Transport {
   const stop = (): void => {
     run += 1;
     running = false;
+    shownCombatCosts = "";
     cancelPoll();
+    cancelPreview?.();
+    cancelPreview = null;
     retry?.();
     retry = null;
     out.clear();
@@ -127,6 +134,11 @@ export function longPollTransport(opts: LongPollOptions = {}): Transport {
     stop,
     ack(epoch: number, v: number, ack: Ack) {
       if (feed.ack(epoch, v, ack)) startPoll();
+    },
+    ackCombatCosts(gen, token, through) {
+      shownCombatCosts = `&combatGen=${gen}&combatToken=${encodeURIComponent(token)}&combatThrough=${through}`;
+      cancelPoll();
+      startPoll();
     },
     answer(token: AnswerToken, epoch: number, body: AnswerRequest) {
       note(epoch);
@@ -147,6 +159,20 @@ export function longPollTransport(opts: LongPollOptions = {}): Transport {
           }
         },
       );
+    },
+    whatIf(epoch, body) {
+      note(epoch);
+      const r = run;
+      cancelPreview?.();
+      const ctrl = new AbortController();
+      const later = after(60, () => {
+        const timeout = after(3000, () => ctrl.abort());
+        void request(fetch, "api/what-if", { ...postJson(body), signal: ctrl.signal }).then(
+          (reply) => emit(r, { t: "whatIf", at: now(), epoch, revision: body.revision, result: decodeWhatIf(reply.json, body) }),
+          () => emit(r, { t: "whatIf", at: now(), epoch, revision: body.revision, result: null }),
+        ).finally(timeout);
+      });
+      cancelPreview = () => { later(); ctrl.abort(); };
     },
     newGame(epoch: number, req: NewGameRequest) {
       note(epoch);

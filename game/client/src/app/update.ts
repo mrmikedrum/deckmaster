@@ -174,6 +174,12 @@ function route(s: AppState, m: Msg): Step {
   switch (m.t) {
     case "snapshot":
       return snapshot(s, m);
+    case "whatIf": {
+      const tx: Tx = { s, fx: [] };
+      toPlay(tx, { t: "whatIf", at: m.at, revision: m.revision, result: m.result }, m.at);
+      plan(tx, m.at, s);
+      return done(tx);
+    }
     case "answered":
       return answered(s, m);
     case "link": {
@@ -233,11 +239,22 @@ const log = (tx: Tx, level: ClientLogEntry["level"], code: string, message: stri
 };
 
 /** A toast for NOTICE_MS (its `app/notice:<id>` deadline); those it pushes off take their deadlines with them. */
-function notice(tx: Tx, text: string, level: "info" | "warn", at: Ms): void {
+function notice(tx: Tx, text: string, level: "info" | "warn", at: Ms): number {
   const r = narrative.toast(tx.s.narrative, text, level, at);
   let deadlines = setDeadline(tx.s.deadlines, `app/notice:${r.id}`, at + NOTICE_MS);
   for (const id of r.expired) deadlines = cancelDeadline(deadlines, `app/notice:${id}`);
   tx.s = { ...tx.s, narrative: r.state, deadlines };
+  return r.id;
+}
+
+/** Give each declaration its own toast, even after a reload with several waiting. */
+function offerCombatCostNotice(tx: Tx, at: Ms): void {
+  const { session, narrative } = tx.s;
+  if (narrative.toasts.some((toast) => toast.id === session.combatCostToast?.toastId)) return;
+  const next = session.snap?.view?.unpaidCombatCosts.find((report) => report.id > session.lastUnpaidCombatCost);
+  if (!next) return;
+  const toastId = notice(tx, next.text, "warn", at);
+  tx.s = { ...tx.s, session: { ...session, combatCostToast: { through: next.id, toastId, token: session.snap?.view?.combatCostToken ?? null } } };
 }
 
 /** Steps play and routes what it asks for. `cause` is the act that led here, for its default when play leaves it. */
@@ -252,6 +269,9 @@ function toPlay(tx: Tx, e: play.Event, at: Ms): void {
 
 function playEffect(tx: Tx, fx: play.Effect, at: Ms, cause: play.Event): void {
   switch (fx.kind) {
+    case "whatIf":
+      tx.fx.push({ kind: "whatIf", epoch: tx.s.epoch, body: fx.body });
+      return;
     case "send": {
       const ledger = openAnswer(tx.s.answer, tx.s.session.stop, fx.token, fx.stop, fx.body, at);
       if (!ledger && cause.t === "snapshot" && tx.s.answer.pending) {
@@ -498,6 +518,7 @@ function freshGame(s: AppState, epoch: number, at: Ms, restart = false): AppStat
   return {
     ...s,
     epoch,
+    session: { ...s.session, lastUnpaidCombatCost: 0, combatCostToast: null },
     model: null,
     changes: { sets: [], seq: s.changes.seq, cut: true, overflow: false },
     plan: null,
@@ -578,6 +599,16 @@ function snapshot(s: AppState, m: Extract<TransportEvent, { t: "snapshot" }>): S
   const epoch = Math.max(s.epoch, m.epoch);
   const reset = continuity === "newGame" || continuity === "restart";
   const tx: Tx = { s: retryFailed(reset ? freshGame(s, epoch, at, continuity === "restart") : { ...s, epoch }), fx: [] };
+  const noticeToken = snap.view?.combatCostToken;
+  const oldCombatToast = tx.s.session.combatCostToast;
+  if (noticeToken && oldCombatToast && noticeToken !== oldCombatToast.token) {
+    tx.s = {
+      ...tx.s,
+      session: { ...tx.s.session, lastUnpaidCombatCost: 0, combatCostToast: null },
+      narrative: narrative.expire(tx.s.narrative, oldCombatToast.toastId),
+      deadlines: cancelDeadline(tx.s.deadlines, `app/notice:${oldCombatToast.toastId}`),
+    };
+  }
   const prev = tx.s.model;
   const viewer = playerViewer(snap);
   // The commanders it last saw carry on within a game (a new game or a restart has no model here).
@@ -622,6 +653,7 @@ function snapshot(s: AppState, m: Extract<TransportEvent, { t: "snapshot" }>): S
   const g = gate(tx, model, model ? snap.decision : null, at);
   toPlay(tx, { t: "snapshot", at, model, decision: g.decision, held: g.held, continuity, reconnecting: snap.state === "reconnecting" }, at);
   observe(tx, snap, continuity, m.asked, at);
+  offerCombatCostNotice(tx, at);
   // A held card seen on the table notes the change set that brings it: the scene takes it over once it takes that set.
   if (model) tx.s = { ...tx.s, moments: observeModel(tx.s.moments, model, tx.s.changes.seq) };
   // The game is over (or gone): nothing more will bring a held card to the table.
@@ -840,6 +872,7 @@ function deadline(s: AppState, m: Extract<Msg, { t: "deadline" }>): Step {
     tx.fx.push(...ask.effects);
   } else if (m.id.startsWith("app/notice:")) {
     tx.s = { ...tx.s, narrative: narrative.expire(tx.s.narrative, Number(m.id.slice("app/notice:".length))) };
+    offerCombatCostNotice(tx, m.at);
   } else if (m.id.startsWith("moments/")) {
     // A backstop: a held card ends (back to the hand, or gone); one the scene has ends as landed.
     const id = m.id.slice("moments/".length);

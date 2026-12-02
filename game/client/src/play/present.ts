@@ -5,6 +5,7 @@ import type { SeatId } from "../model";
 import { attackOf, waits } from "./intent";
 import { kindOf } from "./kinds";
 import type { MarkSink } from "./kinds/kind";
+import { blockOptions } from "./kinds/block";
 import { optsFor } from "./kinds/play";
 import { ctxOf, promptOf, sheetOf } from "./prompt";
 import type { PromptOf, SheetOf } from "./prompt";
@@ -64,8 +65,7 @@ function build(s: S): Presentation {
     : null;
   const combat = (c ? kindOf(c.d).combat(c) : null) ?? stated;
   const declare = (live ? kindOf(c.d).declare(c) : null) ?? (stated ? { free: new Set<CardId>(), held: [], targets: { cards: new Set<CardId>(), seats: new Set<SeatId>() }, acts: new Set<CardId>(), waiting: true } : null);
-  const combatOptions = live && c.d.kind === "block" ? new Set(c.d.refs.map((r) => r.card)) : null;
-  for (const b of combat?.blocks ?? []) combatOptions?.delete(b.blocker);
+  const combatOptions = live && c.d.kind === "block" ? new Set(blockOptions({ ...c, d: c.d }).flatMap((o) => c.d.kind === "block" ? c.d.refs[o - 1]?.card ?? [] : [])) : null;
   return {
     board: {
       stop: s.stop,

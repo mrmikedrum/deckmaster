@@ -11,6 +11,7 @@ import type { CardId, PlayDecision } from "../../protocol";
 import type { Facts } from "../facts";
 import { cardOf, seatName, topItem } from "../facts";
 import { respondNote } from "../intent";
+import { canDeclare } from "../state";
 import { costOf, itemLine, phaseName, playLabel } from "../text";
 import type { SheetItem } from "../types";
 import { declareButtons, declareCombat, declareCues, declareDrag, declareHint, declareMarks, declareTap } from "./declare";
@@ -54,7 +55,7 @@ function response(c: Ctx<PlayDecision>, opts: readonly number[]): Btn {
 }
 
 /** The attack this stop previews, as declare.ts takes it; null at an ordinary stop. */
-const ahead = (c: Ctx<PlayDecision>): Declare | null => (c.d.ahead ? { refs: c.d.ahead.refs, f: c.f, draft: c.draft } : null);
+const ahead = (c: Ctx<PlayDecision>): Declare | null => (c.d.ahead ? { refs: c.d.ahead.refs, f: c.f, draft: c.draft, guarded: c.d.whatIf === true, preview: c.s.preview } : null);
 const drafting = (c: Ctx<PlayDecision>): boolean => !!c.d.ahead && (c.draft.sel.length > 0 || c.draft.held.length > 0);
 const thenOf = (c: Ctx<PlayDecision>, o: number | null): { card: CardId | null; label: string } | null =>
   o === null ? null : { card: c.d.refs[o - 1]?.card ?? null, label: c.d.options[o - 1] ?? "" };
@@ -114,7 +115,7 @@ export const play: Kind<PlayDecision> = {
     if (x) {
       const n = draft.sel.length, plays = opts.length ? [btn("plays", `All plays (${opts.length})`, () => asked(c, offer(opts, "Everything you can play", null, false)), { role: "choice" as const })] : [];
       // "Attack (n)" and "No attack" state the attack and pass this stop for it: its decision is answered when it comes.
-      const go = (label: string): Btn => btn("attack", label, () => ({ stateAttack: true, answer: { answer: [1] }, stated: true }), { tone: "primary", enabled: n > 0 || !draft.held.length });
+      const go = (label: string): Btn => btn("attack", label, () => ({ stateAttack: true, answer: { answer: [1] }, stated: true }), { tone: "primary", enabled: (n > 0 || !draft.held.length) && (!c.d.whatIf || canDeclare(c.s.preview)) });
       if (!drafting(c)) return [...declareButtons(x), ...plays, go("No attack")];
       return [...declareButtons(x), go(n ? `Attack (${n})` : "Attack")];
     }

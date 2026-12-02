@@ -14,6 +14,7 @@ import { fableStateOf, layoutFable, pileCopies } from "../../src/chrome/battle-l
 import { bounds } from "../../src/layout/shape";
 import { describe as describeTable } from "../../src/scene/stage";
 import * as play from "../../src/play";
+import { open, seal } from "../../src/play/state";
 import { envelope, rig } from "./rig";
 import type { Rig } from "./rig";
 import { admitsSwap } from "../protocol/copy-swap-oracle";
@@ -34,8 +35,8 @@ function board(o: { v: number; islands?: number; graveyard?: Json[]; stack?: Jso
   return e;
 }
 
-function started(env: Json): Rig {
-  const r = rig();
+function started(env: Json, previews?: Readonly<Record<string, unknown>>): Rig {
+  const r = rig(previews ? { previews } : {});
   r.loop.start();
   r.frame(0);
   r.transport.push(env);
@@ -551,8 +552,8 @@ describe("a chooser for a gesture", () => {
     tap(r, islands(r));
     expect(r.commits.at(-1)!.view.sift?.prints?.map((p) => p.members)).toEqual([[10], [11]]);
     const { view, decision } = r.state.model!;
-    expect(admitsSwap(view, decision, [], 10 as CardId, 11 as CardId)).toBe(true);
-    expect(admitsSwap(view, decision, [2, 3, 1], 10 as CardId, 11 as CardId)).toBe(false);
+    expect(admitsSwap(view, decision, [], null, 10 as CardId, 11 as CardId)).toBe(true);
+    expect(admitsSwap(view, decision, [2, 3, 1], null, 10 as CardId, 11 as CardId)).toBe(false);
     expectPrintTap(r, 10, 10);
     act({ a: "press", button: "pay" });
     expect(r.transport.answers.map((a) => a.body)).toMatchObject([{ answer: [2, 3] }]);
@@ -1113,10 +1114,277 @@ describe("the clash, a table layer", () => {
     expect(play.present(r.state.play).board.combat?.blocks).toEqual([{ blocker: 30, attacker: 902 }]);
   });
 
+  it("offers verified pairs only, preserves both assignments, and keeps the draft on refusal", () => {
+    const env = fight({ v: 1, at: "You" });
+    env.decision = {
+      id: 7, kind: "block", turn: "T1 combat", repeat: false, whatIf: true,
+      options: ["Guard blocks Raider", "Guard blocks Brute", "Watcher blocks Brute"],
+      refs: [{ card: 30, blocks: 40 }, { card: 30, blocks: 41 }, { card: 50, blocks: 41 }],
+      min: 0, max: 3,
+    };
+    const reply = (available: number[], reason?: string) => ({ committable: !reason, available, costs: [], limited: false, reason });
+    const r = started(env, {
+      "": reply([1]), "1": { ...reply([], "Brute needs another blocker."), unverified: [2], limited: true },
+      "1,2": reply([]), "2": reply([1]),
+    });
+    const view = () => play.present(r.state.play);
+    const declaration = () => view().controls.prompt?.buttons.find((b) => b.id === "block");
+    const drag = (from: number, onto: number) => {
+      r.send({ a: "drag", from: { card: from as CardId }, onto: { card: onto as CardId } });
+      r.frame((r.now += 10));
+    };
+    r.frame((r.now += 10));
+    expect(view().board.combatOptions).toEqual(new Set([30]));
+    drag(30, 41);
+    expect(view().board.combat).toBeNull();
+    drag(30, 40);
+    expect(declaration()?.enabled).toBe(false);
+    expect(play.step(r.state.play, { t: "whatIf", at: r.now, revision: play.previewRevision(r.state.play) - 1, result: null }).state).toBe(r.state.play);
+    r.frame((r.now += 10));
+    expect(view().controls.prompt?.note).toContain("Brute needs another blocker.");
+    expect(view().controls.prompt?.note).toContain("Unverified pairs");
+    expect(declaration()?.enabled).toBe(false);
+    drag(30, 41);
+    r.frame((r.now += 10));
+    expect(view().board.combat?.blocks).toEqual([{ blocker: 30, attacker: 40 }, { blocker: 30, attacker: 41 }]);
+    expect(declaration()?.enabled).toBe(true);
+    r.send({ a: "press", button: "block" });
+    r.frame((r.now += 10));
+    expect(r.transport.answers.at(-1)?.body).toMatchObject({ answer: [1, 2] });
+    r.reply(0, { t: "refused", reason: "Forge refused this declaration." });
+    r.frame((r.now += 10));
+    expect(view().board.combat?.blocks).toHaveLength(2);
+    drag(30, 40);
+    expect(view().board.combat?.blocks).toEqual([{ blocker: 30, attacker: 41 }]);
+  });
+
+  it("splits a blocker with a pruned pair from the eleven other copies", () => {
+    const env = fight({ v: 1, at: "You" });
+    const [mine, theirs] = (env.view as { players: Json[] }).players;
+    const members = Array.from({ length: 12 }, (_, i) => (406 + i) as CardId);
+    mine!.battlefield = members.map((id) => creature(id, "Elite Vanguard", "You"));
+    theirs!.battlefield = [creature(40, "Tangle Angler", "Atraxa"), creature(41, "Grizzly Bears", "Atraxa")];
+    const refs = members.flatMap((card) => [40, 41].map((blocks) => ({ card, blocks })));
+    env.decision = {
+      id: 7, kind: "block", turn: "T1 combat", repeat: false, whatIf: true, options: refs.map(({ blocks }) => `Block ${blocks}`),
+      refs, min: 0, max: refs.length,
+    };
+    const preview = { committable: false, available: refs.flatMap((_, i) => i === 1 ? [] : [i + 1]), unverified: [], costs: [], limited: false };
+    const r = started(env, { "": preview });
+    r.frame((r.now += 10));
+    const { view, decision } = r.state.model!;
+    expect(admitsSwap(view, decision, [], preview, members[0]!, members[1]!)).toBe(false);
+    expect(admitsSwap(view, decision, [], preview, members[1]!, members[2]!)).toBe(true);
+    const copies = groups(r).find((g) => g.members.includes(members[1]!))!;
+    expect(copies.members).toEqual(members.slice(1));
+    expect(groups(r).find((g) => g.members.includes(members[0]!))?.members).toEqual([members[0]]);
+    tap(r, copies);
+    r.send({ a: "tap", on: { card: 41 as CardId } });
+    r.frame((r.now += 10));
+    expect(play.present(r.state.play).board.combat?.blocks).toEqual([{ blocker: members[1], attacker: 41 }]);
+  });
+
+  function guardedAttack(merged: boolean, refs: { card: number; to: string }[]) {
+    const env = declaring(1) as Json & { view: Json & { players: Json[] } };
+    const own = env.view.players[0]!;
+    own.battlefield = [...(own.battlefield as Json[]), creature(31, "Knight", "You")];
+    env.decision = merged
+      ? { id: 10, kind: "play", turn: "Combat", whatIf: true, options: ["pass"], refs: [{}], min: 1, max: 1, repeat: false, ahead: { kind: "attack", refs } }
+      : { ...env.decision as Json, whatIf: true, options: refs.map(({ to }) => to), max: refs.length, refs };
+    return env;
+  }
+
+  it.each([false, true].flatMap((merged) => [false, true].map((limited) => ({ merged, limited }))))(
+    "drags only the requested pile and takes Forge’s verified subset (merged=$merged, restricted=$limited)", ({ merged, limited }) => {
+      const members = Array.from({ length: 12 }, (_, i) => (400 + i) as CardId);
+      const refs = [...members, 501].map((card) => ({ card, to: "Atraxa" }));
+      const env = guardedAttack(merged, refs);
+      env.view.players[0]!.battlefield = [...members.map((id) => creature(id, "Grizzly Bears", "You")), creature(501, "Savannah Lions", "You")];
+      const options = members.map((_, i) => i + 1);
+      const additions = limited ? options.slice(0, 1) : options;
+      const reason = limited ? "Only 1 of 12 could attack together." : undefined;
+      const preview = { committable: true, available: [...options, 13], costs: [], limited: false };
+      const r = started(env, {
+        "": preview,
+        [`|${options.join(",")}`]: { ...preview, attackSubset: { additions, reason } },
+        [additions.join(",")]: { ...preview, available: limited ? [] : [13] },
+      });
+      r.frame((r.now += 10));
+      const pile = groups(r).find((g) => g.members.length === members.length && g.members.every((id) => members.includes(id)))!;
+      expect(pile).toBeDefined();
+      r.send({ a: "drag", from: { group: pile.id, members: pile.members }, onto: { seat: seatId("Atraxa") } });
+      r.frame((r.now += 10));
+      expect(play.present(r.state.play).controls.prompt?.note).toContain("Checking the pile with Forge");
+      expect(play.present(r.state.play).board.combat).toBeNull();
+      r.frame((r.now += 10));
+      r.frame((r.now += 10));
+      expect(play.present(r.state.play).board.combat?.attacks.map((a) => a.attacker)).toEqual(additions.map((n) => members[n - 1]));
+      expect(r.state.narrative.toasts.map((toast) => toast.text)).toEqual(reason ? [reason] : []);
+    },
+  );
+
+  it.each([false, true])("uses Forge additions and the maximum bulk attack (merged=%s)", (merged) => {
+    const env = guardedAttack(merged, [{ card: 30, to: "Atraxa" }, { card: 31, to: "Atraxa" }]);
+    const preview = { committable: true, available: [1, 2], costs: [], limited: false, allAttack: { 1: [1], 2: [1] } };
+    const r = started(env, { "": preview, "1": { ...preview, available: [], allAttack: {} } });
+    r.frame((r.now += 10));
+    const act = (action: play.Act) => {
+      r.send(action);
+      r.frame((r.now += 10));
+    };
+    const view = () => play.present(r.state.play);
+    act({ a: "press", button: "everyone" });
+    act({ a: "tap", on: { seat: seatId("Atraxa") } });
+    r.frame((r.now += 10));
+    expect(view().board.combat?.attacks.map((a) => a.attacker)).toEqual([30]);
+    expect(view().board.declare?.free.size).toBe(0);
+    expect(view().controls.prompt?.buttons.some((b) => b.id === "everyone")).toBe(false);
+    act({ a: "drag", from: { card: 31 as CardId }, onto: { seat: seatId("Atraxa") } });
+    act({ a: "tap", on: { card: 31 as CardId } });
+    act({ a: "tap", on: { seat: seatId("Atraxa") } });
+    expect(view().board.combat?.attacks.map((a) => a.attacker)).toEqual([30]);
+  });
+
+  it.each([false, true])("All attack retains original option numbers for sparse additions (merged=%s)", (merged) => {
+    const env = guardedAttack(merged, [{ card: 30, to: "Atraxa" }, { card: 30, to: "Dack" }, { card: 31, to: "Atraxa" }]);
+    const preview = { committable: true, available: [1], costs: [], limited: false };
+    const r = started(env, { "": preview, "1": { ...preview, available: [3] }, "1,3": { ...preview, available: [] } });
+    r.frame((r.now += 10));
+    r.send({ a: "drag", from: { card: 30 as CardId }, onto: { seat: seatId("Atraxa") } });
+    r.frame((r.now += 10));
+    r.frame((r.now += 10));
+    expect(play.present(r.state.play).controls.prompt?.buttons.find((b) => b.id === "everyone")?.enabled).toBe(true);
+    r.send({ a: "press", button: "everyone" });
+    r.frame((r.now += 10));
+    r.send({ a: "tap", on: { seat: seatId("Atraxa") } });
+    r.frame((r.now += 10));
+    expect(play.present(r.state.play).board.combat?.attacks.map((a) => a.attacker)).toEqual([30, 31]);
+  });
+
+  it.each([false, true])("dragging an assigned attacker rechecks the replacement draft (merged=%s)", (merged) => {
+    const env = guardedAttack(merged, [{ card: 30, to: "Atraxa" }, { card: 30, to: "Dack" }]);
+    const preview = { committable: true, available: [1], costs: [], limited: false };
+    const r = started(env, {
+      "": preview, "1": { ...preview, available: [2] },
+      "2": { ...preview, available: [], committable: false, reason: "Dack cannot be attacked by this declaration." },
+    });
+    const view = () => play.present(r.state.play);
+    const attack = () => view().controls.prompt?.buttons.find((b) => b.id === "attack");
+    const drag = (to: string) => {
+      r.send({ a: "drag", from: { card: 30 as CardId }, onto: { seat: seatId(to) } });
+      r.frame((r.now += 10));
+    };
+    r.frame((r.now += 10));
+    drag("Atraxa");
+    r.frame((r.now += 10));
+    expect(attack()?.enabled).toBe(true);
+    drag("Dack");
+    expect(view().board.combat?.attacks).toEqual([{ attacker: 30, defender: { seat: seatId("Dack") } }]);
+    expect(attack()?.enabled).toBe(false);
+    r.frame((r.now += 10));
+    expect(view().controls.prompt?.note).toContain("Dack cannot be attacked by this declaration.");
+    expect(attack()?.enabled).toBe(false);
+  });
+
+  it("a payment timeout still allows an exact check when the player declares", () => {
+    const env = guardedAttack(false, [{ card: 30, to: "Atraxa" }]);
+    const r = started(env, {
+      "": { committable: true, available: [1], costs: [], limited: false },
+      "1": { committable: false, paymentUnverified: true, available: [], limited: true, costs: ["2 mana"],
+        reason: "Payment is unverified. Forge will check it when you declare." },
+    });
+    r.frame((r.now += 10));
+    r.send({ a: "drag", from: { card: 30 as CardId }, onto: { seat: seatId("Atraxa") } });
+    r.frame((r.now += 10));
+    r.frame((r.now += 10));
+    expect(play.present(r.state.play).controls.prompt?.note).toContain("Payment is unverified");
+    r.send({ a: "press", button: "attack" });
+    r.frame((r.now += 10));
+    expect(r.transport.answers.at(-1)?.body).toMatchObject({ answer: [1] });
+  });
+
+  it.each([false, true])("moves a pile of assigned attackers as one draft (merged=%s)", (merged) => {
+    const env = guardedAttack(merged, [
+      { card: 30, to: "Atraxa" }, { card: 31, to: "Atraxa" },
+      { card: 30, to: "Dack" }, { card: 31, to: "Dack" },
+    ]);
+    const own = env.view.players[0]!;
+    own.battlefield = [creature(30, "Knight", "You"), creature(31, "Knight", "You")];
+    const preview = { committable: true, available: [1, 2], costs: [], limited: false, allAttack: { 1: [1, 2], 2: [1, 2] } };
+    const r = started(env, {
+      "": preview,
+      "1,2": { ...preview, available: [3, 4], allAttack: {} },
+    });
+    r.frame((r.now += 10));
+    r.send({ a: "press", button: "everyone" });
+    r.frame((r.now += 10));
+    r.send({ a: "tap", on: { seat: seatId("Atraxa") } });
+    r.frame((r.now += 10));
+    r.frame((r.now += 10));
+    const members = [30, 31] as CardId[];
+    const state = open(r.state.play);
+    const pile = { id: "pile:knights", kind: "pile", seat: seatId("You"), members };
+    const moved = play.step(seal({ ...state, groups: [...state.groups, pile] }), {
+      t: "act", stamp: { at: r.now, commit: r.state.commit }, stop: state.stop,
+      act: { a: "drag", from: { group: pile.id, members }, onto: { seat: seatId("Dack") } },
+    });
+    expect(play.present(moved.state).board.combat?.attacks).toEqual(
+      members.map((attacker) => ({ attacker, defender: { seat: seatId("Dack") } })),
+    );
+    expect(moved.effects.filter((effect) => effect.kind === "whatIf")).toEqual([
+      expect.objectContaining({ body: expect.objectContaining({ answer: [3, 4] }) }),
+    ]);
+    expect(play.present(moved.state).controls.prompt?.buttons.find((b) => b.id === "attack")?.enabled).toBe(false);
+  });
+
+  it("uses Forge’s unblocked combat power on the nameplate and in battle focus", () => {
+    const env = declaring(1);
+    const you = (env.view as { players: { battlefield: Json[] }[] }).players[0]!;
+    const guard = you.battlefield.find((c) => c.id === 30)!;
+    guard.power = 2;
+    guard.combatPower = 4;
+    const r = started(env);
+    r.send({ a: "drag", from: { card: 30 as CardId }, onto: { seat: seatId("Dack") } });
+    r.frame((r.now += 10));
+    const defender = r.commits.at(-1)!.view.plates.find((p) => p.seat === "Dack");
+    expect(defender?.tally).toMatchObject({ figure: "4", label: "power unblocked" });
+    expect(defender?.life).toBe(40);
+    r.send({ a: "press", button: "plan" });
+    r.frame((r.now += 10));
+    const b = battle(r);
+    expect(b.tallyBySeat.get("Dack")).toBe(4);
+    expect(b.tallyLabel).toBe("power unblocked");
+    expect(b.fronts[0]!.pairings[0]!.predicted).toBeNull();
+  });
+
+  it("shows the same forecast on a table nameplate and in battle focus", () => {
+    const env = declaring(1);
+    (env.decision as Json).whatIf = true;
+    const pending = { committable: true, available: [1, 2], costs: [], limited: false };
+    const r = started(env, { "": pending, "2": {
+      ...pending, available: [],
+      outcome: {
+        ifUnblocked: true, players: [{ player: "Dack", damage: 5, life: -4, poison: 1 }],
+        damage: [{ source: 30, target: "Dack", amount: 5 }],
+        creatures: [{ card: 30, died: false, zone: "Battlefield" }], assumptions: [],
+      },
+    } });
+    r.frame((r.now += 10));
+    r.send({ a: "drag", from: { card: 30 as CardId }, onto: { seat: seatId("Dack") } });
+    r.frame((r.now += 10));
+    expect(r.commits.at(-1)!.view.plates.find((p) => p.seat === "Dack")?.tally).toBeFalsy();
+    r.frame((r.now += 10));
+    expect(r.commits.at(-1)!.view.plates.find((p) => p.seat === "Dack")?.tally).toMatchObject({ figure: "5", label: "damage if unblocked" });
+    r.send({ a: "press", button: "plan" });
+    r.frame((r.now += 10));
+    expect(battle(r).tallyBySeat.get("Dack")).toBe(5);
+    expect(battle(r).fronts[0]!.pairings[0]!.predicted).toBe(5);
+  });
+
   it("comes up when I am attacked; a tap on the shade sets it aside behind a Combat chip; the chip raises it; it goes with the combat", () => {
     const r = started(fight({ v: 1, at: "You" }));
     expect(layers(r)).toEqual([["clash", null]]);
-    expect(battle(r).fronts.map((f) => f.unblocked)).toEqual([7]);
+    expect(battle(r).tallyBySeat.size).toBe(0);
     // a tap on a fighter reads it (the inspector over the clash)
     r.send({ a: "tap", on: { card: 40 as CardId } });
     r.frame((r.now += 10));
@@ -1156,7 +1424,7 @@ describe("the clash, a table layer", () => {
     expect(raider(r).blocked).toBe(true);
     expect(raider(r).blockers[0]).toMatchObject({ id: 30, fallen: true });
     expect(battle(r).fronts[0]!.pairings.map((p) => p.attacker.id)).toEqual(order);
-    expect(battle(r).fronts[0]!.unblocked).toBe(4);
+    expect(raider(r).predicted).toBeNull();
   });
 
   it("one combat, one memory: an attacker leaving combat as another loses its blocker leaves a clash set aside, aside", () => {
@@ -1197,7 +1465,7 @@ describe("the clash, a table layer", () => {
     r.transport.push(fight({ v: 2, at: "You", blocked: [] }));
     r.frame((r.now += 400));
     expect(raider(r).blocked).toBe(false);
-    expect(battle(r).fronts[0]!.unblocked).toBe(7);
+    expect(raider(r).predicted).toBeNull();
   });
 
   it("a reconnect after a blocker died: Forge's verdict alone keeps the attacker blocked, no brand, the clash up", () => {
@@ -1206,7 +1474,7 @@ describe("the clash, a table layer", () => {
     expect(layers(r)).toEqual([["clash", null]]);
     expect(raider(r).blocked).toBe(true);
     expect(raider(r).blockers).toEqual([]);
-    expect(battle(r).fronts[0]!.unblocked).toBe(4);
+    expect(raider(r).predicted).toBeNull();
   });
 
   it("a jump straight to the main phase ends the combat: its memory, the clash and its chip go", () => {

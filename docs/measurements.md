@@ -560,3 +560,18 @@ The plan is a little faster with the seat-layout seam and its fold-harder rounds
 0.2 ms over the plan, so one opened costs under 0.1 ms; a sheet is arranged once per plan and kept. At the iPad's
 earlier 6 to 9 times Node's p90, a plan is about 3 to 7 ms and a spread well under 1. The owner's run decides
 (`workbench.html?only=bench`, held in landscape; its third column is now "and every spread").
+
+## Combat draft preview latency
+
+Four-seat Forge table reconstructed from the turn-15 design board's 195 battlefield entries. Tokens and
+unavailable print names used ordinary creature stand-ins. This measures the fixture's board size and option
+load, with Forge recalculating battlefield effects, without replaying the turn-15 record. Each cold sample
+used a distinct draft. Cached samples repeated the last draft. Times are socket round trips in milliseconds,
+before the browser's 60 ms debounce.
+
+| Draft | Samples | Median | p95 | Max |
+|---|---:|---:|---:|---:|
+| Attack, cold | 32 | 237 | 377 | 390 |
+| Block, cold (75 offered pairs) | 31 | 252 | 860 | 924 |
+| Attack, cached | 30 | 0.22 | 0.59 | 12.23 |
+| Block, cached | 30 | 0.27 | 0.59 | 7.53 |

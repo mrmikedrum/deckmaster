@@ -89,7 +89,7 @@ export function arrCardOf(c: Card, lookKey = String(c.id)): ArrCard {
 /** The card `id` of the model, as the engine reads it now; null when the model has no such card. */
 export function arrCard(model: TableModel, id: CardId, key?: string): ArrCard | null {
   const c = model.cards.get(id);
-  return c ? arrCardOf(c, key ?? cardIdentity(model.view, model.decision, []).keys[id]) : null;
+  return c ? arrCardOf(c, key ?? cardIdentity(model.view, model.decision, [], null).keys[id]) : null;
 }
 
 /**

@@ -1,5 +1,8 @@
 package deckmaster.engine;
 
+import forge.util.AITimeoutTracker;
+
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.SynchronousQueue;
@@ -38,8 +41,16 @@ final class Channel {
     static final Object DEFER = new Object();
 
     /** A parked decision and its number: strictly increasing per session, so a client's answer names what it saw. */
-    record Parked(Decision decision, long id, Map<Integer, Map<String, Object>> castCosts) {
+    record Parked(Decision decision, long id, Map<Integer, Map<String, Object>> castCosts, DraftPreview preview) {
     }
+
+    /** All seats sharing a live Forge game also share its capture and teardown gate. */
+    static final class CaptureGate {
+        volatile boolean closed;
+    }
+
+    CaptureGate captureGate = new CaptureGate();
+    private final Map<List<Integer>, Map<String, Object>> previews = new LinkedHashMap<>();
 
     private final SynchronousQueue<Object> answers = new SynchronousQueue<>();
     private Parked pending;
@@ -50,13 +61,14 @@ final class Channel {
 
     /** Game thread: publish the decision and park until it is answered; null when handed to the AI. */
     List<Integer> ask(Decision decision) {
-        return ask(decision, Map.of());
+        return ask(decision, Map.of(), null);
     }
 
     @SuppressWarnings("unchecked")
-    List<Integer> ask(Decision decision, Map<Integer, Map<String, Object>> castCosts) {
+    List<Integer> ask(Decision decision, Map<Integer, Map<String, Object>> castCosts, DraftPreview preview) {
         synchronized (this) {
-            pending = new Parked(decision, ++asked, castCosts);
+            previews.clear();
+            pending = new Parked(decision, ++asked, castCosts, preview);
             notifyAll();
         }
         Object answer;
@@ -123,20 +135,18 @@ final class Channel {
 
     /** Server: hand the parked decision to Forge's AI, noting who chose to (the agent, or a model that agreed). */
     void defer(String by, Double confidence) throws InterruptedException {
-        synchronized (this) {
-            this.by = by;
-            this.confidence = confidence;
+        Parked parked = parked();
+        if (parked != null) {
+            answerIf(parked.id(), DEFER, by, confidence);
         }
-        resume(DEFER);
     }
 
     /** Server: release the parked game thread with an answer from the named answerer. */
     void answer(List<Integer> answer, String by, Double confidence) throws InterruptedException {
-        synchronized (this) {
-            this.by = by;
-            this.confidence = confidence;
+        Parked parked = parked();
+        if (parked != null) {
+            answerIf(parked.id(), answer, by, confidence);
         }
-        resume(answer);
     }
 
     /**
@@ -146,21 +156,77 @@ final class Channel {
      */
     @SuppressWarnings("unchecked")
     void answerIf(long id, Object answer, String by, Double confidence) throws InterruptedException {
-        synchronized (this) {
-            if (pending == null || pending.id() != id) {
-                throw new IllegalStateException("that decision has passed");
-            }
-            if (answer != DEFER) {
-                String problem = pending.decision().check((List<Integer>) answer);
-                if (problem != null) {
-                    throw new IllegalArgumentException(problem);
+        Object budget = AITimeoutTracker.arm(System.nanoTime() + 2_500_000_000L, true);
+        try {
+            List<Integer> picks = answer == DEFER ? null : (List<Integer>) answer;
+            synchronized (captureGate) {
+                synchronized (this) {
+                    Parked parked = require(id);
+                    if (picks != null) {
+                        refuse(parked.decision().check(picks));
+                        if (parked.preview() != null && parked.decision().ahead() == null) {
+                            refuse(SeededRandom.isolated(() -> parked.preview().problem(picks)));
+                        }
+                    }
+                    claim(by, confidence);
                 }
             }
-            this.by = by;
-            this.confidence = confidence;
-            pending = null;
+            answers.put(answer);
+        } finally {
+            AITimeoutTracker.disarm(budget);
         }
-        answers.put(answer);
+    }
+
+    private Parked require(long id) {
+        if (captureGate.closed || pending == null || pending.id() != id) {
+            throw new IllegalStateException("that decision has passed");
+        }
+        return pending;
+    }
+
+    private static void refuse(String problem) {
+        if (problem != null) {
+            throw new IllegalArgumentException(problem);
+        }
+    }
+
+    private void claim(String by, Double confidence) {
+        this.by = by;
+        this.confidence = confidence;
+        pending = null;
+    }
+
+    Map<String, Object> whatIf(long id, List<Integer> picks, List<Integer> attackCandidates, long searchNanos, long forecastNanos) {
+        Object budget = AITimeoutTracker.arm(System.nanoTime() + 2_500_000_000L, true);
+        try {
+            DraftPreview.Captured work;
+            synchronized (captureGate) {
+                synchronized (this) {
+                    Parked parked = require(id);
+                    if (parked.preview() == null) {
+                        throw new IllegalArgumentException("No preview is available for this decision");
+                    }
+                    Map<String, Object> cached = attackCandidates == null ? previews.get(picks) : null;
+                    if (cached != null && forecastNanos == 2_500_000_000L) {
+                        return cached;
+                    }
+                    work = SeededRandom.isolated(() -> parked.preview().capture(picks, attackCandidates, searchNanos));
+                }
+            }
+            Map<String, Object> result = SeededRandom.isolated(() -> work.inspect(forecastNanos));
+            synchronized (this) {
+                require(id);
+                if (attackCandidates == null && !Boolean.TRUE.equals(result.get("limited"))) {
+                    if (previews.size() == 32) {
+                        previews.remove(previews.keySet().iterator().next());
+                    }
+                    previews.put(List.copyOf(picks), result);
+                }
+                return result;
+            }
+        } finally {
+            AITimeoutTracker.disarm(budget);
+        }
     }
 
     /** Server: release the parked game thread with an answer, or with an Interrupt. */

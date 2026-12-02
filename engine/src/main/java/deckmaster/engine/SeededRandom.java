@@ -6,6 +6,8 @@ import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.UncheckedIOException;
+import java.util.Base64;
+import java.util.List;
 import java.util.Random;
 import java.util.function.Supplier;
 
@@ -37,6 +39,11 @@ final class SeededRandom extends Random {
         void rewind(Random saved) {
             game = SeededRandom.copy(saved);
         }
+
+        List<String> testState() {
+            return List.of(Base64.getEncoder().encodeToString(serialized(game)),
+                    Base64.getEncoder().encodeToString(serialized(weighing)));
+        }
     }
 
     private static final ThreadLocal<Source> LOCAL = ThreadLocal.withInitial(() -> new Source(System.nanoTime()));
@@ -51,6 +58,16 @@ final class SeededRandom extends Random {
         Source source = new Source(seed);
         LOCAL.set(source);
         return source;
+    }
+
+    static <T> T isolated(Supplier<T> run) {
+        Source previous = LOCAL.get();
+        seed(0);
+        try {
+            return run.get();
+        } finally {
+            LOCAL.set(previous);
+        }
     }
 
     /** Run Forge's AI weighing a choice: its random draws leave the game's own sequence alone. */
@@ -72,15 +89,21 @@ final class SeededRandom extends Random {
     }
 
     /** Random is serializable, and its serialized form carries its whole state. */
-    private static Random copy(Random random) {
+    private static byte[] serialized(Random random) {
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
                 out.writeObject(random);
             }
-            try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
-                return (Random) in.readObject();
-            }
+            return bytes.toByteArray();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static Random copy(Random random) {
+        try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(serialized(random)))) {
+            return (Random) in.readObject();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         } catch (ClassNotFoundException e) {

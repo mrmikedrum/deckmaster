@@ -500,7 +500,7 @@
   .l-plate.fight-tab:not(.fight-shown) {
     filter: brightness(0.86) drop-shadow(0 4px 8px rgba(0, 0, 0, 0.55));
   }
-  /* The total: a slip of vellum hung from the plate, the figure in the scribe's red, as a debit against the life. */
+  /* The combat tally hangs from the plate. */
   .l-plate .fight-seal {
     position: absolute;
     left: 50%;

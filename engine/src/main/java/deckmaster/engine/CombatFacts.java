@@ -69,8 +69,20 @@ final class CombatFacts {
         }
     }
 
-    /** What a session snapshot keeps: the combat's key and its hits. */
-    record Saved(String key, int ordinal, Set<Integer> declaredBlocks, Published published) {
+    private static final int NOTICE_LIMIT = 32;
+
+    record DeclarationNotice(int id, int firstId, String text) {
+        static DeclarationNotice summary(int firstId, int id) {
+            int count = id - firstId + 1;
+            return new DeclarationNotice(id, firstId, count + " more unpaid combat declaration" + (count == 1 ? "." : "s."));
+        }
+    }
+
+    final String noticeToken = java.util.UUID.randomUUID().toString();
+
+    /** What a session snapshot keeps: the combat's key, hits and recent declaration notices. */
+    record Saved(String key, int ordinal, Set<Integer> declaredBlocks, Published published,
+                 List<DeclarationNotice> unpaidCombatCosts) {
     }
 
     // Game-thread state: the combat's key, the instances not its own or already taken, and its hits.
@@ -80,6 +92,37 @@ final class CombatFacts {
     private final Set<Pair<Integer, Boolean>> known = Collections.newSetFromMap(new IdentityHashMap<>());
     private final List<Hit> hits = new ArrayList<>();
     private volatile Published published = Published.NONE;
+    private int noticeId;
+    private int acknowledgedNotice;
+    private volatile List<DeclarationNotice> unpaidCombatCosts = List.of();
+
+    List<DeclarationNotice> unpaidCombatCosts() {
+        return unpaidCombatCosts;
+    }
+
+    synchronized void reportUnpaidCombatCosts(String text) {
+        List<DeclarationNotice> recent = new ArrayList<>(unpaidCombatCosts);
+        int id = ++noticeId;
+        if (recent.size() == NOTICE_LIMIT) {
+            recent.set(NOTICE_LIMIT - 1, DeclarationNotice.summary(recent.get(NOTICE_LIMIT - 1).firstId(), id));
+        } else {
+            recent.add(new DeclarationNotice(id, id, text));
+        }
+        unpaidCombatCosts = List.copyOf(recent);
+    }
+
+    /** Acknowledgements are seat-specific and survive rewinds. */
+    synchronized void acknowledgeUnpaidCombatCosts(int through) {
+        if (through > acknowledgedNotice && through <= noticeId) {
+            acknowledgedNotice = through;
+            unpaidCombatCosts = remainingNotices(unpaidCombatCosts, through);
+        }
+    }
+
+    private static List<DeclarationNotice> remainingNotices(List<DeclarationNotice> notices, int through) {
+        return notices.stream().filter(n -> n.id() > through)
+                .map(n -> n.firstId() <= through ? DeclarationNotice.summary(through + 1, n.id()) : n).toList();
+    }
 
     /** The latest facts, for the view (any thread). */
     Published published() {
@@ -141,7 +184,7 @@ final class CombatFacts {
 
     /** The facts as a session snapshot keeps them (the game is parked: called between events). */
     synchronized Saved save() {
-        return new Saved(key, ordinal, Set.copyOf(declaredBlocks), published);
+        return new Saved(key, ordinal, Set.copyOf(declaredBlocks), published, unpaidCombatCosts);
     }
 
     /** Back to a snapshot's facts in the game just restored: every instance there now is known (its hits are already in
@@ -159,6 +202,14 @@ final class CombatFacts {
             known.addAll(instances(game, combat));
         }
         published = saved.published();
+        // Reissue pending reports with consecutive IDs so a later summary never counts abandoned reports.
+        List<DeclarationNotice> restored = new ArrayList<>();
+        for (DeclarationNotice notice : remainingNotices(saved.unpaidCombatCosts(), acknowledgedNotice)) {
+            int first = noticeId + 1;
+            noticeId += notice.id() - notice.firstId() + 1;
+            restored.add(new DeclarationNotice(noticeId, first, notice.text()));
+        }
+        unpaidCombatCosts = List.copyOf(restored);
     }
 
     /** Every damage instance this turn Forge holds where a combat's could be: on players, on what is on the battlefield,

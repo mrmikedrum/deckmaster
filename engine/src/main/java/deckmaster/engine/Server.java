@@ -221,6 +221,46 @@ public final class Server {
         switch (cmd) {
             case "decision":
                 return progress(session);
+            case "ack_unpaid_combat_costs":
+                if (!request.has("token") || !session.combatFacts.noticeToken.equals(request.get("token").getAsString())) {
+                    throw new IllegalArgumentException("that combat notice belongs to a different session");
+                }
+                session.combatFacts.acknowledgeUnpaidCombatCosts(request.get("through").getAsInt());
+                return ok();
+            case "what_if": {
+                List<Integer> picks = new ArrayList<>();
+                request.getAsJsonArray("answer").forEach(e -> picks.add(e.getAsInt()));
+                List<Integer> candidates = request.has("attackCandidates") ? new ArrayList<>() : null;
+                if (candidates != null) {
+                    request.getAsJsonArray("attackCandidates").forEach(e -> candidates.add(e.getAsInt()));
+                }
+                long id = request.get("id").getAsLong();
+                Map<String, Object> reply = ok();
+                long searchMillis = request.has("searchMs") ? request.get("searchMs").getAsLong() : 90;
+                if (searchMillis < 0 || searchMillis > 90) {
+                    throw new IllegalArgumentException("searchMs must be between 0 and 90");
+                }
+                // The isolated integration engine can force the experimental forecast timeout without relying on wall time.
+                long forecastMillis = testDiagnostics() && request.has("forecastMs")
+                        ? request.get("forecastMs").getAsLong() : 2500;
+                if (forecastMillis < 0 || forecastMillis > 2500) {
+                    throw new IllegalArgumentException("forecastMs must be between 0 and 2500");
+                }
+                reply.putAll(session.channel.whatIf(id, picks, candidates, searchMillis * 1_000_000, forecastMillis * 1_000_000));
+                reply.put("id", id);
+                reply.put("revision", request.get("revision").getAsLong());
+                return reply;
+            }
+            case "test_preview_state": {
+                if (!testDiagnostics()) {
+                    throw new IllegalArgumentException("unknown command " + cmd);
+                }
+                synchronized (session.channel.captureGate) {
+                    synchronized (session.channel) {
+                        return session.testPreviewState(request.get("id").getAsLong());
+                    }
+                }
+            }
             case "answer": {
                 String by = request.has("by") ? request.get("by").getAsString() : "agent";
                 Double confidence = request.has("p") ? request.get("p").getAsDouble() : null;
@@ -284,13 +324,18 @@ public final class Server {
             }
             case "restore":
                 session.channel.await(WAIT_MILLIS);
-                session.restore(request.get("name").getAsString());
+                synchronized (session.channel) {
+                    session.restore(request.get("name").getAsString());
+                }
                 return progress(session);
             case "override": {
                 session.channel.await(WAIT_MILLIS);
                 List<String> args = new ArrayList<>();
                 request.getAsJsonArray("args").forEach(e -> args.add(e.getAsString()));
-                String result = session.override(args);
+                String result;
+                synchronized (session.channel) {
+                    result = session.override(args);
+                }
                 Map<String, Object> reply = progress(session);
                 reply.put("result", result);
                 return reply;
@@ -308,6 +353,10 @@ public final class Server {
             default:
                 throw new IllegalArgumentException("unknown command " + cmd);
         }
+    }
+
+    private static boolean testDiagnostics() {
+        return Boolean.parseBoolean(System.getenv("DECKMASTER_TEST_DIAGNOSTICS"));
     }
 
     private Map<String, Object> start(JsonObject request) throws Exception {
@@ -393,18 +442,19 @@ public final class Server {
         List<Session> agents = new ArrayList<>();
         List<Deck> decks = new ArrayList<>();
         Map<String, Object> ids = new LinkedHashMap<>();
+        Channel.CaptureGate gate = new Channel.CaptureGate();
         for (JsonElement entry : seatRequests) {
             JsonObject seatRequest = entry.getAsJsonObject();
             Session.Setup setup = setup(seatRequest, players - 1, true);
             String name = seatRequest.get("name").getAsString();
-            Session seat = Session.atTable(nextId(), setup, home.resolve("runs"), name);
+            Session seat = Session.atTable(nextId(), setup, home.resolve("runs"), name, gate);
             seat.watching = seatRequest.has("watch") && seatRequest.get("watch").getAsBoolean();
             sessions.put(seat.id, seat);
             agents.add(seat);
             decks.add(setup.deck());
             ids.put(name, seat.id);
         }
-        table = new Table(port, agents, decks, people);
+        table = new Table(port, agents, decks, people, gate);
         tableSeats = agents;
         Map<String, Object> reply = new LinkedHashMap<>();
         reply.put("port", port);
@@ -522,6 +572,9 @@ public final class Server {
     private static JsonObject numbered(Channel.Parked parked) {
         JsonObject json = GSON.toJsonTree(parked.decision()).getAsJsonObject();
         json.addProperty("id", parked.id());
+        if (parked.preview() != null) {
+            json.addProperty("whatIf", true);
+        }
         return json;
     }
 }

@@ -47,7 +47,7 @@ export function boardCard(c: Card, sig: string): BoardCard {
  * host), plus other seats' Auras and Equipment attached to its own. A host that is not on the battlefield leaves the
  * attachment on its controller's board.
  */
-export function boardOf(model: TableModel, seat: SeatId, keys = cardIdentity(model.view, model.decision, []).keys): SeatBoard {
+export function boardOf(model: TableModel, seat: SeatId, keys = cardIdentity(model.view, model.decision, [], null).keys): SeatBoard {
   const onField = (id: CardId | null) => (id === null ? undefined : model.cards.get(id));
   const host = (c: Card) => {
     const h = onField(c.attachedTo);
@@ -64,6 +64,6 @@ export function boardOf(model: TableModel, seat: SeatId, keys = cardIdentity(mod
 }
 
 /** Every seat's board, in the model's seat order (the perspective first). Seats that are out have empty boards. */
-export function boards(model: TableModel, keys: CardCopyKeys = cardIdentity(model.view, model.decision, []).keys): { readonly seat: SeatId; readonly board: SeatBoard }[] {
+export function boards(model: TableModel, keys: CardCopyKeys = cardIdentity(model.view, model.decision, [], null).keys): { readonly seat: SeatId; readonly board: SeatBoard }[] {
   return model.seats.map((s) => ({ seat: s.id, board: boardOf(model, s.id, keys) }));
 }

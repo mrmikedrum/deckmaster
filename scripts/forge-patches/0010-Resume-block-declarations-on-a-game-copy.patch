@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Deckmaster <deckmaster@localhost>
+Date: Tue, 1 Dec 2026 15:50:04 -0700
+Subject: [PATCH] Resume block declarations on a game copy
+
+Goldfish-Upstream: local
+---
+ .../java/forge/game/phase/PhaseHandler.java   | 29 +++++++++++++++----
+ 1 file changed, 23 insertions(+), 6 deletions(-)
+
+diff --git a/forge-game/src/main/java/forge/game/phase/PhaseHandler.java b/forge-game/src/main/java/forge/game/phase/PhaseHandler.java
+index 3352d3c011..7abfd388cb 100644
+--- a/forge-game/src/main/java/forge/game/phase/PhaseHandler.java
++++ b/forge-game/src/main/java/forge/game/phase/PhaseHandler.java
+@@ -659,10 +659,11 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+     }
+ 
+     private void declareBlockersTurnBasedAction() {
+-        Player p = playerTurn;
++        declareBlockersTurnBasedAction(game.getNextPlayerAfter(playerTurn), false);
++    }
+ 
+-        do {
+-            p = game.getNextPlayerAfter(p);
++    private void declareBlockersTurnBasedAction(Player p, boolean alreadyAsking) {
++        while (p != playerTurn) {
+             // Apply Odric's effect here
+             Player whoDeclaresBlockers = Objects.requireNonNullElse(p.getDeclaresBlockers(), p);
+             if (combat.isPlayerAttacked(p)) {
+@@ -670,7 +671,8 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+                     // Replacement effects (for Camouflage)
+                     final Map<AbilityKey, Object> repRunParams = AbilityKey.mapFromAffected(p);
+                     repRunParams.put(AbilityKey.Player, whoDeclaresBlockers);
+-                    ReplacementResult repres = game.getReplacementHandler().run(ReplacementType.DeclareBlocker, repRunParams);
++                    ReplacementResult repres = alreadyAsking ? ReplacementResult.NotReplaced
++                            : game.getReplacementHandler().run(ReplacementType.DeclareBlocker, repRunParams);
+                     if (repres == ReplacementResult.NotReplaced) {
+                         if (!game.getUndoManager().isOwner(whoDeclaresBlockers)) {
+                             game.getUndoManager().barrier("Opponent declared blockers");
+@@ -680,7 +682,11 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+                     }
+                 }
+             }
+-            else { continue; }
++            else {
++                p = game.getNextPlayerAfter(p);
++                continue;
++            }
++            alreadyAsking = false;
+ 
+             if (game.isGameOver()) { // they just like to close window at any moment
+                 return;
+@@ -742,7 +748,8 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+                 blockers.put(ge, protectThisDefender);
+             }
+             game.fireEvent(new GameEventBlockersDeclared(p, blockers));
+-        } while (p != playerTurn);
++            p = game.getNextPlayerAfter(p);
++        }
+ 
+         // CR 509.2
+         combat.orderBlockersForDamageAssignment();
+@@ -1215,6 +1222,16 @@ public class PhaseHandler implements java.io.Serializable, IHasForgeLog {
+         declareAttackersTurnBasedAction();
+     }
+ 
++    /**
++     * Resume the blockers turn-based action on a copy taken at the named defender's declaration.
++     * Earlier defenders already declared, and this defender's replacement check already ran.
++     */
++    public final void devResumeBlockers(Player defender) {
++        game.getStack().freezeStack(null);
++        declareBlockersTurnBasedAction(defender, true);
++        game.getStack().unfreezeStack();
++    }
++
+     /**
+      * For AI simulation on a copy of the game: plays on from the current phase through the end of this turn into the
+      * given phase of the next turn (upkeep, draw step and so on all really happen, so the next player draws their

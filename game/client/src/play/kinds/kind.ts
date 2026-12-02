@@ -20,6 +20,8 @@ export interface Ctx<D extends Decision = Decision> {
 /** What an act does. Everything optional; an empty reaction claims the act and changes nothing. */
 export interface Reaction {
   readonly draft?: Draft;
+  /** Ask Forge for the largest legal subset of a dragged pile. */
+  readonly attackCandidates?: readonly number[];
   /** Open (or close, null) play's sheet. */
   readonly sheet?: Sheet | null;
   /** Show (false) or set aside (true) a sheet-mode choice's chooser. */

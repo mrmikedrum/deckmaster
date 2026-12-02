@@ -65,6 +65,8 @@ class Table:
         self.session = None  # the engine session whose view the snapshot shows: where its decision is answered
         self.seats = {}
         self.generation = 0
+        self.unpaid_through = 0
+        self.unpaid_token = None
         self.error = None
         self.log = []
         self.pilots = {}
@@ -86,6 +88,8 @@ class Table:
         """A new game: its gen, published as starting; whatever the last game's answer and watcher do now is ignored."""
         with self.lock:
             self.generation += 1
+            self.unpaid_through = 0
+            self.unpaid_token = None
             self.answers += 1
             self.status = None
             self.session = None
@@ -108,6 +112,22 @@ class Table:
 
     def _store(self, snap):
         """Hold the lock. A changed snapshot is a new version, and wakes the long polls."""
+        view = snap.get("view")
+        if (view and self.unpaid_through and view.get("combatCostToken") == self.unpaid_token
+                and "unpaidCombatCosts" in view):
+            view = dict(view)
+            remaining = []
+            for notice in view.pop("unpaidCombatCosts"):
+                if notice["id"] <= self.unpaid_through:
+                    continue
+                if notice.get("firstId", notice["id"]) <= self.unpaid_through:
+                    count = notice["id"] - self.unpaid_through
+                    text = f"{count} more unpaid combat declaration" + ("." if count == 1 else "s.")
+                    notice = dict(notice, firstId=self.unpaid_through + 1, text=text)
+                remaining.append(notice)
+            if remaining:
+                view["unpaidCombatCosts"] = remaining
+            snap = dict(snap, view=view)
         if snap != self.snapshot:
             self.snapshot = snap
             self.version += 1
@@ -229,6 +249,53 @@ class Table:
                         self._store({"state": "reconnecting", "gen": gen, "error": self.error, "answer": self.status})
                 time.sleep(retry)
                 retry = min(retry * 2, 5)
+
+    def acknowledge_combat_costs(self, gen, token, through):
+        with self.lock:
+            session = self.session
+            view = self.snapshot.get("view") or {}
+            reports = view.get("unpaidCombatCosts", [])
+            if (gen != self.generation or session is None or not token or token != view.get("combatCostToken")
+                    or (token == self.unpaid_token and through <= self.unpaid_through)
+                    or not any(n.get("firstId", n["id"]) <= through <= n["id"] for n in reports)):
+                return
+        try:
+            engine.request({"cmd": "ack_unpaid_combat_costs", "session": session, "token": token, "through": through}, start=False)
+        except (engine.EngineError, OSError):
+            return  # The next poll repeats the acknowledgement.
+        with self.lock:
+            view = self.snapshot.get("view") or {}
+            if gen == self.generation and session == self.session and token == view.get("combatCostToken"):
+                self.unpaid_through = max(self.unpaid_through, through) if token == self.unpaid_token else through
+                self.unpaid_token = token
+                self._store(self.snapshot)
+
+    def what_if(self, body):
+        """Preview only the decision published to this browser generation."""
+        with self.lock:
+            pending, session = self.snapshot.get("decision"), self.session
+            if (not pending or session is None or self.snapshot.get("gen") != body.get("gen")
+                    or pending.get("id") != body.get("id")):
+                return {"ok": False, "error": "that decision has passed"}
+        picks, revision = body.get("answer"), body.get("revision")
+        if not isinstance(picks, list) or any(type(p) is not int for p in picks) or type(revision) is not int:
+            return {"ok": False, "error": "invalid draft"}
+        request = {"cmd": "what_if", "session": session, "id": body["id"], "revision": revision, "answer": picks}
+        if "attackCandidates" in body:
+            candidates = body["attackCandidates"]
+            if not isinstance(candidates, list) or any(type(p) is not int for p in candidates):
+                return {"ok": False, "error": "invalid attack candidates"}
+            request["attackCandidates"] = candidates
+        try:
+            result = engine.request(request)
+            with self.lock:
+                pending = self.snapshot.get("decision")
+                if (self.session != session or self.snapshot.get("gen") != body.get("gen")
+                        or not pending or pending.get("id") != body["id"]):
+                    return {"ok": False, "error": "that decision has passed"}
+            return result
+        except Exception as error:
+            return {"ok": False, "error": str(error)}
 
     def answer(self, body):
         """Forward an answer to the pending decision. The reply is the engine's refusal if it comes at once, else
@@ -1141,6 +1208,13 @@ class Handler(BaseHTTPRequestHandler):
         if url.path.startswith(("/next/api/", "/next/cache/")):
             url = url._replace(path=url.path[len("/next"):])
         if url.path == "/api/view":
+            try:
+                gen = int(q.get("combatGen", ["0"])[0])
+                through = int(q.get("combatThrough", ["0"])[0])
+            except ValueError:
+                gen = through = 0
+            if through > 0:
+                TABLE.acknowledge_combat_costs(gen, q.get("combatToken", [""])[0], through)
             v, snap = TABLE.wait(int(q.get("v", ["0"])[0]))
             return self.send(200, envelope(snap, v, TABLE.error, client_build()))
         if url.path == "/api/diagnostics":
@@ -1195,6 +1269,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(403, {"error": "local cache owner required"})
                 with FILL_LOCK:
                     return self.send(200, {"status": fill_owned_cache()})
+            if url.path == "/api/what-if":
+                return self.send(200, TABLE.what_if(b))
             if url.path == "/api/answer":
                 return self.send(200, TABLE.answer(b))
             if url.path == "/api/override":

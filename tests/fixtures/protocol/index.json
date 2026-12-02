@@ -63,8 +63,10 @@
    "optional": [
     "active",
     "combat",
+    "combatCostToken",
     "over",
-    "priority"
+    "priority",
+    "unpaidCombatCosts"
    ]
   },
   "player": {
@@ -97,6 +99,7 @@
    "optional": [
     "attachedTo",
     "castCost",
+    "combatPower",
     "commander",
     "copy",
     "cost",

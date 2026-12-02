@@ -1,7 +1,7 @@
 // The transport's contract: what the app asks of the bridge and the events that come back. Adapters: longpoll.ts
 // (production) and scripted.ts (tests, workbench, recordings). See docs/game-client-architecture.md, "protocol and
 // transport" and "Continuity, faults and compatibility".
-import type { AnswerOutcome, AnswerRequest, AnswerToken, Continuity, Snapshot } from "../protocol";
+import type { AnswerOutcome, AnswerRequest, AnswerToken, Continuity, Snapshot, WhatIf, WhatIfRequest } from "../protocol";
 
 export type { AnswerOutcome, AnswerToken, Continuity };
 import type { Ms, Source } from "../platform";
@@ -35,6 +35,7 @@ export type TransportEvent =
       /** The bridge's attempt number for this answer, when it forwarded it (absent from older bridges). */
       readonly attempt?: number;
     })
+  | (Base & { readonly t: "whatIf"; readonly revision: number; readonly result: WhatIf | null })
   | (Base & { readonly t: "link"; readonly up: boolean })
   | (Base & { readonly t: "art"; readonly names: readonly string[] })
   | (Base & { readonly t: "started"; readonly ok: boolean; readonly error: string | null })
@@ -58,9 +59,12 @@ export interface Transport {
   stop(): void;
   /** Ends the snapshot at `v` (the one it delivered last): the next is released only after this. */
   ack(epoch: number, v: number, ack: Ack): void;
+  /** Confirm the last combat-cost notice shown by the renderer. */
+  ackCombatCosts(gen: number, token: string, through: number): void;
   /** POSTs an answer; its outcome arrives as `answered`. Never resent. */
   answer(token: AnswerToken, epoch: number, body: AnswerRequest): void;
   /** POSTs /api/new; the reply arrives as `started`. */
+  whatIf(epoch: number, body: WhatIfRequest): void;
   newGame(epoch: number, req: NewGameRequest): void;
   /** GETs /api/decks; the list arrives as `decks`. Nothing is cached, so a failure can be retried. */
   decks(epoch: number): void;

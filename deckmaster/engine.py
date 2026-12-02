@@ -16,7 +16,7 @@ HOME = ROOT / ".deckmaster"
 SOCKET = HOME / "engine.sock"
 LOG = HOME / "engine.log"
 # Browser table RPCs do not wait for a game decision. Leave decision/fork requests on Forge's own deadline.
-REQUEST_TIMEOUTS = {"table": 120, "table_end": 120, "table_state": 30, "view": 30, "shutdown": 3}
+REQUEST_TIMEOUTS = {"table": 120, "table_end": 120, "table_state": 30, "view": 30, "what_if": 5, "shutdown": 3}
 STOP_GRACE_SECONDS = 10
 MODE = []  # extra arguments for the engine: ["table"] for the table engine (see use_table)
 _started = {}  # socket to the detached process this interpreter started, for reaping on stop

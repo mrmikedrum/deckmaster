@@ -130,8 +130,8 @@ export function CombatFable({
       data-fable-page={page.seat ?? page.fights.map((f) => f.seat).join(",")}
       style={`--card:${layout.cardW.toFixed(1)}px`}
     >
-      {layout.cards.map((c) => (
-        <Card key={`c${c.id}`} c={c} die={copyDice.get(c.copies.length)}
+      {layout.cards.map((c, i) => (
+        <Card key={`c${c.id}:${i}`} c={c} die={copyDice.get(c.copies.length)}
           origin={c.role === (view.outgoing ? "attacker" : "blocker") ? boardCard?.(c.id) : undefined}
           expand={() => show(`copies:${c.id}`,
             c.role === "attacker" ? (view.outgoing ? view.me : view.sourceSeat) : page.seat)} />

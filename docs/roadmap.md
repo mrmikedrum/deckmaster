@@ -16,6 +16,26 @@ sharpness on the iPad. The policy stage (grouping, ranking, order) stays swappab
 separate repository, is expected to replace the heuristic policies behind the same contract, and the row-break rules
 (`arrange/breaks.ts`) stay after it.
 
+## Forge-owned game choices
+
+- Finish combat forecasts before enabling them by default. Copy fidelity still has known gaps in
+  last-known information for cards that left play (a manifested Forest killed by Shock hid
+  Alpharael's Void trigger), the Ring, face-down cards, floating mana, delayed triggers, taxed
+  and delegated declarations, and choices that depend on hidden information. Reviews also found
+  divergences in revealed library state, chosen values on command effects, counters outside the
+  battlefield, completed dungeons, attack and loyalty-activation history, and temporary block
+  permissions and requirements. Keep coverage for those cases when changing the forecast approach.
+  Check fidelity through the next stack boundary and through damage.
+- Bring per-creature outcomes into the full-card blocker focus once forecasts are reliable.
+  Extend forecasts to priority and damage-assignment choices in combat.
+- Drive stated-attack reconfirmation from engine state and use stable follow-up option identity.
+- Pay attack and block taxes through the player's own payment decision using the spell payment UI.
+  Follow Forge's human flow so unpaid attackers are removed and the rest proceed, with the
+  result reported to the player. The current automatic payer skips the creature as its own mana
+  source, even when it could legally tap to pay.
+- Consolidate targeting and casting/payment in Forge so partial selections and mana sequences use its rules.
+- Use Forge's Commander conformance checks on resolved decks.
+
 ## Browser target handoff
 
 A verified controller fix clears AI-preset targets before a browser-owned cast/activation asks for targets.

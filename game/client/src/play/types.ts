@@ -30,6 +30,8 @@ export interface Carried {
 
 // ---- In ----------------------------------------------------------------------------------------------------------
 
+import type { WhatIf, WhatIfRequest } from "../protocol";
+
 export type Event =
   | {
       readonly t: "snapshot";
@@ -45,6 +47,7 @@ export type Event =
        */
       readonly held?: boolean;
     }
+  | { readonly t: "whatIf"; readonly at: Ms; readonly revision: number; readonly result: WhatIf | null }
   | { readonly t: "hits"; readonly at: Ms; readonly hits: HitGroups }
   /** `stop`: the stop the control or cue was drawn for; null when none was (a tap with no decision up). */
   | { readonly t: "act"; readonly stamp: Stamp; readonly stop: StopId | null; readonly act: Act }
@@ -95,6 +98,7 @@ export type Act =
 // ---- Out ---------------------------------------------------------------------------------------------------------
 
 export type Effect =
+  | { readonly kind: "whatIf"; readonly body: WhatIfRequest }
   | {
       readonly kind: "send";
       readonly token: AnswerToken;

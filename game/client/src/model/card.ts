@@ -52,6 +52,7 @@ export interface Card {
   readonly sick: boolean;
   readonly power: number | null;
   readonly toughness: number | null;
+  readonly combatPower: number | null;
   readonly loyalty: number | null;
   /** By the engine's counter names ("+1/+1", "Loyalty", "Charge"...). */
   readonly counters: Readonly<Record<string, number>>;
@@ -133,6 +134,7 @@ export function cardOf(c: WireCard, zone: Zone, catalog: CardCatalog, perspectiv
     sick: c.sick,
     power: c.power,
     toughness: c.toughness,
+    combatPower: c.combatPower,
     loyalty: c.loyalty,
     counters: c.counters,
     keywords: c.keywords,

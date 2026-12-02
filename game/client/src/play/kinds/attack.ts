@@ -3,13 +3,13 @@
 // "No attack" sends.
 import type { AttackDecision } from "../../protocol";
 import { playLabel } from "../text";
-import { EMPTY_DRAFT } from "../state";
+import { canDeclare, EMPTY_DRAFT } from "../state";
 import { declareButtons, declareCombat, declareCues, declareDrag, declareHint, declareMarks, declareTap } from "./declare";
 import type { Declare } from "./declare";
 import { base, btn } from "./kind";
 import type { Ctx, Kind } from "./kind";
 
-const of = (c: Ctx<AttackDecision>): Declare => ({ refs: c.d.refs, f: c.f, draft: c.draft });
+const of = (c: Ctx<AttackDecision>): Declare => ({ refs: c.d.refs, f: c.f, draft: c.draft, guarded: c.d.whatIf === true, preview: c.s.preview });
 
 export const attack: Kind<AttackDecision> = {
   ...base<AttackDecision>(),
@@ -24,7 +24,7 @@ export const attack: Kind<AttackDecision> = {
   },
   buttons(c) {
     const { draft } = c, n = draft.sel.length;
-    return [...declareButtons(of(c)), btn("attack", n ? `Attack (${n})` : "No attack", () => ({ answer: { answer: [...draft.sel] } }), { tone: "primary" })];
+    return [...declareButtons(of(c)), btn("attack", n ? `Attack (${n})` : "No attack", () => ({ answer: { answer: [...draft.sel] } }), { tone: "primary", enabled: !c.d.whatIf || canDeclare(c.s.preview) })];
   },
   marks: (c, m) => declareMarks(of(c), m),
   tap: (c, at) => declareTap(of(c), at),

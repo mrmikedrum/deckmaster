@@ -14,14 +14,14 @@ import type { ChromePorts } from "./view";
 import type { OpenedZone } from "../layout/focus";
 import type { Send } from "./send";
 import { Close, onScrim } from "./sheet";
-import type { IconKind, PickedCard, PlateView, SeatFocusView } from "./view";
+import type { CombatTallyLabel, IconKind, PickedCard, PlateView, SeatFocusView } from "./view";
 
 /** A plate as a tab of the combat focus. */
 export interface PlateFight {
   readonly role: "attacker" | "defender" | "out";
   readonly shown: boolean;
   readonly switchable: boolean;
-  readonly seal: { readonly n: number; readonly dealt: boolean } | null;
+  readonly seal: { readonly n: number; readonly label: CombatTallyLabel } | null;
 }
 
 /** A seat glyph (theme's SEAT_GLYPHS): ink on a 24 box, the same on the plate and in its focus; struck through when the
@@ -131,7 +131,7 @@ export function Plates({ plates, open, inert, send, fight, onTab }: { plates: re
         // A nameplate also turns to its opponent’s page during combat.
         const tab = fight?.get(p.seat) ?? null;
         const fighting = tab ? [tab.role === "out" && !p.mine ? "fight-out" : "", tab.role === "defender" ? "fight-tab" : "", tab.shown ? "fight-shown" : "", tab.role === "attacker" ? "fight-attacker" : ""] : [];
-        const said = p.out ? `${p.name}, out of the game` : `${p.name}, ${p.life} life, ${p.icons.map((i) => `${i.figure} ${WORD[i.kind]}`).join(", ")}${waiting}${p.tally ? `, ${p.tally.figure.slice(1)} unblocked` : ""}`;
+        const said = p.out ? `${p.name}, out of the game` : `${p.name}, ${p.life} life, ${p.icons.map((i) => `${i.figure} ${WORD[i.kind]}`).join(", ")}${waiting}${p.tally ? `, ${p.tally.figure} ${p.tally.label}` : ""}`;
         const directTarget = tab?.switchable && p.ring !== null && onTab;
         return (
           <Fragment key={p.seat}>
@@ -169,19 +169,21 @@ export function Plates({ plates, open, inert, send, fight, onTab }: { plates: re
               ) : (
                 <span class="life">
                   {p.life}
-                  {/* In a combat, the damage coming: hung from the life toward the table, a debit against it. */}
+                  {/* The combat figure hangs from the life total toward the table. */}
                   {p.tally ? (
                     <span class={`tally ${p.tally.tone}`} style={`--tally-ink:var(--seat-${p.tally.place})`}>
-                      {p.tally.figure}
+                      {p.tally.figure} <small>{p.tally.label}</small>
                     </span>
                   ) : null}
                 </span>
               )}
             </span>
             {tab?.seal && !directTarget ? (
-              <span class={tab.seal.dealt ? "fight-seal dealt" : "fight-seal"} aria-label={`${tab.seal.n} ${tab.seal.dealt ? "dealt" : "unblocked"}`}>
+              <span class={tab.seal.label === "damage dealt" ? "fight-seal dealt" : "fight-seal"} aria-label={`${tab.seal.n} ${tab.seal.label}`}>
                 <Icon kind="power" />
                 {tab.seal.n}
+                {tab.seal.label === "damage if unblocked" ? <small>if unblocked</small> : null}
+                {tab.seal.label === "power unblocked" ? <small>power unblocked</small> : null}
               </span>
             ) : null}
             {p.icons.length ? (

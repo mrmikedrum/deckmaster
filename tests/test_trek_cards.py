@@ -79,7 +79,10 @@ class TrekCardRules(unittest.TestCase):
         for _ in range(500):
             d=self.r['decision']
             if d['kind']=='attack':
-                self.req('answer',answer=list(range(1,len(d['options'])+1)))
+                picks = {}
+                for option, ref in enumerate(d['refs'], 1):
+                    picks.setdefault(ref['card'], option)
+                self.req('answer', answer=list(picks.values()))
                 for _ in range(100):
                     d=self.r['decision']
                     if d['kind']=='play' and not self.state()['stack'] and self.state()['turn'].endswith('main2'):return

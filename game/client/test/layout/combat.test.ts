@@ -4,7 +4,7 @@
 // attacks, or to the blocker that stopped it.
 import { describe, expect, it } from "vitest";
 import { TAP_PX } from "../../src/layout/board";
-import { combatLanes, planTable, tableInputOf } from "../../src/layout";
+import { combatLanes, mergeCombat, planTable, tableInputOf } from "../../src/layout";
 import type { CombatPairs, TablePlan, Unit } from "../../src/layout";
 import { modelOf, seatId } from "../../src/model";
 import type { TableModel } from "../../src/model";
@@ -55,6 +55,14 @@ describe("the fight, as the table plans it (mat's pages too)", () => {
     for (const b of m.combat!.blockers) expect(unitOf(plan, b.blocker).members).toEqual([b.blocker]);
     for (const a of m.combat!.attackers) expect(unitOf(plan, a.attacker).members).toEqual([a.attacker]);
   });
+});
+
+it("drafting a supplemental attack shows Forge's retained attackers", () => {
+  const keep = { attacker: id(40), defender: { seat: atraxa } };
+  const spare = { attacker: id(41), defender: { seat: atraxa } };
+  const added = { attacker: id(42), defender: { seat: atraxa } };
+  const engine = { attacks: [keep, spare], blocks: [] };
+  expect(mergeCombat(engine, { attacks: [added], blocks: [] })?.attacks).toEqual([keep, spare, added]);
 });
 
 describe("lanes", () => {

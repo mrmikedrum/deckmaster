@@ -31,6 +31,7 @@ import "./app.css";
 interface Scenario {
   readonly catalog?: Readonly<Record<string, unknown>>;
   readonly envelopes?: readonly unknown[];
+  readonly previews?: Readonly<Record<string, unknown>>;
   readonly reply?: AnswerOutcome | null;
 }
 
@@ -48,6 +49,7 @@ async function scripted(): Promise<{ transport: ScriptedTransport; envelopes: re
   const reply = scenario.reply === undefined ? { t: "queued" as const } : scenario.reply;
   const transport = scriptedTransport({
     clock: now,
+    ...(scenario.previews ? { previews: scenario.previews } : {}),
     ...(reply ? { autoReply: reply } : {}),
     ...(scenario.catalog ? { catalog: scenario.catalog } : {}),
   });
