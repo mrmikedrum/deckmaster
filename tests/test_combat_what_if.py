@@ -285,30 +285,36 @@ class CombatWhatIfTest(unittest.TestCase):
     def test_completed_dungeon_stops_forecast_at_barrowins_attack_trigger(self):
         barrowin = "Barrowin of Clan Undurr"
         with patch.dict(os.environ, DECKMASTER_TEST_DIAGNOSTICS="true"), table_engine(), scenario() as table:
-            table.setup({"You": [barrowin] + ["Plains"] * 4})
+            table.setup({"You": ["Plains"] * 7})
             who, _, _ = table.advance(lambda who, d, view: who == "You" and d["kind"] == "play"
                                       and view["phase"] == "MAIN1")
-            table.run(who, "override", args=["counter", barrowin, "+1/+1", "+8"])
-            table.run(who, "override", args=["create", "Benalish Marshal", "graveyard"])
 
             def choose(_, d, _view):
                 if d["kind"] in ("choose", "targets"):
-                    for name in ("Lost Mine of Phandelver", "Goblin Lair", "Dark Pool", "Benalish Marshal"):
-                        for i, option in enumerate(d["options"], 1):
-                            if name in option:
-                                return [i]
+                    for i, option in enumerate(d["options"], 1):
+                        if "Benalish Marshal" in option:
+                            return [i]
                 return None
 
-            for _ in range(4):
+            # Forge chooses a dungeon. Venture until it completes, even if it picks the seven-room dungeon.
+            for _ in range(7):
                 table.run(who, "override", args=["create", "Radiant Solar", "hand"])
                 _, d, _ = table.advance(lambda who, d, _: who == "You" and d["kind"] == "play"
                                         and any("Venture into the dungeon" in o for o in d["options"]), choose)
                 table.answer(who, d, [next(i for i, o in enumerate(d["options"], 1) if "Venture into the dungeon" in o)])
-                table.advance(lambda who, d, view: who == "You" and d["kind"] == "play"
-                              and view["phase"] == "MAIN1" and not view["stack"], choose)
+                _, d, main = table.advance(lambda who, d, view: who == "You" and d["kind"] == "play"
+                                           and view["phase"] == "MAIN1" and not view["stack"], choose)
+                if table.run(who, "test_preview_state", id=d["id"])["dungeons"]:
+                    break
+            else:
+                self.fail("Forge did not complete a dungeon within seven ventures")
 
+            table.run(who, "override", args=["create", barrowin])
+            table.run(who, "override", args=["counter", barrowin, "+1/+1", "+8"])
+            table.run(who, "override", args=["create", "Benalish Marshal", "graveyard"])
+            table.advance(lambda who, d, view: who == "You" and d["kind"] == "play"
+                          and view["phase"] == "MAIN1" and view["turn"] > main["turn"], choose)
             who, d, view, picks = table.attack([barrowin])
-            self.assertIn("Lost Mine of Phandelver", table.run(who, "test_preview_state", id=d["id"])["dungeons"])
             before = next(p for p in view["players"] if p["name"] == "Opponent")["life"]
             power = next(c for p in view["players"] if p["name"] == "You"
                          for c in p["battlefield"] if c["name"] == barrowin)["power"]
