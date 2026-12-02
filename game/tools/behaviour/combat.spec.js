@@ -374,7 +374,10 @@ for (const decision of ["target", "attack"]) {
     if (decision === "attack") expect(await table.buttons()).not.toContain("Attack (1)");
     await expect(putBack).toBeHidden();
     await open();
-    await table.tap(await table.locate({ open: true }));
+    // The gutter stays outside the print even while it animates out of the graveyard.
+    const gutter = await table.page.evaluate(() => ({ x: 10, y: innerHeight / 2 }));
+    expect(await table.page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, gutter)).toBe("stage");
+    await table.tap(gutter);
     expect(table.answers()).toEqual([]);
     await expect(putBack).toBeHidden();
     // The next ordinary tap still targets Dack or assigns the creature that is still held.
